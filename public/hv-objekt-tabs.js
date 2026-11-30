@@ -139,14 +139,14 @@ function zRender(){
     zs.forEach(z=>{
       const s=zStaende(z.id)[0];
       html+=`<tr class="zr ${z.aktiv?'':'inaktiv'}" onclick="zOffen['${z.id}']=!zOffen['${z.id}'];zRender()">
-        <td><b>${esc(z.typ)}</b>${z.aktiv?'':' (ausgebaut)'}${z.bemerkung?`<div style="font-size:12px;color:var(--muted)">${esc(z.bemerkung)}</div>`:''}</td>
+        <td><b>${esc(z.typ)}</b>${z.doppeltarif?' <span style="font-size:10px;background:#eef;color:#3730a3;border:1px solid #cdd;border-radius:6px;padding:1px 5px">HT/NT</span>':''}${z.aktiv?'':' (ausgebaut)'}${z.bemerkung?`<div style="font-size:12px;color:var(--muted)">${esc(z.bemerkung)}</div>`:''}</td>
         <td>${esc(z.nummer||'—')}</td><td>${esc(z.standort||'—')}</td>
-        <td>${s?zfmt(s.wert):'—'}</td><td>${s?dfmt(s.datum):'—'}</td><td>${s?esc(s.anlass||''):''}</td>
+        <td>${s?zStandTxt(s):'—'}</td><td>${s?dfmt(s.datum):'—'}</td><td>${s?esc(s.anlass||''):''}</td>
         <td>${z.aktiv?`<button class="btn" style="padding:4px 10px;font-size:12.5px" onclick="event.stopPropagation();zAblesung('${z.id}')">📷 Ablesen</button>`:'<span style="color:var(--muted);font-size:12px">—</span>'}</td>
         </tr>`;
       if(zOffen[z.id]){
         const v=zStaende(z.id);
-        html+=`<tr><td colspan="7"><div class="zverl">${v.length?v.map(x=>`<div class="vz"><b style="min-width:90px">${dfmt(x.datum)}</b><span style="min-width:110px">${zfmt(x.wert)}</span><span style="min-width:130px">${esc(x.anlass||'')}</span>${x.notiz?`<span>${esc(x.notiz)}</span>`:''}${x.bild_pfad?`<button class="lnk" onclick="event.stopPropagation();zFoto('${esc(x.bild_pfad)}')">Foto ansehen</button>`:''}<span style="margin-left:auto;color:var(--muted);font-size:11.5px">${esc(x.erfasst_von||'')}</span></div>`).join(''):'<div style="color:var(--muted);font-size:13px">Noch keine Ablesungen.</div>'}</div></td></tr>`;
+        html+=`<tr><td colspan="7"><div class="zverl">${v.length?v.map(x=>`<div class="vz"><b style="min-width:90px">${dfmt(x.datum)}</b><span style="min-width:150px">${zStandTxt(x)}</span><span style="min-width:130px">${esc(x.anlass||'')}</span>${x.notiz?`<span>${esc(x.notiz)}</span>`:''}${x.bild_pfad?`<button class="lnk" onclick="event.stopPropagation();zFoto('${esc(x.bild_pfad)}')">Foto ansehen</button>`:''}<span style="margin-left:auto;color:var(--muted);font-size:11.5px">${esc(x.erfasst_von||'')}</span></div>`).join(''):'<div style="color:var(--muted);font-size:13px">Noch keine Ablesungen.</div>'}</div></td></tr>`;
       }
     });
     html+='</tbody></table></div>';
@@ -168,6 +168,7 @@ function zFormular(zid){
    <label>Zählernummer<input class="inp" id="fN" value="${esc(z.nummer||'')}"></label>
    <label>Standort<input class="inp" id="fS" value="${esc(z.standort||'')}" placeholder="z. B. Keller links"></label>
    <label class="voll">Bemerkung<input class="inp" id="fB" value="${esc(z.bemerkung||'')}"></label>
+   <label class="voll" style="flex-direction:row;align-items:center;gap:8px;text-transform:none;font-size:13.5px;color:var(--text)"><input type="checkbox" id="fDT" ${z.doppeltarif?'checked':''}> HT/NT – Doppeltarif (zwei Stände: Hoch- und Niedertarif)</label>
    ${zid?`<label class="voll" style="flex-direction:row;align-items:center;gap:8px;text-transform:none;font-size:13.5px;color:var(--text)"><input type="checkbox" id="fA" ${z.aktiv?'checked':''}> Zähler ist eingebaut</label>`
         :`<label>Anfangsstand (optional)<input class="inp" id="fW" inputmode="decimal"></label><label>Datum<input class="inp" type="date" id="fD" value="${heute()}"></label>`}
   </div>${dl('dlZE2',uopts())}${dl('dlZT2',ZTYPEN)}
@@ -175,7 +176,7 @@ function zFormular(zid){
   document.getElementById('fOk').onclick=async()=>{
     const uid=uidVon(document.getElementById('fE').value);if(uid===undefined){alert('Diese Einheit gibt es im Objekt nicht. Bitte aus der Liste wählen.');return;}
     const typ=document.getElementById('fT').value.trim();if(!typ){alert('Bitte den Zählertyp angeben.');return;}
-    const rec={object_id:id,unit_id:uid,typ,nummer:document.getElementById('fN').value.trim()||null,standort:document.getElementById('fS').value.trim()||null,bemerkung:document.getElementById('fB').value.trim()||null,updated_at:new Date().toISOString()};
+    const rec={object_id:id,unit_id:uid,typ,nummer:document.getElementById('fN').value.trim()||null,standort:document.getElementById('fS').value.trim()||null,bemerkung:document.getElementById('fB').value.trim()||null,doppeltarif:document.getElementById('fDT').checked,updated_at:new Date().toISOString()};
     if(zid)rec.aktiv=document.getElementById('fA').checked;
     const q=zid?sb.from('objekt_zaehler').update(rec).eq('id',zid):sb.from('objekt_zaehler').insert(rec);
     const {data,error}=await q.select().maybeSingle();if(error){alert('Fehler: '+error.message);return;}
@@ -186,22 +187,23 @@ function zFormular(zid){
 async function zLoeschen(zid){if(!confirm('Zähler mit allen Ablesungen löschen? Wenn der Zähler nur getauscht wurde, bitte stattdessen "Wechsel" verwenden.'))return;
   const pf=zStaende(zid).map(s=>s.bild_pfad).filter(Boolean);const {error}=await sb.from('objekt_zaehler').delete().eq('id',zid);if(error){alert('Fehler: '+error.message);return;}
   if(pf.length)await sb.storage.from('objekt-zaehler').remove(pf);zu();zLaden(true);}
+function zStandTxt(s){if(!s)return '';return s.wert_nt!=null?('HT '+zfmt(s.wert)+' · NT '+zfmt(s.wert_nt)):zfmt(s.wert);}
 function zAblesung(zid){
-  const z=Z.find(x=>x.id===zid);const s=zStaende(zid)[0];
-  dialog(`<h3>Ablesung erfassen</h3><div style="font-size:13.5px;margin-bottom:12px"><b>${esc(z.typ)}</b> · ${esc(ulabel(z.unit_id))} · Nr. ${esc(z.nummer||'—')}${s?`<br><span style="color:var(--muted)">Letzter Stand: ${zfmt(s.wert)} am ${dfmt(s.datum)}</span>`:''}</div>
+  const z=Z.find(x=>x.id===zid);const s=zStaende(zid)[0];const dt=!!z.doppeltarif;
+  dialog(`<h3>Ablesung erfassen</h3><div style="font-size:13.5px;margin-bottom:12px"><b>${esc(z.typ)}</b>${dt?' · HT/NT':''} · ${esc(ulabel(z.unit_id))} · Nr. ${esc(z.nummer||'—')}${s?`<br><span style="color:var(--muted)">Letzter Stand: ${zStandTxt(s)} am ${dfmt(s.datum)}</span>`:''}</div>
   <div class="fg"><label>Datum<input class="inp" type="date" id="aD" value="${heute()}"></label>
   <label>Anlass<input class="inp" id="aA" list="dlZA3" placeholder="z. B. Jahresende"></label>
-  <label>Zählerstand<input class="inp" id="aW" inputmode="decimal"></label>
+  ${dt?`<label>Stand HT (Hochtarif)<input class="inp" id="aW" inputmode="decimal"></label><label>Stand NT (Niedertarif)<input class="inp" id="aWn" inputmode="decimal"></label>`:`<label>Zählerstand<input class="inp" id="aW" inputmode="decimal"></label>`}
   <label>Foto<input class="inp" type="file" id="aF" accept="image/*" capture="environment"></label>
   <label class="voll">Notiz<input class="inp" id="aN"></label></div>${dl('dlZA3',ANLAESSE)}
   <div class="hinw" id="aInfo"></div>
   <div class="akt"><button class="btn zw" onclick="zu()">Abbrechen</button><button class="btn" id="aOk">Speichern</button></div>`);
   document.getElementById('aOk').onclick=async function(){
-    const w=zahl(document.getElementById('aW').value);const f=document.getElementById('aF').files[0];
-    if(w==null&&!f){alert('Bitte Zählerstand oder Foto angeben.');return;}
+    const w=zahl(document.getElementById('aW').value);const wn=dt?zahl((document.getElementById('aWn')||{}).value):null;const f=document.getElementById('aF').files[0];
+    if(w==null&&wn==null&&!f){alert('Bitte Zählerstand oder Foto angeben.');return;}
     const info=document.getElementById('aInfo');info.textContent='Wird gespeichert …';this.disabled=true;
     try{const pfad=f?await zFotoHoch(zid,f):null;
-      const {error}=await sb.from('objekt_zaehlerstaende').insert({zaehler_id:zid,datum:document.getElementById('aD').value||heute(),wert:w,anlass:document.getElementById('aA').value.trim()||null,notiz:document.getElementById('aN').value.trim()||null,bild_pfad:pfad,erfasst_von:await wer()});
+      const {error}=await sb.from('objekt_zaehlerstaende').insert({zaehler_id:zid,datum:document.getElementById('aD').value||heute(),wert:w,wert_nt:dt?wn:null,anlass:document.getElementById('aA').value.trim()||null,notiz:document.getElementById('aN').value.trim()||null,bild_pfad:pfad,erfasst_von:await wer()});
       if(error)throw error;zu();zLaden(true);}catch(e){info.textContent='Fehler: '+e.message;this.disabled=false;}
   };
 }
