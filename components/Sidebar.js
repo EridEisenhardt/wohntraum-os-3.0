@@ -49,6 +49,7 @@ export const NAV = [
   { type: 'link', href: '/verwalto/anleitungen', icon: 'ti-school', label: 'Anleitungen', area: 'common' },
   { type: 'group', key: 'v-buchhaltung', icon: 'ti-calculator', label: 'Buchhaltung', mod: 'verwalto', items: [
     { href: '/buchhaltung/bankkonten', icon: 'ti-building-bank', label: 'Bankkonten' },
+    { href: '/buchhaltung/abschluesse', icon: 'ti-report-analytics', label: 'Abschlüsse' },
     { href: '/buchhaltung/buchungen', icon: 'ti-arrows-exchange', label: 'Buchungen' },
     { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Monatswechsel Fixkosten' },
     { href: '/betriebskosten', icon: 'ti-receipt-2', label: 'Betriebskostenabrechnung' },
@@ -115,6 +116,7 @@ export const NAV = [
   ] },
   { type: 'group', key: 'buchhaltung', icon: 'ti-calculator', label: 'Buchhaltung', area: ['hv', 'backoffice'], mod: 'controlling', items: [
     { href: '/buchhaltung/buchungen', icon: 'ti-arrows-exchange', label: 'Buchungen' },
+    { href: '/buchhaltung/abschluesse', icon: 'ti-report-analytics', label: 'Abschlüsse' },
     { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Monatswechsel Fixkosten' },
     { href: '/hausverwaltung/mieterkonten', icon: 'ti-users', label: 'Mieterkonten' },
     { href: '/vermietung/zahlungsvereinbarung', icon: 'ti-file-dollar', label: 'Ratenzahlung erstellen' },
