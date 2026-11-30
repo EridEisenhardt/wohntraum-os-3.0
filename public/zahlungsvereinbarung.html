@@ -76,7 +76,8 @@ body{font-family:'DM Sans',-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:
     <h2>Ratenzahlung erstellen</h2>
 
     <div class="fld"><label>Gläubiger / Vermieter <span class="req">*</span></label>
-      <input id="glaeubiger" value="Wohn(t)raum Rheinhessen GmbH"></div>
+      <input id="glaeubiger" list="dl-ges" value="Wohn(t)raum Rheinhessen GmbH" placeholder="Gesellschaft eintippen" autocomplete="off"><datalist id="dl-ges"></datalist>
+      <div class="hint">Wird beim Wählen des Objekts automatisch passend gesetzt (Eigentümer des Objekts).</div></div>
 
     <div class="fld"><label>Art der Forderung <span class="req">*</span></label>
       <select id="art" onchange="artChg()">
@@ -87,7 +88,8 @@ body{font-family:'DM Sans',-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:
       <div id="bkaBox" style="display:none;margin-top:8px"><label>Abrechnungsjahr der Betriebskostenabrechnung</label><input id="bkajahr" inputmode="numeric" oninput="artChg()"></div>
       <div class="hint">Bestimmt die Vorlage: Kautionszahlung: Kautionsforderung; BKA: Nachzahlung aus der Betriebskostenabrechnung.</div></div>
 
-    <div class="fld"><label>Objekt <span class="req">*</span></label><input id="objekt" placeholder="z. B. Rheinstraße 24, Worms"></div>
+    <div class="fld"><label>Objekt <span class="req">*</span></label><input id="objekt" list="dl-obj" placeholder="Kürzel oder Straße eintippen" autocomplete="off" onchange="objChg()"><datalist id="dl-obj"></datalist>
+      <div class="hint">Alle Objekte, auch verkaufte (z. B. für Betriebskostenabrechnungen aus der Zeit vor dem Verkauf).</div></div>
     <div class="two">
       <div class="fld"><label>Wohnungsnummer <span class="req">*</span></label><input id="whg" placeholder="z. B. WE 6"></div>
       <div class="fld"><label>Mietername <span class="req">*</span></label><input id="mieter" placeholder="Vor- und Nachname"></div>
@@ -170,7 +172,17 @@ const esc=s=>(s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;');
 
 const _sb=window.supabase.createClient('https://jqzxctfqvcwbctpjksvg.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpxenhjdGZxdmN3YmN0cGprc3ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxMzA0MzIsImV4cCI6MjA5NzcwNjQzMn0.RKIbZxJdusKWWPjBJqlxZ8e1m8So02UslOg55YRsn3o');
 function zurueckZurEingabe(){ window.scrollTo({top:0,behavior:'smooth'}); const f=document.getElementById('mieter'); if(f)f.focus(); }
-let KONTEN=[];
+let KONTEN=[], OBJ=[], GES=[];
+function objText(x){ return x.kz+' – '+x.adresse+(x.verkauft?' (verkauft)':''); }
+/* Objekt gewählt: Adresse eintragen, Gläubiger = Eigentümer, Mietkonto des Objekts */
+function objChg(){ const el=document.getElementById('objekt'); const v=String(el.value||'').trim(); if(!v) return;
+  const x=OBJ.find(function(o){ return objText(o)===v||o.kz.toLowerCase()===v.toLowerCase(); }); if(!x) return;
+  el.value=x.adresse; el.dataset.kz=x.kz;
+  const g=GES.find(function(g){ return g.kuerzel===x.ges; }); if(g) document.getElementById('glaeubiger').value=g.name;
+  const sel=document.getElementById('konto'); if(sel){ const k=KONTEN.find(function(k){ return String(k.kennung||'').replace(/ \(verkauft\)$/,'').toLowerCase()===x.kz.toLowerCase(); }); sel.value=k?kontoText(k):''; } }
+/* Auswahlfelder: beim Anklicken leeren, damit alle Einträge sichtbar sind */
+document.addEventListener('focusin',function(e){ const t=e.target; if(t.matches&&t.matches('input[list]')){ t.dataset.alt=t.value; t.value=''; } });
+document.addEventListener('focusout',function(e){ const t=e.target; if(t.matches&&t.matches('input[list]')&&t.value===''&&t.dataset.alt){ t.value=t.dataset.alt; } });
 function objLabel(k){return (k.kennung||'')+(k.adresse?(' – '+k.adresse):'');}
 function kontoLabel(k){return objLabel(k).trim()+' · '+esc(k.iban);}
 function kontoById(id){id=String(id||'').trim();if(!id)return null;return KONTEN.find(function(k){return k.id===id||kontoText(k)===id;})||KONTEN.find(function(k){return String(k.kennung).toLowerCase()===id.toLowerCase();})||null;}
@@ -187,13 +199,19 @@ function kontoChg(){
 }
 async function loadKonten(){
   /* Quelle: Objekte (Stammdaten) und das Objektkonto aus der Buchhaltung, auf dem die Mieten eingehen; Portfolio nur als Ergänzung */
-  const [o,st,pf]=await Promise.all([_sb.from('obj_objekte').select('id,kz,strasse,plz,ort,status,mietkonto_iban').order('sort'),
+  const [o,st,pf,ges]=await Promise.all([_sb.from('obj_objekte').select('id,kz,strasse,plz,ort,status,mietkonto_iban,gesellschaft').order('sort'),
     _sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/konten').maybeSingle(),
-    _sb.from('portfolio_immobilien').select('id,kennung,adresse,mietkonto').not('mietkonto','is',null)]);
+    _sb.from('portfolio_immobilien').select('id,kennung,adresse,mietkonto').not('mietkonto','is',null),
+    _sb.from('ges_gesellschaften').select('kuerzel,name,strasse,plz,ort').order('name')]);
+  GES=(ges&&ges.data)||[];
+  OBJ=((o&&o.data)||[]).filter(function(x){ return x.kz&&!/^test$/i.test(x.kz); }).map(function(x){ return {kz:x.kz,adresse:[x.strasse,[x.plz,x.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '),verkauft:x.status==='Verkauft',ges:x.gesellschaft||''}; })
+    .sort(function(a,b){ return String(a.kz).localeCompare(String(b.kz),'de',{numeric:true}); });
+  const dlo=document.getElementById('dl-obj'); if(dlo) dlo.innerHTML=OBJ.map(function(x){ return '<option value="'+esc(objText(x)).replace(/"/g,'&quot;')+'">'; }).join('');
+  const dlg=document.getElementById('dl-ges'); if(dlg) dlg.innerHTML=GES.map(function(g){ return '<option value="'+esc(g.name).replace(/"/g,'&quot;')+'">'; }).join('');
   const kt={};((st&&st.data&&st.data.data&&st.data.data.konten)||[]).forEach(function(k){ if(k.obj&&k.iban&&!/^__/.test(k.obj)&&!/alt/i.test(k.name||'')&&!kt[String(k.obj).toLowerCase()]) kt[String(k.obj).toLowerCase()]=k.iban; });
   const L=[],seen={};
-  ((o&&o.data)||[]).filter(function(x){return x.status!=='Verkauft';}).forEach(function(x){ const iban=kt[String(x.kz).toLowerCase()]||x.mietkonto_iban; if(!iban) return;
-    seen[String(x.kz).toLowerCase()]=1; L.push({id:x.id,kennung:x.kz,adresse:[x.strasse,[x.plz,x.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '),iban:ibanFmt(iban)}); });
+  ((o&&o.data)||[]).filter(function(x){return x.kz&&!/^test$/i.test(x.kz);}).forEach(function(x){ const iban=kt[String(x.kz).toLowerCase()]||x.mietkonto_iban; if(!iban) return;
+    seen[String(x.kz).toLowerCase()]=1; L.push({id:x.id,kennung:x.kz+(x.status==='Verkauft'?' (verkauft)':''),adresse:[x.strasse,[x.plz,x.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '),iban:ibanFmt(iban)}); });
   ((pf&&pf.data)||[]).forEach(function(k){ if(!(k.mietkonto||'').trim()||seen[String(k.kennung).toLowerCase()]) return; L.push({id:k.id,kennung:k.kennung,adresse:k.adresse,iban:ibanFmt(k.mietkonto)}); });
   KONTEN=L.sort(function(a,b){return String(a.kennung).localeCompare(String(b.kennung),'de',{numeric:true});});
   const dl=document.getElementById('dl-konto'); if(dl) dl.innerHTML=KONTEN.map(function(k){return '<option value="'+esc(kontoText(k)).replace(/"/g,'&quot;')+'">';}).join('');
