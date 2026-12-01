@@ -112,7 +112,7 @@ const KATS=['Mieten','Sonstige Einnahmen','Energie','Wasser und Abwasser','Grund
 const IVM={'monatlich':1,'zweimonatlich':2,'quartalsweise':3,'halbjährlich':6,'jährlich':12};
 const VERGESSEN=[['Steuern','Steuervorauszahlungen (Körperschaft-, Gewerbe-, Einkommensteuer), Umsatzsteuer-Zahllast, Nachzahlungen aus Vorjahren'],['Personal','Geschäftsführergehalt samt Lohnsteuer und Sozialabgaben'],['Versicherungen','Jahreszahlungen wie Versicherungen'],['Verwaltung und Büro','Jahresabschluss, Beiträge und Lizenzen'],['Investitionen und Sonstiges','Ersatzinvestitionen (Fahrzeuge, IT, Ausstattung), Ausschüttungen und Privatentnahmen']];
 
-let LOHN=[],ZS=[],KS=[],FI=[],GES=[],OBJ=[],ICH='',TAB='uebersicht',SICHT={art:'gesamt',wert:''},SZ='fix',IST=null,ISTL=false,FZ={q:'',typ:'',st:'',kat:''},OFFEN={};
+let MA=[],MAG=0,LOHN=[],ZS=[],KS=[],FI=[],GES=[],OBJ=[],ICH='',TAB='uebersicht',SICHT={art:'gesamt',wert:''},SZ='fix',IST=null,ISTL=false,FZ={q:'',typ:'',st:'',kat:''},OFFEN={};
 try{ const s=JSON.parse(localStorage.getItem('fc_ui')||'{}'); if(s.tab) TAB=s.tab; if(s.sz) SZ=s.sz; if(s.sicht) SICHT=s.sicht; }catch(e){}
 const merk=()=>{ try{ localStorage.setItem('fc_ui',JSON.stringify({tab:TAB,sz:SZ,sicht:SICHT})); }catch(e){} };
 
@@ -128,8 +128,10 @@ const objVon=t=>{ t=String(t||'').trim(); if(!t) return ''; const k=t.split(' �
 async function laden(){
   try{ const u=await sb.auth.getUser(); ICH=(u.data&&u.data.user&&u.data.user.email)||''; }catch(e){}
   const J=Number(HEUTE.slice(0,4));
-  const [z,k,f,g,o,l]=await Promise.all([sb.from('fc_zahlungsstroeme').select('*'),sb.from('fc_kontostaende').select('*'),sb.from('fc_finanzierungen').select('*'),sb.from('ges_gesellschaften').select('kuerzel,name,art'),sb.from('obj_objekte').select('kz,strasse,gesellschaft,status').order('kz'),sb.from('personal_matrix').select('*').in('jahr',[J-1,J])]);
-  LOHN=(l&&l.data)||[];
+  const [z,k,f,g,o,l,ma]=await Promise.all([sb.from('fc_zahlungsstroeme').select('*'),sb.from('fc_kontostaende').select('*'),sb.from('fc_finanzierungen').select('*'),sb.from('ges_gesellschaften').select('kuerzel,name,art'),sb.from('obj_objekte').select('kz,strasse,gesellschaft,status').order('kz'),sb.from('personal_matrix').select('*').in('jahr',[J-1,J]),sb.rpc('fc_mietausfall_vj')]);
+
+  LOHN=(l&&l.data)||[]; MA=(ma&&!ma.error&&ma.data)||[];
+  { const so=MA.reduce((a,x)=>a+Number(x.soll),0), is=MA.reduce((a,x)=>a+Number(x.ist),0); MAG=so>0?Math.max(0,1-is/so):0; }
   const fehler=[z,k,f].find(x=>x.error); if(fehler){ $('main').innerHTML='<div class="hinw">Daten konnten nicht geladen werden: '+esc(fehler.error.message)+'. Bitte im OS anmelden und die Seite neu laden.</div>'; return; }
   ZS=z.data||[]; KS=k.data||[]; FI=f.data||[]; GES=(g.data||[]).sort((a,b)=>a.kuerzel.localeCompare(b.kuerzel,'de')); OBJ=(o.data||[]).filter(x=>x.kz!=='TEST').sort((a,b)=>a.kz.localeCompare(b.kz,'de',{numeric:true}));
   $('dl-ges').innerHTML=GES.map(x=>'<option value="'+esc(gesText(x.kuerzel))+'">').join('');
@@ -143,13 +145,17 @@ function sichtFeld(){ $('f-sicht').value=SICHT.art==='ges'?'Gesellschaft: '+gesT
 const sichtLabel=()=>SICHT.art==='ges'?gesText(SICHT.wert):SICHT.art==='obj'?'Immobilie '+objText(SICHT.wert):'Gesamt (konsolidiert, ohne konzerninterne Zahlungen)';
 
 /* ---------- Vorschau: Zahlungsströme und Finanzierungen in einzelne Zahlungen auflösen ---------- */
+/* Mietausfall je Objekt aus den letzten 12 Monaten (Monatsmieten gegen die darauf gebuchten Zahlungen); ohne eigene Zahl gilt die Quote der Gruppe */
+const maQuote=obj=>{ const x=MA.find(m=>m.objekt===obj); if(x&&Number(x.soll)>0) return Math.max(0,Number(x.ausfall_pct)/100); return MAG; };
 const brutto=z=>r2((Number(z.betrag_netto)||0)*(1+(Number(z.ust_satz)||0)/100));
 function zsZahlungen(z){ const out=[]; if(z.erledigt||!z.naechste_faelligkeit) return out;
   const sg=z.typ==='Einnahme'?1:-1, b=brutto(z), netto=Number(z.betrag_netto)||0;
   const erg=z.typ==='Einnahme'?netto:(z.vorsteuerabzug?netto:b); /* Ergebnis: netto, ohne Vorsteuerabzug ist der Bruttobetrag die Kostenbasis */
   const basis={ges:z.gesellschaft,obj:z.objekt||'',kat:z.kategorie||'',st:z.status||'fix',w:z.status==='Pipeline'?(z.wahrscheinlichkeit!=null?z.wahrscheinlichkeit:50)/100:1,intern:!!z.konzernintern,proj:z.projekt||'',bez:z.bezeichnung,typ:z.typ,src:'zs',id:z.id};
   const end=z.enddatum&&z.enddatum<ENDE?z.enddatum:ENDE; let d=z.naechste_faelligkeit, n=0; const tag=Number(d.slice(8,10));
-  while(d<=end&&n<400){ out.push(Object.assign({d:d<HEUTE?HEUTE:d,ueber:d<HEUTE,b:sg*b,e:sg*erg},basis)); n++;
+  const q=z.typ==='Einnahme'&&z.kategorie==='Mieten'?maQuote(z.objekt):0;
+  while(d<=end&&n<400){ out.push(Object.assign({d:d<HEUTE?HEUTE:d,ueber:d<HEUTE,b:sg*b,e:sg*erg},basis));
+    if(q>0) out.push(Object.assign({},basis,{d:d<HEUTE?HEUTE:d,b:-r2(b*q),e:-r2(erg*q),typ:'Ausgabe',bez:'Mietausfall '+(z.objekt||'')+' ('+pz(q)+' laut Vorjahr)',ausfall:true})); n++;
     if(z.intervall==='einmalig') break; d=z.intervall==='wöchentlich'?addD(d,7):addM(d,IVM[z.intervall]||1,tag); }
   return out; }
 function fiZahlungen(f){ const out=[]; if(f.aktiv===false) return out;
@@ -183,19 +189,20 @@ function rechnen(){ const Z=zahlungen().sort((a,b)=>a.d<b.d?-1:1), K=ksSicht(); 
   const tage={}; for(const x of Z) tage[x.d]=(tage[x.d]||0)+x.fb; let saldo=start, min13={w:start,d:HEUTE}, min12={w:start,d:HEUTE}; const bis13=addD(HEUTE,90);
   for(let d=HEUTE; d<=ENDE; d=addD(d,1)){ saldo+=tage[d]||0; if(d<=bis13&&saldo<min13.w) min13={w:saldo,d}; if(saldo<min12.w) min12={w:saldo,d}; }
   /* Wochen */
-  const W=[]; let s=start; for(let i=0;i<13;i++){ const von=addD(HEUTE,i*7), bis=addD(von,6); const L=Z.filter(x=>x.d>=von&&x.d<=bis); const ein=L.filter(x=>x.fb>0).reduce((a,x)=>a+x.fb,0), aus=L.filter(x=>x.fb<0).reduce((a,x)=>a+x.fb,0); s+=ein+aus; W.push({von,bis,ein,aus,saldo:s}); }
+  const W=[]; let s=start; for(let i=0;i<13;i++){ const von=addD(HEUTE,i*7), bis=addD(von,6); const L=Z.filter(x=>x.d>=von&&x.d<=bis); const ein=L.filter(x=>x.fb>0||x.ausfall).reduce((a,x)=>a+x.fb,0), aus=L.filter(x=>x.fb<0&&!x.ausfall).reduce((a,x)=>a+x.fb,0); s+=ein+aus; W.push({von,bis,ein,aus,saldo:s}); }
   /* Monate */
-  const M=[]; s=start; let m0=HEUTE.slice(0,7); for(let i=0;i<12;i++){ const mk=addM(m0+'-01',i,1).slice(0,7); const L=Z.filter(x=>x.d.slice(0,7)===mk); const ein=L.filter(x=>x.fb>0).reduce((a,x)=>a+x.fb,0), aus=L.filter(x=>x.fb<0).reduce((a,x)=>a+x.fb,0); const erg=L.filter(x=>x.kat!=='Steuern').reduce((a,x)=>a+x.fe,0); s+=ein+aus; M.push({m:mk,ein,aus,saldo:s,erg,zins:L.reduce((a,x)=>a+(x.zins||0)*faktor(x),0),tilg:L.reduce((a,x)=>a+(x.tilg||0)*faktor(x),0)}); }
+  const M=[]; s=start; let m0=HEUTE.slice(0,7); for(let i=0;i<12;i++){ const mk=addM(m0+'-01',i,1).slice(0,7); const L=Z.filter(x=>x.d.slice(0,7)===mk); const ein=L.filter(x=>x.fb>0||x.ausfall).reduce((a,x)=>a+x.fb,0), aus=L.filter(x=>x.fb<0&&!x.ausfall).reduce((a,x)=>a+x.fb,0); const erg=L.filter(x=>x.kat!=='Steuern').reduce((a,x)=>a+x.fe,0); s+=ein+aus; M.push({m:mk,ein,aus,saldo:s,erg,zins:L.reduce((a,x)=>a+(x.zins||0)*faktor(x),0),tilg:L.reduce((a,x)=>a+(x.tilg||0)*faktor(x),0)}); }
   /* monatliche Fixkosten (Ergebnis, ohne Tilgung) und Kapitaldienst als Durchschnitt der nächsten 12 Monate */
-  const fixAus=Z.filter(x=>x.st==='fix'&&x.fe<0&&x.kat!=='Steuern'&&!x.rueck); const fixkosten=-fixAus.reduce((a,x)=>a+x.fe,0)/12;
-  const abfluss=-Z.filter(x=>x.st==='fix'&&x.fb<0&&!x.rueck).reduce((a,x)=>a+x.fb,0)/12;
+  const fixAus=Z.filter(x=>x.st==='fix'&&x.fe<0&&!x.ausfall&&x.kat!=='Steuern'&&!x.rueck); const fixkosten=-fixAus.reduce((a,x)=>a+x.fe,0)/12;
+  const abfluss=-Z.filter(x=>x.st==='fix'&&x.fb<0&&!x.ausfall&&!x.rueck).reduce((a,x)=>a+x.fb,0)/12;
   const steuern=-Z.filter(x=>x.kat==='Steuern'&&x.fb<0).reduce((a,x)=>a+x.fb,0);
   const rueckz=-Z.filter(x=>x.rueck&&x.fb<0).reduce((a,x)=>a+x.fb,0);
-  const umsatz=Z.filter(x=>x.typ==='Einnahme'&&x.src==='zs').reduce((a,x)=>a+x.fe,0); const ergebnis=M.reduce((a,m)=>a+m.erg,0);
+  const ausfall=-Z.filter(x=>x.ausfall).reduce((a,x)=>a+x.fe,0);
+  const umsatz=Z.filter(x=>x.typ==='Einnahme'&&x.src==='zs').reduce((a,x)=>a+x.fe,0)-ausfall; const ergebnis=M.reduce((a,m)=>a+m.erg,0);
   const gesichert=Z.filter(x=>x.typ==='Einnahme'&&x.src==='zs'&&x.st==='fix').reduce((a,x)=>a+x.b,0);
   const ueber=Z.filter(x=>x.ueber&&x.typ==='Einnahme'&&x.src==='zs'); const pipe=alleZahlungen().filter(x=>inSicht(x)&&x.st==='Pipeline'&&x.typ==='Einnahme').reduce((a,x)=>a+x.e*x.w,0);
   const fin=Z.filter(x=>x.src==='fi'); const finZins=fin.reduce((a,x)=>a+(x.zins||0),0), finTilg=fin.reduce((a,x)=>a+(x.tilg||0),0);
-  return {Z,K,start,min13,min12,W,M,fixkosten,abfluss,steuern,rueckz,umsatz,ergebnis,gesichert,ueber,pipe,finZins,finTilg}; }
+  return {ausfall,Z,K,start,min13,min12,W,M,fixkosten,abfluss,steuern,rueckz,umsatz,ergebnis,gesichert,ueber,pipe,finZins,finTilg}; }
 
 /* Ist-Zahlen aus den Kontoumsätzen (laufendes Jahr) */
 async function istLaden(){ if(ISTL) return; ISTL=true; const j=HEUTE.slice(0,4);
@@ -219,7 +226,8 @@ function renderUebersicht(){ const R=rechnen(); let h='';
    +kpi('Reichweite',R.abfluss>0?(R.start/R.abfluss).toLocaleString('de-DE',{maximumFractionDigits:1})+' Monate':'–','Kontostand geteilt durch monatliche Fixkosten inkl. Kapitaldienst ('+eur(R.abfluss)+')')
    +kpi('Freie Liquidität',eur(R.start-R.steuern-R.rueckz),'nach Rücklagen für Steuern ('+eur(R.steuern)+') und fällige Darlehen ('+eur(R.rueckz)+')',vz(R.start-R.steuern-R.rueckz))+'</div>';
   h+='<div class="bereich">Ergebnis</div><div class="kpis">'
-   +kpi('Umsatz netto 12 Monate (Plan)',eur(R.umsatz),'Monat: '+eur(R.umsatz/12))
+   +kpi('Umsatz netto 12 Monate (Plan)',eur(R.umsatz),'Monat: '+eur(R.umsatz/12)+(R.ausfall?' · nach Mietausfall':''))
+   +kpi('Mietausfall 12 Monate (erwartet)',eur(R.ausfall),'Quote laut Vorjahr: '+pz(SICHT.art==='obj'?maQuote(SICHT.wert):MAG)+' – Tabelle unten',R.ausfall?'neg':'')
    +kpi('Monatliche Fixkosten',eur(R.fixkosten),'Ergebnisbasis inkl. Zinsen, ohne Tilgung')
    +kpi('Ergebnis vor Steuern 12 Monate',eur(R.ergebnis),'Umsatzrendite '+pz(R.umsatz?R.ergebnis/R.umsatz:null),vz(R.ergebnis))+'</div>';
   h+='<div class="bereich">Vertrieb</div><div class="kpis">'
@@ -235,10 +243,16 @@ function renderUebersicht(){ const R=rechnen(); let h='';
   h+='</tbody></table></div><div class="sub" style="margin-top:6px">Markiert: Woche mit dem tiefsten Kontostand. Überfällige Positionen zählen in der ersten Woche.</div></div>';
   h+='<div class="card"><div class="ch">Vorschau 12 Monate</div><div class="scroll"><table><thead><tr><th>Monat</th><th class="n">Einnahmen</th><th class="n">Ausgaben</th><th class="n">Ergebnis</th><th class="n">Kontostand</th></tr></thead><tbody>';
   for(const m of R.M){ const tief=R.min12.d.slice(0,7)===m.m; h+='<tr'+(tief?' class="tief"':'')+'><td>'+MON[Number(m.m.slice(5))-1]+' '+m.m.slice(0,4)+'</td><td class="n pos">'+eur(m.ein)+'</td><td class="n neg">'+eur(m.aus)+'</td><td class="n '+vz(m.erg)+'">'+eur(m.erg)+'</td><td class="n '+vz(m.saldo)+'"><b>'+eur(m.saldo)+'</b></td></tr>'; }
-  h+='</tbody></table></div><div class="sub" style="margin-top:6px">Einnahmen und Ausgaben brutto (Konto), Ergebnis netto ohne Tilgung und ohne Steuern.</div></div></div>';
+  h+='</tbody></table></div><div class="sub" style="margin-top:6px">Einnahmen und Ausgaben brutto (Konto), Mieteinnahmen nach erwartetem Mietausfall. Ergebnis netto ohne Tilgung und ohne Steuern.</div></div></div>';
   /* Kontostand je Gesellschaft */
   if(SICHT.art==='gesamt'){ const G={}; for(const k of R.K) G[k.gesellschaft]=(G[k.gesellschaft]||0)+(Number(k.saldo)||0);
     h+='<div class="card"><div class="ch">Kontostand je Gesellschaft</div><table><thead><tr><th>Gesellschaft</th><th class="n">Kontostand</th></tr></thead><tbody>'+Object.keys(G).sort((a,b)=>a.localeCompare(b,'de')).map(g=>'<tr><td>'+esc(gesText(g))+'</td><td class="n '+vz(G[g])+'">'+eur(G[g])+'</td></tr>').join('')+'<tr class="sum"><td>Gesamt</td><td class="n">'+eur(R.start)+'</td></tr></tbody></table></div>'; }
+  /* Mietausfall im Vorjahr */
+  if(MA.length){ const L=MA.filter(m=>SICHT.art==='gesamt'||(SICHT.art==='ges'?m.gesellschaft===SICHT.wert:m.objekt===SICHT.wert)); const so=L.reduce((a,m)=>a+Number(m.soll),0), is=L.reduce((a,m)=>a+Number(m.ist),0);
+    h+='<div class="card"><div class="ch">Mietausfall im Vorjahr ('+dmy(MA[0].von)+' bis '+dmy(MA[0].bis)+')</div><div class="scroll"><table><thead><tr><th>Objekt</th><th>Gesellschaft</th><th class="n">Monatsmieten Soll</th><th class="n">darauf bezahlt</th><th class="n">nicht bezahlt</th><th class="n">Ausfall</th></tr></thead><tbody>'
+     +L.map(m=>'<tr><td>'+esc(objText(m.objekt))+'</td><td>'+esc(m.gesellschaft)+'</td><td class="n">'+eur(m.soll)+'</td><td class="n">'+eur(m.ist)+'</td><td class="n neg">'+eur(m.soll-m.ist)+'</td><td class="n">'+pz(Math.max(0,Number(m.ausfall_pct)/100))+'</td></tr>').join('')
+     +'<tr class="sum"><td colspan="2">Zusammen</td><td class="n">'+eur(so)+'</td><td class="n">'+eur(is)+'</td><td class="n">'+eur(so-is)+'</td><td class="n">'+pz(so?Math.max(0,1-is/so):null)+'</td></tr></tbody></table></div>'
+     +'<div class="sub" style="margin-top:6px">Monatsmieten der 12 Monate vor der Nahaus-Übernahme und die Zahlungen, die laut Nahaus auf genau diese Monatsmieten gebucht sind (auch spätere Nachzahlungen bis zur Übernahme). Die Quote je Objekt kürzt in der Vorschau die Mieteinnahmen; Objekte ohne eigene Zahl bekommen die Quote der Gruppe ('+pz(MAG)+').</div></div>'; }
   /* Plan gegen Ist */
   h+=planIst(R);
   /* Projekte */
