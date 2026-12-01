@@ -236,7 +236,7 @@ async function statusSetzen(sid,st,ausAsana,grund){const s=S.find(x=>x.id===sid)
   const patch={status:st,erledigt_am:st==='Erledigt'?new Date().toISOString():null};if(st!=='Erledigt'&&s.hw_erledigt&&!ausAsana)patch.hw_erledigt=false;
   const lg=eintrag('Status',(ausAsana?'aus Asana übernommen: ':'')+st+(grund?' · Grund: '+grund:''));if(grund)lg.grund=grund;
   if(!await speichern(s,patch,lg))return;render();
-  if(!ausAsana&&s.asana_gid){try{await asApi({aktion:'abschnitt',gid:s.asana_gid,abschnitt:ABSCHNITT[st],erledigt:st==='Erledigt'});toast('Status gespeichert und in Asana verschoben.');}catch(e){toast('Status gespeichert, Asana nicht aktualisiert: '+e.message);}}}
+  if(!ausAsana&&s.asana_gid){try{const z=await bkaZiel(s.jahr).catch(()=>null);if(z){await asApi({aktion:'erledigt',gid:s.asana_gid,wert:st==='Erledigt'});toast('Status gespeichert'+(st==='Erledigt'?' und in Asana erledigt.':'.'));}else{await asApi({aktion:'abschnitt',gid:s.asana_gid,abschnitt:ABSCHNITT[st],erledigt:st==='Erledigt'});toast('Status gespeichert und in Asana verschoben.');}}catch(e){toast('Status gespeichert, Asana nicht aktualisiert: '+e.message);}}}
 /* Erledigt mit Grund: Dialog in der Mitte, Grund frei eintippen oder aus Vorschlägen wählen */
 const ERL_GRUENDE=['Widerspruch berechtigt – Abrechnung korrigiert','Widerspruch teilweise berechtigt – Abrechnung korrigiert','Widerspruch unberechtigt – Abrechnung bleibt','Belegeinsicht gewährt, keine Einwände','Mieter hat Widerspruch zurückgenommen','Mit Mieter geeinigt','Doppelte Meldung'];
 function erledigtDialog(sid){const s=S.find(x=>x.id===sid);if(!s||s.status==='Erledigt')return;document.getElementById('erl-dlg')?.remove();
@@ -256,6 +256,11 @@ function asanaNotiz(s){const o=objVon(s),e=einVon(s),F=s.fotos||[];
 async function asNutzer(){if(ASU||ASUL)return;ASUL=true;try{ASU=(await asApi({aktion:'nutzer'})).nutzer||[];}catch(e){ASU=[];}
   let dl=document.getElementById('dl-asu');if(!dl){dl=document.createElement('datalist');dl.id='dl-asu';document.body.appendChild(dl);}
   dl.innerHTML=ASU.map(u=>`<option value="${esc(u.name)}">`).join('');document.querySelectorAll('input[list=dl-asu]').forEach(i=>i.placeholder='Name eintippen');}
+/* Widersprüche gehören in das Asana-Board „BKA <Jahr>“, Abschnitt „Widerspruch Nebenkostenabrechnung <Jahr>“ */
+const BKZ={'2025':Promise.resolve({projekt:'1218256299600791',abschnitt:'1221050504819581',name:'BKA 2025'})};async function bkaZiel(jahr){jahr=String(jahr||'').trim();if(!/^\d{4}$/.test(jahr))return null;
+  if(!BKZ[jahr])BKZ[jahr]=(async()=>{const L=(await asApi({aktion:'projekte'})).projekte||[];const p=L.find(x=>String(x.name).trim().toLowerCase()==='bka '+jahr);if(!p)return null;
+    const ab=await asApi({aktion:'abschnittSicher',projekt:p.gid,name:'Widerspruch Nebenkostenabrechnung '+jahr});return {projekt:p.gid,abschnitt:ab.abschnitt.gid,name:p.name};})().catch(e=>{delete BKZ[jahr];throw e;});
+  return BKZ[jahr];}
 const asuVon=n=>(ASU||[]).find(u=>u.name===String(n||'').trim())||null;
 async function zuSpeichern(sid){const s=S.find(x=>x.id===sid);const zn=(document.getElementById('zu-'+sid).value||'').trim(),fa=document.getElementById('fa-'+sid).value||'';
   const u=asuVon(zn);if(zn&&!u){toast('Person nicht gefunden – bitte einen Namen aus der Liste wählen oder das Feld leeren.');return;}
@@ -267,8 +272,8 @@ function nameAkte(voll,nach){const n=String(voll||'').split(',')[0].trim(),l=Str
 async function asanaAnlegen(sid){const s=S.find(x=>x.id===sid);if(!s||s.asana_gid)return;const o=objVon(s),e=einVon(s);
   const mk=(s.pid&&MK.find(x=>x.pid===s.pid))||null,mv=mieterVon(e),mkx=mk||(mv&&MK.find(x=>x.pid===mv.pid))||null;
   const person=mkx?nameAkte((MKE[mkx.pid]||{}).mieter||((mkx.kontakte||[])[0]||{}).name||mkx.mieter||'',(mkx.namen||[])[0]):(s.melder_rolle==='Mieter'?nameAkte(s.melder_name):'');
-  try{const j=await asApi({aktion:'anlegen',name:[o.kz,e&&String(e.bezeichnung||'').replace(/\s+/g,''),person,'Widerspruch BKA'+(s.jahr?' '+s.jahr:''),s.titel].filter(Boolean).join('_'),projekt:PROJEKT,abschnitt:ABSCHNITT[s.status]||ABSCHNITT.Neu,zustaendig:s.zustaendig_gid||'',faellig:s.faellig||'',notiz:asanaNotiz(s)});
-    await speichern(s,{asana_gid:j.aufgabe.gid,asana_link:j.aufgabe.link},eintrag('Asana','Aufgabe in „Mieter Meldungen“ angelegt'));toast('In Asana angelegt.');render();}
+  try{const z=await bkaZiel(s.jahr);const j=await asApi({aktion:'anlegen',name:[o.kz,e&&String(e.bezeichnung||'').replace(/\s+/g,''),person,'Widerspruch BKA'+(s.jahr?' '+s.jahr:''),s.titel].filter(Boolean).join('_'),projekt:z?z.projekt:PROJEKT,abschnitt:z?z.abschnitt:(ABSCHNITT[s.status]||ABSCHNITT.Neu),zustaendig:s.zustaendig_gid||'',faellig:s.faellig||'',notiz:asanaNotiz(s)});
+    await speichern(s,{asana_gid:j.aufgabe.gid,asana_link:j.aufgabe.link},eintrag('Asana','Aufgabe in „'+(z?z.name+' · Widerspruch Nebenkostenabrechnung '+s.jahr:'Mieter Meldungen')+'“ angelegt'));toast('In Asana angelegt'+(z?' ('+z.name+')':'')+'.');render();}
   catch(err){toast('Asana: '+(err.message||err));}}
 async function abgleich(){const L=S.filter(s=>offen(s)&&s.asana_gid);if(!L.length)return;const el=document.getElementById('sync');el.textContent='Gleiche mit Asana ab …';
   try{const j=await asApi({aktion:'status',gids:L.map(s=>s.asana_gid)});let n=0;
@@ -312,7 +317,18 @@ function abrSek(s){const o=objVon(s),L=ABR.filter(a=>!o.kz||a.kennung===o.kz),a=
     <label class="fl">Abrechnungsjahr<input id="ab-j-${s.id}" value="${esc(s.jahr||'')}" placeholder="z. B. 2025"></label></div>
    <div class="kvcol"><label class="fl">Strittiger Betrag in €<input id="ab-b-${s.id}" value="${s.betrag_strittig!=null?esc(String(s.betrag_strittig).replace('.',',')):''}" placeholder="z. B. 308,81"></label>
     <label class="fl">Betroffene Kostenarten<input id="ab-k-${s.id}" value="${esc(s.kostenarten||'')}" placeholder="z. B. Heizkosten, Müll"></label></div></div>
-   <div class="acts" style="margin-top:0"><button class="small primary" onclick="abrSpeichern('${s.id}')">Speichern</button>${a?`<button class="small" onclick="(window.top||window).location.href='/betriebskosten/${a.id}'">Abrechnung öffnen</button>`:''}</div>`;}
+   <div class="acts" style="margin-top:0"><button class="small primary" onclick="abrSpeichern('${s.id}')">Speichern</button>${a?`<button class="small" onclick="abrPdf('${s.id}',this)">Abrechnung öffnen</button><a class="lnk" style="margin-left:8px;cursor:pointer" onclick="(window.top||window).location.href='/betriebskosten/${a.id}'">zur Abrechnung im OS</a>`:''}</div>`;}
+/* Betriebskostenabrechnung dieses Mieters als PDF öffnen (das Schreiben, das beim Erstellen in OneDrive abgelegt wurde) */
+async function abrPdf(sid,btn){const s=S.find(x=>x.id===sid);if(!s||!s.abrechnung_id)return;const w=window.open('','_blank');const t=btn.textContent;btn.disabled=true;btn.textContent='Lädt …';
+  try{const {data,error}=await sb.from('bk_mietverhaeltnisse').select('id,mk_pid,einheit_id,schreiben_datei').eq('abrechnung_id',s.abrechnung_id);if(error)throw new Error(error.message);
+    const L=(data||[]).filter(m=>m.schreiben_datei&&m.schreiben_datei.od);const m=(s.pid&&L.find(x=>x.mk_pid===s.pid))||L.find(x=>x.einheit_id===s.einheit_id);
+    if(!m)throw new Error('Für diesen Mieter ist in der Abrechnung noch kein Schreiben erstellt.');
+    const api=async b=>{const r=await fetch('/api/onedrive',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+await token()},body:JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||('Fehler '+r.status));return j;};
+    const j=await api({aktion:'inhalt',id:m.schreiben_datei.od});
+    if(j.zuGross){const l=await api({aktion:'link',id:m.schreiben_datei.od});if(w)w.location.href=l.web;else window.open(l.web,'_blank');}
+    else{const bin=atob(j.daten),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);const u=URL.createObjectURL(new Blob([u8],{type:'application/pdf'}));if(w)w.location.href=u;else window.open(u,'_blank');}}
+  catch(e){if(w)w.close();toast('Abrechnung nicht geöffnet: '+(e.message||e));}
+  btn.disabled=false;btn.textContent=t;}
 async function abrSpeichern(sid){const s=S.find(x=>x.id===sid);if(!s)return;const v=i=>(document.getElementById(i+sid).value||'').trim();
   const al=v('ab-a-'),a=ABR.find(x=>abrLabel(x)===al);if(al&&!a){toast('Bitte eine Abrechnung aus der Liste wählen oder das Feld leeren.');return;}
   const jahr=Number(v('ab-j-'))||(a?Number(a.jahr):null),betrag=betragZahl(v('ab-b-')),k=v('ab-k-')||null;
