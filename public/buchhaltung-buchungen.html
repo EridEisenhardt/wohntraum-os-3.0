@@ -612,6 +612,8 @@ function classify(tx,k){
     if(r.scope==='allgemein'&&typ!=='allg') continue; if(r.scope==='objekt'&&typ==='allg') continue;
     if(tx.b>0 && r.kat==='verw' && r.dir!=='beide') continue; /* Verwaltungsregeln nie auf Eingänge anwenden */
     if(hit(r)){ let obj=r.obj||(r.kat==='verw'?'':(objInText(text)||kObj)); let unit=r.unit||'';
+      /* Objektkonto (z. B. Bankkonto H44): von dort wird nur für dieses Objekt gezahlt – Objekt des Kontos hat Vorrang vor dem Objekt der Regel */
+      if(kObj&&obj&&obj!==kObj&&!['verw','intern','ignore','ruecklast'].includes(r.kat)){ obj=kObj; unit=''; }
       if(r.kat==='miete'){const u=matchUnit(tx.n+' '+tx.z,obj?[obj]:null); if(u){unit=u.id; obj=obj||u.obj;}}
       return {obj,kat:r.kat,sub:r.sub||'',unit,src:'Regel',rule:r.id}; } }
   /* Eingänge = Mieten */
@@ -622,7 +624,7 @@ function classify(tx,k){
   if(ph) return {obj:ph.kat==='verw'?'':kObj,kat:ph.kat,sub:ph.sub||'',unit:'',src:'Fixkosten: '+ph.pos};
   const oT=objInText(text);
   if(typ==='inst') return {obj:oT,kat:'inst',sub:'',unit:'',src:oT?'Objekt im Text':'auto'};
-  return {obj:oT||kObj,kat:'',sub:'',unit:'',src:'auto'};
+  return {obj:kObj||oT,kat:'',sub:'',unit:'',src:'auto'};
 }
 /* __ges = ohne Objekt (Gesellschaft, z. B. verkauftes Objekt) */
 function isOpen(c){ if(c.kat==='') return true; if(c.obj==='__ges'&&['miete','sonst_ein','bk','inst','umbau','obj_sonst'].includes(c.kat)) return false; if(['miete','sonst_ein','bk','inst','umbau','darl','obj_sonst'].includes(c.kat) && !objKz().has(c.obj)) return true; if(c.kat==='verw'&&!c.sub) return true; return false; }
@@ -2359,7 +2361,7 @@ function karte(it,n){ const t=it.tx, c=it.c, ok=bestaetigt(it), ro=!canWrite||it
   h+='</div>';
   if(!belAn(it)&&h.endsWith('<div class="kz-bel"></div>')) h=h.slice(0,-'<div class="kz-bel"></div>'.length);
   if(it.split) h+='<div class="kz-f"><div class="sub">Aufgeteilt in '+it.parts.length+' Teile: '+esc(it.parts.map(p=>kontoLabel(p.c.kat,p.c.sub,p.c.ka)+(p.c.obj?' '+p.c.obj:'')).join(' · '))+'</div><a href="#" data-kdet="'+esc(it.id)+'">ändern</a></div>';
-  else h+='<div class="kz-f'+(ok?'':' vs')+'">'+kontoSelect('kk-'+n,c,ro,istNeu(it))+(['intern','ignore','ruecklast'].includes(c.kat)?'<span></span>':objSel('ko-'+n,c.obj||'',c.kat,c.sub).replace('<select ','<select data-kid="'+esc(it.id)+'"'+(ro?' disabled':'')+' title="Objekt" '))+'</div>'
+  else h+='<div class="kz-f'+(ok?'':' vs')+'">'+kontoSelect('kk-'+n,c,ro,istNeu(it),kontoObj(it))+(['intern','ignore','ruecklast'].includes(c.kat)?'<span></span>':objSel('ko-'+n,c.obj||'',c.kat,c.sub).replace('<select ','<select data-kid="'+esc(it.id)+'"'+(ro?' disabled':'')+' title="Objekt" '))+'</div>'
     +(ok?'':'<div class="kz-src">'+(c.src==='manuell'?'Noch nicht bestätigt – erst mit dem Kreis rechts ist die Buchung erfasst':'Vorschlag: '+esc(c.src||'automatisch'))+'</div>')
     +(!it.split&&c.kat==='bk'&&c.obj?bkUmlage('ku-'+n,c,ro):'');
   h+='</div>';
@@ -2534,18 +2536,20 @@ function kontoLabel(k,s,ka,obj){ if(!k) return 'nicht zugeordnet'; const x=KMAP[
   if(!x){ if(k==='bk') return 'Betriebskosten – Kostenart fehlt'; if(k==='verw') return 'Verwaltung – Art fehlt'; return KATN[k]||k; }
   if(obj===undefined) return x[0]+' '+x[1];
   const on=objNr(obj); return (x[0]+(on||'00'))+' '+(on?obj+' ':'')+x[1]; }
-function kontoSelectNeu(id,c,ro){ const x=neuKonto(c), kz=c.obj&&c.obj!=='__ges'?c.obj:'';
+function kontoSelectNeu(id,c,ro,nurObj){ const x=neuKonto(c), kz=c.obj&&c.obj!=='__ges'?c.obj:'';
   const curO=x&&kz?neuWert(x,kz):'', cur=kval(c.kat,c.sub,c.ka);
   const lab=curO?neuLabel(x,kz):c.kat?(KMAP[cur]?KMAP[cur][0]+' '+KMAP[cur][1]:kontoLabel(c.kat,c.sub,c.ka)):'';
   let h='<div class="kcombo"><input type="text" class="kc-in" id="'+id+'-q" data-kc="'+id+'" value="'+esc(lab)+'" placeholder="Konto: Objekt oder Begriff, z. B. M8 Instandhaltung" autocomplete="off"'+(ro?' disabled':'')+'><div class="kc-list" hidden></div>';
   h+='<select id="'+id+'" class="kc-sel" tabindex="-1" aria-hidden="true"'+(ro?' disabled':'')+'><option value="||"'+(c.kat?'':' selected')+'>– Konto wählen –</option>';
   let treffer=!!curO;
-  const kzs=objekte.map(o=>o.kz).sort((a,b)=>a.localeCompare(b,'de',{numeric:true}));
-  h+='<optgroup label="Objektkonten">'+kzs.map(k=>NEUK.map(y=>{ const v=neuWert(y,k); return '<option value="'+esc(v)+'"'+(v===curO?' selected':'')+'>'+esc(neuLabel(y,k))+'</option>'; }).join('')).join('')+'</optgroup>';
+  const kzs=(nurObj?[nurObj].concat(kz&&kz!==nurObj?[kz]:[]):objekte.map(o=>o.kz)).sort((a,b)=>a.localeCompare(b,'de',{numeric:true}));
+  h+='<optgroup label="'+(nurObj?'Objektkonten '+esc(nurObj):'Objektkonten')+'">'+kzs.map(k=>NEUK.map(y=>{ const v=neuWert(y,k); return '<option value="'+esc(v)+'"'+(v===curO?' selected':'')+'>'+esc(neuLabel(y,k))+'</option>'; }).join('')).join('')+'</optgroup>';
   for(const [g,l] of KONTEN){ if(!['Einnahmen','Verwaltung','Neutral'].includes(g)) continue; h+='<optgroup label="'+esc(g)+'">'+l.map(y=>{ const v=kval(y[2],y[3],y[4]); const sel=!treffer&&v===cur; if(sel) treffer=true; return '<option value="'+esc(v)+'"'+(sel?' selected':'')+'>'+esc(y[0]+' '+y[1])+'</option>'; }).join('')+'</optgroup>'; }
   if(c.kat&&!treffer) h=h.replace('<option value="||" selected>','<option value="||">').replace('<optgroup label="Objektkonten">','<option value="'+esc(cur+'|'+(kz||''))+'" selected>'+esc(lab||kontoLabel(c.kat,c.sub,c.ka))+'</option><optgroup label="Objektkonten">');
   return h+'</select></div>'; }
-function kontoSelect(id,c,ro,neu){ if(neu) return kontoSelectNeu(id,c,ro); const cur=kval(c.kat,c.sub,c.ka), bx=c.kat==='bk'&&c.obj&&c.ka?bkkFuer(c,c.kv):null, ix=c.kat==='inst'&&objNr(c.obj)?c.obj:'', curO=bx?'bk||'+bx.ka+'|'+bx.obj+'|'+bx.id:ix?'inst|||'+ix:'';
+/* Objekt des Bankkontos einer Buchung (nur bei Objektkonten, z. B. H44), sonst leer */
+const kontoObj=it=>{ const k=it&&it.k; return kontoTyp(k)==='obj'?k.obj:''; };
+function kontoSelect(id,c,ro,neu,nurObj){ if(neu) return kontoSelectNeu(id,c,ro,nurObj); const cur=kval(c.kat,c.sub,c.ka), bx=c.kat==='bk'&&c.obj&&c.ka?bkkFuer(c,c.kv):null, ix=c.kat==='inst'&&objNr(c.obj)?c.obj:'', curO=bx?'bk||'+bx.ka+'|'+bx.obj+'|'+bx.id:ix?'inst|||'+ix:'';
   const lab=bx?bkkNr(bx)+' '+bx.name:ix?kontoLabel('inst','','',ix):c.kat?(KMAP[cur]?KMAP[cur][0]+' '+KMAP[cur][1]:kontoLabel(c.kat,c.sub,c.ka)):'';
   let h='<div class="kcombo"><input type="text" class="kc-in" id="'+id+'-q" data-kc="'+id+'" value="'+esc(lab)+'" placeholder="Konto: Nummer oder Begriff" autocomplete="off"'+(ro?' disabled':'')+'><div class="kc-list" hidden></div>';
   h+='<select id="'+id+'" class="kc-sel" tabindex="-1" aria-hidden="true"'+(ro?' disabled':'')+'><option value="||"'+(c.kat?'':' selected')+'>– Konto wählen –</option>';
@@ -2715,7 +2719,7 @@ function renderDetail(it,list,o){
   h+='<div class="card"><div class="lab">Zuordnung '+(it.open?'<span class="pill mid">offen</span>':'<span class="pill ok">zugeordnet</span>')+' <span class="pill src" title="Woher kommt die Zuordnung?">'+esc(String(it.split?'aufgeteilt':c.src||'').slice(0,40))+'</span></div>';
   if(it.nh) h+='<div class="sub">Diese Mietzahlung ist in Nahaus abgeglichen – die Zuordnung kommt von dort.</div>';
   if(!it.split){
-    h+='<div class="frm"><label>Konto'+kontoSelect('z-kto',c,ro,istNeu(it))+'</label>';
+    h+='<div class="frm"><label>Konto'+kontoSelect('z-kto',c,ro,istNeu(it),kontoObj(it))+'</label>';
     if(istNeu(it)&&neuKonto(c)&&c.obj&&c.obj!=='__ges') h+='<div class="knr">Konto <b>'+esc(neuLabel(neuKonto(c),c.obj))+'</b></div>';
     else if(c.kat&&KMAP[kval(c.kat,c.sub,c.ka)]) h+='<div class="knr">Kontonummer <b>'+esc(kontoLabel(c.kat,c.sub,c.ka,c.obj||''))+'</b>'+(c.obj&&c.obj!=='__ges'&&!objNr(c.obj)?' <span class="pill mid">Objektnummer fehlt</span>':'')+'</div>';
     if(istNeu(it)){} else if(c.kat==='bk'&&c.kg) h+='<div class="sub" style="color:var(--warn)">Kostenart aus dem Text erkannt – bitte prüfen und mit „Erledigt“ bestätigen.</div>'; else if(c.kat==='bk'&&!c.ka) h+='<div class="sub" style="color:var(--warn)">Bitte die Kostenart wählen – sie wird für die Betriebskostenabrechnung gebraucht.</div>';
