@@ -112,7 +112,7 @@ const KATS=['Mieten','Sonstige Einnahmen','Energie','Wasser und Abwasser','Grund
 const IVM={'monatlich':1,'zweimonatlich':2,'quartalsweise':3,'halbjährlich':6,'jährlich':12};
 const VERGESSEN=[['Steuern','Steuervorauszahlungen (Körperschaft-, Gewerbe-, Einkommensteuer), Umsatzsteuer-Zahllast, Nachzahlungen aus Vorjahren'],['Personal','Geschäftsführergehalt samt Lohnsteuer und Sozialabgaben'],['Versicherungen','Jahreszahlungen wie Versicherungen'],['Verwaltung und Büro','Jahresabschluss, Beiträge und Lizenzen'],['Investitionen und Sonstiges','Ersatzinvestitionen (Fahrzeuge, IT, Ausstattung), Ausschüttungen und Privatentnahmen']];
 
-let ZS=[],KS=[],FI=[],GES=[],OBJ=[],ICH='',TAB='uebersicht',SICHT={art:'gesamt',wert:''},SZ='fix',IST=null,ISTL=false,FZ={q:'',typ:'',st:'',kat:''},OFFEN={};
+let LOHN=[],ZS=[],KS=[],FI=[],GES=[],OBJ=[],ICH='',TAB='uebersicht',SICHT={art:'gesamt',wert:''},SZ='fix',IST=null,ISTL=false,FZ={q:'',typ:'',st:'',kat:''},OFFEN={};
 try{ const s=JSON.parse(localStorage.getItem('fc_ui')||'{}'); if(s.tab) TAB=s.tab; if(s.sz) SZ=s.sz; if(s.sicht) SICHT=s.sicht; }catch(e){}
 const merk=()=>{ try{ localStorage.setItem('fc_ui',JSON.stringify({tab:TAB,sz:SZ,sicht:SICHT})); }catch(e){} };
 
@@ -127,7 +127,9 @@ const objVon=t=>{ t=String(t||'').trim(); if(!t) return ''; const k=t.split(' �
 
 async function laden(){
   try{ const u=await sb.auth.getUser(); ICH=(u.data&&u.data.user&&u.data.user.email)||''; }catch(e){}
-  const [z,k,f,g,o]=await Promise.all([sb.from('fc_zahlungsstroeme').select('*'),sb.from('fc_kontostaende').select('*'),sb.from('fc_finanzierungen').select('*'),sb.from('ges_gesellschaften').select('kuerzel,name,art'),sb.from('obj_objekte').select('kz,strasse,gesellschaft,status').order('kz')]);
+  const J=Number(HEUTE.slice(0,4));
+  const [z,k,f,g,o,l]=await Promise.all([sb.from('fc_zahlungsstroeme').select('*'),sb.from('fc_kontostaende').select('*'),sb.from('fc_finanzierungen').select('*'),sb.from('ges_gesellschaften').select('kuerzel,name,art'),sb.from('obj_objekte').select('kz,strasse,gesellschaft,status').order('kz'),sb.from('personal_matrix').select('*').in('jahr',[J-1,J])]);
+  LOHN=(l&&l.data)||[];
   const fehler=[z,k,f].find(x=>x.error); if(fehler){ $('main').innerHTML='<div class="hinw">Daten konnten nicht geladen werden: '+esc(fehler.error.message)+'. Bitte im OS anmelden und die Seite neu laden.</div>'; return; }
   ZS=z.data||[]; KS=k.data||[]; FI=f.data||[]; GES=(g.data||[]).sort((a,b)=>a.kuerzel.localeCompare(b.kuerzel,'de')); OBJ=(o.data||[]).filter(x=>x.kz!=='TEST').sort((a,b)=>a.kz.localeCompare(b.kz,'de',{numeric:true}));
   $('dl-ges').innerHTML=GES.map(x=>'<option value="'+esc(gesText(x.kuerzel))+'">').join('');
@@ -164,9 +166,14 @@ function fiZahlungen(f){ const out=[]; if(f.aktiv===false) return out;
   /* konzernintern: Gegenbuchung bei der Gesellschaft, die das Darlehen gegeben hat */
   const gg=f.konzernintern?gesAusName(f.geber):''; if(gg&&gg!==f.gesellschaft){ out.slice().forEach(x=>out.push(Object.assign({},x,{ges:gg,obj:'',b:-x.b,e:-x.e,typ:x.typ==='Ausgabe'?'Einnahme':'Ausgabe',bez:'Darlehen an '+gesName(f.gesellschaft),spiegel:true}))); }
   return out; }
+/* Personalkosten kommen aus den Lohnkosten (monatlich hochgeladene Abrechnungen): Durchschnitt der letzten drei abgerechneten Monate je Gesellschaft, fortgeschrieben ab dem Folgemonat */
+function lohnPlan(){ const G={}; for(const r of LOHN){ const g=gesAusName(r.unternehmen); if(!g) continue; for(let m=1;m<=12;m++){ const v=Number(r['m'+m]); if(!r['m'+m]&&r['m'+m]!==0) continue; const k=r.jahr+'-'+String(m).padStart(2,'0'); (G[g]=G[g]||{})[k]=(G[g][k]||0)+(v||0); } }
+  return Object.keys(G).sort().map(g=>{ const M=Object.keys(G[g]).sort(); const letzt=M[M.length-1]; const drei=[0,1,2].map(i=>addM(letzt+'-01',-i,1).slice(0,7)); const sum=drei.reduce((a,k)=>a+(G[g][k]||0),0);
+    return {ges:g,monat:r2(sum/3),letzt,von:drei[2],monate:G[g]}; }).filter(x=>x.monat>0); }
+function lohnZahlungen(){ const out=[]; for(const p of lohnPlan()){ let d=addM(p.letzt+'-01',1,28); while(d<=ENDE){ if(d>=HEUTE) out.push({d,b:-p.monat,e:-p.monat,ges:p.ges,obj:'',kat:'Personal',st:'fix',w:1,intern:false,proj:'',bez:'Personalkosten laut Lohnkosten',typ:'Ausgabe',src:'lohn'}); d=addM(d,1,28); } } return out; }
 const faktor=x=>x.st==='fix'?1:x.st==='geplant'?(SZ==='fix'?0:1):(SZ==='alle'?x.w:0);
 const inSicht=x=>SICHT.art==='gesamt'?!x.intern:SICHT.art==='ges'?x.ges===SICHT.wert:x.obj===SICHT.wert;
-function alleZahlungen(){ return ZS.flatMap(zsZahlungen).concat(FI.flatMap(fiZahlungen)); }
+function alleZahlungen(){ return ZS.flatMap(zsZahlungen).concat(FI.flatMap(fiZahlungen)).concat(lohnZahlungen()); }
 function zahlungen(){ return alleZahlungen().filter(inSicht).map(x=>Object.assign({},x,{fb:x.b*faktor(x),fe:x.e*faktor(x)})).filter(x=>x.fb!==0||x.fe!==0); }
 const ksSicht=()=>KS.filter(k=>k.aktiv!==false&&(SICHT.art==='gesamt'||(SICHT.art==='ges'?k.gesellschaft===SICHT.wert:k.objekt===SICHT.wert)));
 
@@ -273,7 +280,8 @@ function renderZS(){ const q=FZ.q.toLowerCase();
    +'<label class="fl">Status<input id="z-st" list="dl-st" data-wahl="1" value="'+esc(FZ.st)+'" placeholder="alle"></label>'
    +'<label class="fl">Kategorie<input id="z-kat" list="dl-kat" data-wahl="1" value="'+esc(FZ.kat)+'" placeholder="alle"></label></div></div>';
   const pr=ZS.filter(z=>z.notiz&&/bitte prüfen/i.test(z.notiz)).length; if(pr) h+='<div class="hinw">'+pr+' übernommene Positionen haben den Hinweis „bitte prüfen“ (Fälligkeit oder Intervall unklar). Suche nach „prüfen“ zeigt sie.</div>';
-  const fehlt=VERGESSEN.filter(([k])=>!ZS.some(z=>z.kategorie===k)); if(fehlt.length) h+='<div class="hinw"><b>Häufig vergessene Positionen</b> – noch nichts erfasst bei: '+fehlt.map(([k,t])=>esc(k)+' ('+esc(t)+')').join('; ')+'. Tilgungen und Zinsen kommen aus den Finanzierungen.</div>';
+  const LP=lohnPlan(); if(LP.length) h+='<div class="card"><div class="ch">Personalkosten aus den Lohnkosten</div><table><thead><tr><th>Gesellschaft</th><th>Grundlage</th><th class="n">Je Monat in der Vorschau</th></tr></thead><tbody>'+LP.map(p=>'<tr><td>'+esc(gesText(p.ges))+'</td><td>Durchschnitt '+esc(MON[Number(p.von.slice(5))-1]+' bis '+MON[Number(p.letzt.slice(5))-1]+' '+p.letzt.slice(0,4))+', fortgeschrieben ab '+esc(MON[Number(addM(p.letzt+'-01',1,1).slice(5,7))-1])+' zum 28.</td><td class="n neg">'+eur2(p.monat)+'</td></tr>').join('')+'</tbody></table><div class="sub" style="margin-top:6px">Kommt automatisch aus Personal › Lohnkosten (Löhne, Krankenkassen, Lohnsteuer). Hier nicht doppelt erfassen; Änderungen dort pflegen.</div></div>';
+  const fehlt=VERGESSEN.filter(([k])=>!ZS.some(z=>z.kategorie===k)&&!(k==='Personal'&&LP.length)); if(fehlt.length) h+='<div class="hinw"><b>Häufig vergessene Positionen</b> – noch nichts erfasst bei: '+fehlt.map(([k,t])=>esc(k)+' ('+esc(t)+')').join('; ')+'. Tilgungen und Zinsen kommen aus den Finanzierungen.</div>';
   const G={}; for(const z of L) (G[z.gesellschaft]=G[z.gesellschaft]||[]).push(z);
   if(!L.length) h+='<div class="leer">Keine Positionen.</div>';
   for(const g of Object.keys(G).sort((a,b)=>gesText(a).localeCompare(gesText(b),'de'))){ const R=G[g].sort((a,b)=>(a.objekt||'').localeCompare(b.objekt||'','de',{numeric:true})||a.typ.localeCompare(b.typ)||a.bezeichnung.localeCompare(b.bezeichnung,'de'));
