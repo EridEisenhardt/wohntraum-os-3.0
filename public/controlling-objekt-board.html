@@ -40,6 +40,12 @@ td{padding:6px 8px;border-bottom:1px solid var(--line)}
 tr.sum td{font-weight:700;background:var(--soft)}
 .scroll{overflow-x:auto}
 .pill.ok{background:var(--accent-soft);color:var(--accent)}
+.ovl{position:fixed;inset:0;background:#0d0e1a99;z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
+.dlg{background:var(--card);border-radius:14px;padding:20px;width:min(820px,100%);max-height:92vh;overflow:auto}.dlg h3{margin-bottom:12px}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px 14px}.fgrid .breit{grid-column:1/-1}.fgrid label.fl{min-width:0}
+.drop2{border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--muted);cursor:pointer}.drop2:hover{border-color:var(--accent)}
+.acts{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.acts .rechts{margin-left:auto;display:flex;gap:8px}
+button.b.p{background:var(--accent);color:#fff;border-color:var(--accent)}button.b.rot{color:var(--neg)}button.b:disabled{opacity:.55}
 .pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;font-weight:600;background:var(--warn-bg);color:var(--warn);white-space:nowrap}
 @media (max-width:700px){.wrap{padding:12px}label.fl{min-width:100%}.auswahl{margin-left:0}}
 </style></head><body>
@@ -56,7 +62,7 @@ tr.sum td{font-weight:700;background:var(--soft)}
   </div>
   <div class="kacheln" id="kacheln"><div class="sub">Wird geladen …</div></div>
 </div>
-<datalist id="dl-ges"></datalist><datalist id="dl-ber"></datalist><datalist id="dl-jahr"></datalist><datalist id="dl-mon"></datalist>
+<div id="ovl"></div><datalist id="dl-ges"></datalist><datalist id="dl-ber"></datalist><datalist id="dl-jahr"></datalist><datalist id="dl-mon"></datalist>
 <script>
 const sb=window.supabase.createClient('https://jqzxctfqvcwbctpjksvg.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpxenhjdGZxdmN3YmN0cGprc3ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxMzA0MzIsImV4cCI6MjA5NzcwNjQzMn0.RKIbZxJdusKWWPjBJqlxZ8e1m8So02UslOg55YRsn3o');
 const $=id=>document.getElementById(id);
@@ -121,50 +127,144 @@ async function erlLaden(){ if(!ERLDOC&&!ERLL){ ERLL=true; const {data,error}=awa
   if(!ERLDOC) return; const z=zeitraum(), key=z.join('|'); if(ERL.key===key&&ERL.rows) return; const von=isoVon(z[0]).slice(0,7), bis=isoVon(z[1]).slice(0,7);
   ERL.key=key; ERL.rows=(ERLDOC.mv||[]).map(x=>{ let so=0,is=0; for(const [ym,v] of Object.entries(x.m||{})){ if(ym>=von&&ym<=bis){ so+=v[0]; is+=v[1]; } } return {pid:x.pid,obj:x.obj,einheit:x.einheit,mieter:x.mieter,mv_von:x.von,mv_bis:x.bis,soll:Math.round(so*100)/100,ist:Math.round(is*100)/100}; }).filter(r=>r.soll||r.ist);
   render(); }
-/* Gesellschaften ohne Mieteinnahmen (KiBo): Erlöse aus der Buchhaltung.
-   Soll: regelmäßige Rechnungen an die anderen Gesellschaften (wiederkehrende Zahlungen mit Empfänger KiBo), je Objekt und Monat.
-   Ist: Eingänge auf den KiBo-Konten mit 8210 Sonstige Erlöse oder 8220 Erlöse KiBo; das Objekt ergibt sich aus dem zahlenden Konto. */
-const ERL_BUCH={KiBo:/kibo/i};
-let EB={jahr:'',tx:null,wz:null,ks:null,fehler:''};
-async function ebLaden(){ const j=F.jahr; if(EB.jahr===j&&EB.tx) return; EB={jahr:j,tx:null,wz:null,ks:null,fehler:''};
-  const [bu,wz,ks]=await Promise.all([sb.from('os_docs').select('pfad,tx:data->tx').eq('app','oc').like('pfad','buchungen/%_'+j+'-%'),
-    sb.from('wiederkehrende_zahlungen').select('objekt,empfaenger,zweck,betrag,turnus,aktiv,notiz,gesellschaft').eq('aktiv',true),
-    sb.from('fc_kontostaende').select('iban,gesellschaft,objekt,konto')]);
-  if(EB.jahr!==j) return; const err=[bu,wz,ks].find(x=>x.error); if(err){ EB.fehler=err.error.message; EB.tx=[]; EB.wz=[]; EB.ks=[]; render(); return; }
-  EB.ks=ks.data||[]; EB.wz=wz.data||[]; const L=[];
-  for(const d of bu.data||[]){ const key=(d.pfad.match(/^buchungen\/(.+)_\d{4}-\d{2}$/)||[])[1]||''; const k=EB.ks.find(x=>x.iban===key); const ges=k?k.gesellschaft:(/kibo/i.test(key)?'KiBo':'');
-    for(const t of d.tx||[]){ const teile=Array.isArray(t.sp)&&t.sp.length?t.sp.map(p=>({b:Number(p.b)||0,k:p.k,t:p.t})):[{b:Number(t.b)||0,k:t.k}];
-      for(const p of teile) if(p.k==='sonst_ein'&&p.b>0){ const zk=EB.ks.find(x=>x.iban===t.i); L.push({d:t.d,b:p.b,ges,obj:zk&&zk.objekt||'',n:t.n||'',z:(t.z||'').replace(/^PMNT · /,'')+(p.t?' · '+p.t:'')}); } } }
-  EB.tx=L; render(); }
-const IVM2={monatlich:1,zweimonatlich:2,vierteljaehrlich:3,halbjaehrlich:6,jaehrlich:12};
-function ebSoll(){ const re=ERL_BUCH[F.ges]; if(!re||!EB.wz) return null; const z=zeitraum(); let v=isoVon(z[0]).slice(0,7), b=isoVon(z[1]).slice(0,7); const jetzt=HEUTE.slice(0,7); if(b>jetzt) b=jetzt;
-  const G={}; for(const w of EB.wz){ if(!re.test(w.empfaenger||'')||!(Number(w.betrag)>0)) continue; const sm=(String(w.notiz||'').match(/seit (\d{2})\/(\d{4})/)||[]);
-    /* Beginn: „seit MM/JJJJ“ in der Notiz der wiederkehrenden Zahlung, sonst der erste Monat mit einem Eingang vom Konto des Objekts */
-    const erst=(EB.tx||[]).filter(x=>x.ges===F.ges&&x.obj===w.objekt).map(x=>x.d.slice(0,7)).sort()[0]||''; const start=sm.length?sm[2]+'-'+sm[1]:erst; const startQ=sm.length?'laut Notiz':erst?'erster Eingang':'';
-    const schritt=IVM2[w.turnus]||1; let n=0; for(let m=v; m<=b; m=String(Number(m.slice(5))===12?Number(m.slice(0,4))+1+'-01':m.slice(0,4)+'-'+String(Number(m.slice(5))+1).padStart(2,'0'))){ if(start&&m<start) continue; if((Number(m.slice(5))-1)%schritt===0) n++; }
-    if(!n) continue; const x=(G[w.objekt]=G[w.objekt]||{obj:w.objekt,leistung:[],soll:0,ist:0,monate:n}); x.leistung.push(w.zweck+' '+eur(Number(w.betrag))+(schritt>1?' ('+w.turnus+')':' je Monat')+(start?' seit '+start.slice(5)+'/'+start.slice(0,4)+' ('+startQ+')':'')); x.soll+=Number(w.betrag)*n; }
-  return G; }
-function ebZeilen(){ if(!ERL_BUCH[F.ges]||!EB.tx) return null; if(F.ber&&F.ber!=='__allg') return []; const z=zeitraum(), v=isoVon(z[0]), b=isoVon(z[1]);
-  return EB.tx.filter(x=>x.ges===F.ges&&x.d>=v&&x.d<=b).sort((a,c)=>a.d.localeCompare(c.d)); }
-function ebObjekte(){ const G=ebSoll(), L=ebZeilen(); if(!G||!L) return null; const R=Object.assign({},G);
-  for(const x of L){ const k=G[x.obj]?x.obj:'__sonst'; (R[k]=R[k]||{obj:k,leistung:[],soll:0,ist:0}).ist+=x.b; }
-  return Object.values(R).sort((a,c)=>a.obj==='__sonst'?1:c.obj==='__sonst'?-1:natur(a.obj,c.obj)); }
-function erlBuchKachel(){ const O=ebObjekte(), L=ebZeilen(); const soll=O?O.reduce((a,x)=>a+x.soll,0):null, ist=L?L.reduce((a,x)=>a+x.b,0):null, offen=O?O.filter(x=>x.obj!=='__sonst').reduce((a,x)=>a+Math.max(0,x.soll-x.ist),0):null;
-  const zahl=(v,cls)=>'<div class="z'+(v==null?'':' da')+(cls?' '+cls:'')+'">'+(v==null?'lädt …':eur(v))+'</div>';
-  let h='<div class="werte"><button class="wert btn'+(ERL.liste==='soll'?' on':'')+'" data-erl="soll"><div class="l">Soll · Liste</div>'+zahl(soll)+'</button>'
-   +'<button class="wert btn'+(ERL.liste==='ist'?' on':'')+'" data-erl="ist"><div class="l">Ist · Liste</div>'+zahl(ist)+'</button>'
-   +'<div class="wert"><div class="l">Differenz (Ist – Soll)</div>'+zahl(soll==null||ist==null?null:ist-soll,ist-soll<-0.005?'neg':ist-soll>0.005?'pos':'')+'</div></div>';
+/* Gesellschaften ohne Mieteinnahmen (z. B. KiBo): Erlöse aus den eigenen Rechnungen.
+   Rechnungen werden hier hochgeladen: einmalig (zählt im Monat der Fälligkeit) oder wiederkehrend (zählt jeden Monat ab Beginn, bis sie gestoppt wird).
+   Bezahlt: Eingänge auf den Konten der Gesellschaft (Buchhaltung), dem Kunden über den Namen oder die IBAN zugeordnet –
+   zuerst nach Rechnungsnummer im Verwendungszweck, dann nach gleichem Betrag, der Rest auf die ältesten offenen Rechnungen. */
+const ERL_BUCH={KiBo:1};
+const TURNUS_M={monatlich:1,quartalsweise:3,'halbjährlich':6,'jährlich':12};
+let EB={key:'',tx:null,re:null,fehler:''}, RE_OFFEN=false, REDLG=null;
+const nrm=s=>String(s||'').toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[^a-z0-9]+/g,' ').trim();
+const ymAdd=(ym,n)=>{ const y=Number(ym.slice(0,4)), m=Number(ym.slice(5,7))-1+n; return (y+Math.floor(m/12))+'-'+String((m%12+12)%12+1).padStart(2,'0'); };
+const tagIn=(ym,t)=>{ const last=new Date(Number(ym.slice(0,4)),Number(ym.slice(5,7)),0).getDate(); return ym+'-'+String(Math.min(t||1,last)).padStart(2,'0'); };
+async function ebLaden(force){ const j=F.jahr, key=F.ges+'|'+j; if(!force&&EB.key===key&&EB.tx) return; EB={key,tx:null,re:null,fehler:''};
+  const [bu,re,ks]=await Promise.all([sb.from('os_docs').select('pfad,tx:data->tx').eq('app','oc').like('pfad','buchungen/%_'+j+'-%'),
+    sb.from('ob_rechnungen').select('*').eq('gesellschaft',F.ges),sb.from('fc_kontostaende').select('iban,gesellschaft')]);
+  if(EB.key!==key) return; const err=[bu,re,ks].find(x=>x.error); if(err){ EB.fehler=err.error.message; EB.tx=[]; EB.re=[]; render(); return; }
+  const eigene=(ks.data||[]).filter(k=>k.gesellschaft===F.ges).map(k=>k.iban); const L=[];
+  for(const d of bu.data||[]){ const k=(d.pfad.match(/^buchungen\/(.+)_\d{4}-\d{2}$/)||[])[1]||''; if(!eigene.includes(k)&&!new RegExp('^K-'+F.ges.toLowerCase()+'-','i').test(k)) continue;
+    for(const t of d.tx||[]){ const b=Number(t.b)||0; if(b<=0||['intern','ignore','ruecklast'].includes(t.k)) continue; L.push({d:t.d,b,n:t.n||'',z:String(t.z||'').replace(/^PMNT · /,''),i:t.i||'',k:t.k||''}); } }
+  EB.tx=L.sort((a,b)=>a.d.localeCompare(b.d)); EB.re=re.data||[]; render(); }
+/* Fälligkeiten im Jahr: einmalige Rechnungen am Fälligkeitstag, wiederkehrende je Turnus bis heute bzw. bis zum Stopp */
+function ebFaelle(){ if(!EB.re) return null; const j=F.jahr, jetzt=HEUTE.slice(0,7), out=[];
+  for(const r of EB.re){ const b=Number(r.betrag_brutto)||0; if(!b) continue;
+    if(r.art==='einmalig'){ const d=r.faellig||r.rechnungsdatum; if(d&&d.slice(0,4)===j) out.push({r,d,b,offen:b,txt:(r.rechnungsnr?'Rechnung '+r.rechnungsnr:'Rechnung')+(r.leistung?' · '+r.leistung:'')}); continue; }
+    if(!r.ab_monat) continue; const s=TURNUS_M[r.turnus]||1; let ende=r.bis_monat&&r.bis_monat<jetzt?r.bis_monat:jetzt; if(ende>j+'-12') ende=j+'-12';
+    for(let ym=r.ab_monat; ym<=ende; ym=ymAdd(ym,s)){ if(ym.slice(0,4)!==j) continue; out.push({r,d:tagIn(ym,r.tag),b,offen:b,txt:(r.leistung||'wiederkehrend')+' '+MON[Number(ym.slice(5))-1]}); } }
+  return out.sort((a,b)=>a.d.localeCompare(b.d)); }
+function kundeVon(t,kunden){ const n=' '+nrm(t.n)+' ';
+  for(const k of kunden){ if(k.ibans.includes(t.i)) return k.name; } for(const k of kunden){ if(k.tok.some(w=>n.includes(' '+w+' ')||n.includes(w))) return k.name; } return ''; }
+function ebRechnen(){ const FA=ebFaelle(); if(!FA||!EB.tx) return null; FA.forEach(f=>{ f.offen=f.b; f.zahl=[]; });
+  const kn=[...new Set(EB.re.map(r=>r.kunde))].map(name=>({name,ibans:EB.re.filter(r=>r.kunde===name&&r.zahler_iban).map(r=>r.zahler_iban.replace(/\s/g,'')),tok:nrm(name).split(' ').filter(w=>w.length>=5&&!['gmbh','kg','co'].includes(w))}));
+  const Z=EB.tx.map(t=>Object.assign({},t,{kunde:kundeVon(t,kn),rest:t.b,an:[]}));
+  const zu=(z,f,b)=>{ b=Math.min(b,f.offen,z.rest); if(b<=0.005) return; f.offen=Math.round((f.offen-b)*100)/100; z.rest=Math.round((z.rest-b)*100)/100; f.zahl.push({d:z.d,b}); z.an.push({f,b}); };
+  for(const z of Z){ if(!z.kunde) continue; const F2=FA.filter(f=>f.r.kunde===z.kunde); const zw=' '+nrm(z.z)+' ';
+    for(const f of F2){ if(z.rest<=0.005) break; if(f.r.rechnungsnr&&zw.includes(' '+nrm(f.r.rechnungsnr)+' ')) zu(z,f,z.rest); }
+    if(z.rest>0.005){ /* gleicher Betrag: die Fälligkeit, die zeitlich am nächsten an der Zahlung liegt (höchstens einen Monat später) */
+      const tz=Date.parse(z.d); const K=F2.filter(f=>f.offen>0.005&&Math.abs(f.offen-z.rest)<0.01&&Date.parse(f.d)<=tz+31*864e5).sort((a,b)=>Math.abs(Date.parse(a.d)-tz)-Math.abs(Date.parse(b.d)-tz)); if(K[0]) zu(z,K[0],z.rest); } }
+  for(const z of Z){ if(!z.kunde||z.rest<=0.005) continue; for(const f of FA.filter(f=>f.r.kunde===z.kunde&&f.offen>0.005)){ if(z.rest<=0.005) break; zu(z,f,z.rest); } }
+  return {FA,Z}; }
+function ebPeriode(){ const R=ebRechnen(); if(!R) return null; const z=zeitraum(), v=isoVon(z[0]), b=isoVon(z[1]);
+  const obj=F.ber&&F.ber!=='__allg'?F.ber:'';
+  const FA=R.FA.filter(f=>f.d>=v&&f.d<=b&&(!obj||f.r.objekt===obj));
+  const Z=R.Z.filter(t=>t.d>=v&&t.d<=b&&(t.an.length?(!obj||t.an.some(a=>a.f.r.objekt===obj)):(!obj&&t.k==='sonst_ein')));
+  const sonst=obj?0:R.Z.filter(t=>t.d>=v&&t.d<=b&&!t.an.length&&t.k==='sonst_ein').reduce((a,t)=>a+t.b,0);
+  const soll=FA.reduce((a,f)=>a+f.b,0), bez=FA.reduce((a,f)=>a+f.b-f.offen,0);
+  const regel=EB.re.filter(r=>r.art==='wiederkehrend'&&(!r.bis_monat||r.bis_monat>=HEUTE.slice(0,7))&&(!obj||r.objekt===obj)).reduce((a,r)=>a+(Number(r.betrag_brutto)||0)/(TURNUS_M[r.turnus]||1),0);
+  return {FA,Z,soll,ist:bez+sonst,bez,sonst,regel}; }
+function ebZeilen(){ const P=ebPeriode(); return P?P.Z:null; }
+function erlBuchKachel(){ const P=ebPeriode(); const zahl=(v,cls)=>'<div class="z'+(v==null?'':' da')+(cls?' '+cls:'')+'">'+(v==null?'lädt …':eur(v))+'</div>';
+  const diff=P?P.ist-P.soll:null;
+  let h='<div class="werte"><button class="wert btn'+(ERL.liste==='soll'?' on':'')+'" data-erl="soll"><div class="l">Soll · Liste</div>'+zahl(P&&P.soll)+'</button>'
+   +'<button class="wert btn'+(ERL.liste==='ist'?' on':'')+'" data-erl="ist"><div class="l">Ist · Liste</div>'+zahl(P&&P.ist)+'</button>'
+   +'<div class="wert"><div class="l">Differenz (Ist – Soll)</div>'+zahl(diff,diff<-0.005?'neg':diff>0.005?'pos':'')+'</div>'
+   +'<button class="wert btn'+(RE_OFFEN?' on':'')+'" data-reverw="1"><div class="l">Regelmäßig je Monat · Rechnungen</div>'+zahl(P&&P.regel)+'</button></div>';
   if(EB.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(EB.fehler)+'</div>';
-  if(F.ber&&F.ber!=='__allg') h+='<div class="quelle">Die Erlöse von '+esc(F.ges)+' gehören zur Gesellschaft (Allgemein), nicht zu einem Objekt.</div>';
-  if(O&&ERL.liste==='soll') h+='<div class="liste"><div class="kopfz"><b>Rechnungen je Objekt</b><span class="quelle">'+O.length+' Zeilen</span><span class="r"><button class="b" data-erldl="pdf">PDF</button><button class="b" data-erldl="xlsx">Excel</button></span></div>'
-    +'<div class="scroll"><table><thead><tr><th>Objekt</th><th>Leistung</th><th class="n">Soll</th><th class="n">bezahlt</th><th class="n">offen</th></tr></thead><tbody>'
-    +O.map(x=>'<tr><td>'+esc(x.obj==='__sonst'?'sonstige Erlöse':x.obj)+'</td><td>'+esc(x.leistung.join(', ')||'ohne feste Rechnung')+'</td><td class="n">'+(x.obj==='__sonst'?'–':eur(x.soll))+'</td><td class="n">'+eur(x.ist)+'</td><td class="n'+(x.soll-x.ist>0.005&&x.obj!=='__sonst'?' neg':'')+'">'+(x.obj==='__sonst'?'–':eur(Math.max(0,x.soll-x.ist)))+'</td></tr>').join('')
-    +'<tr class="sum"><td colspan="2">Summe</td><td class="n">'+eur(soll)+'</td><td class="n">'+eur(ist)+'</td><td class="n">'+eur(offen)+'</td></tr></tbody></table></div></div>';
-  if(L&&ERL.liste==='ist') h+='<div class="liste"><div class="kopfz"><b>Eingänge laut Buchhaltung</b><span class="quelle">'+L.length+' Buchungen</span><span class="r"><button class="b" data-erldl="pdf">PDF</button><button class="b" data-erldl="xlsx">Excel</button></span></div>'
-    +'<div class="scroll"><table><thead><tr><th>Datum</th><th>Objekt</th><th>Von</th><th>Verwendungszweck</th><th class="n">Betrag</th></tr></thead><tbody>'
-    +L.map(x=>'<tr><td>'+dmy(x.d)+'</td><td>'+esc(x.obj||'–')+'</td><td>'+esc(x.n)+'</td><td>'+esc(x.z)+'</td><td class="n">'+eur(x.b)+'</td></tr>').join('')
-    +'<tr class="sum"><td colspan="4">Summe</td><td class="n">'+eur(ist)+'</td></tr></tbody></table></div></div>';
-  return h+'<div class="quelle">Soll: regelmäßige Rechnungen von '+esc(F.ges)+' laut <b>Monatswechsel Fixkosten</b> (wiederkehrende Zahlungen mit Empfänger '+esc(F.ges)+'), fällige Monate im Zeitraum ab Beginn (in der Notiz der wiederkehrenden Zahlung „seit MM/JJJJ“ eintragen, sonst gilt der erste Eingang). Ist: Eingänge auf den Konten von '+esc(F.ges)+' mit <b>8210</b> oder <b>8220</b>, auch noch nicht bestätigte; das Objekt ergibt sich aus dem zahlenden Konto.</div>'; }
+  if(P&&RE_OFFEN) h+=reListe();
+  if(P&&ERL.liste==='soll') h+='<div class="liste"><div class="kopfz"><b>Fällige Rechnungen</b><span class="quelle">'+P.FA.length+' Fälligkeiten</span><span class="r"><button class="b" data-erldl="pdf">PDF</button><button class="b" data-erldl="xlsx">Excel</button></span></div>'
+    +'<div class="scroll"><table><thead><tr><th>Fällig</th><th>Kunde</th><th>Objekt</th><th>Rechnung</th><th class="n">Soll</th><th class="n">bezahlt</th><th class="n">offen</th></tr></thead><tbody>'
+    +P.FA.map(f=>'<tr><td>'+dmy(f.d)+'</td><td>'+esc(f.r.kunde)+'</td><td>'+esc(f.r.objekt||'')+'</td><td>'+esc(f.txt)+'</td><td class="n">'+eur(f.b)+'</td><td class="n">'+eur(f.b-f.offen)+'</td><td class="n'+(f.offen>0.005?' neg':'')+'">'+eur(f.offen)+'</td></tr>').join('')
+    +'<tr class="sum"><td colspan="4">Summe</td><td class="n">'+eur(P.soll)+'</td><td class="n">'+eur(P.bez)+'</td><td class="n">'+eur(P.soll-P.bez)+'</td></tr></tbody></table></div></div>';
+  if(P&&ERL.liste==='ist') h+='<div class="liste"><div class="kopfz"><b>Zahlungseingänge</b><span class="quelle">'+P.Z.length+' Eingänge</span><span class="r"><button class="b" data-erldl="pdf">PDF</button><button class="b" data-erldl="xlsx">Excel</button></span></div>'
+    +'<div class="scroll"><table><thead><tr><th>Datum</th><th>Von</th><th>Verwendungszweck</th><th>zugeordnet</th><th class="n">Betrag</th></tr></thead><tbody>'
+    +P.Z.map(t=>'<tr><td>'+dmy(t.d)+'</td><td>'+esc(t.n)+'</td><td>'+esc(t.z)+'</td><td>'+esc(t.an.length?t.an.map(a=>a.f.txt).join(', ')+(t.rest>0.005?' · Rest '+eur(t.rest)+' ohne Rechnung':''):'sonstige Erlöse')+'</td><td class="n">'+eur(t.b)+'</td></tr>').join('')
+    +'<tr class="sum"><td colspan="4">Summe (bezahlt auf Rechnungen '+eur(P.bez)+(P.sonst?', sonstige Erlöse '+eur(P.sonst):'')+')</td><td class="n">'+eur(P.ist)+'</td></tr></tbody></table></div></div>';
+  return h+'<div class="quelle">Soll: die hier hinterlegten Rechnungen von '+esc(F.ges)+' – einmalige im Monat der Fälligkeit, wiederkehrende jeden Monat ab Beginn bis zum Stopp. Ist: Zahlungen auf den Konten von '+esc(F.ges)+' laut Buchhaltung, dem Kunden über Name oder IBAN zugeordnet (Rechnungsnummer im Verwendungszweck, sonst gleicher Betrag, sonst die älteste offene Rechnung). Eingänge mit Konto 8210/8220 ohne Rechnung zählen als sonstige Erlöse.</div>'; }
+function reListe(){ const L=EB.re.slice().sort((a,b)=>a.art.localeCompare(b.art)||natur(a.kunde,b.kunde)||natur(a.objekt,b.objekt)||String(b.rechnungsdatum||'').localeCompare(String(a.rechnungsdatum||'')));
+  const lauf=r=>r.art==='wiederkehrend'?(r.bis_monat&&r.bis_monat<HEUTE.slice(0,7)?'gestoppt '+r.bis_monat.slice(5)+'/'+r.bis_monat.slice(0,4):'läuft')+' · ab '+(r.ab_monat?r.ab_monat.slice(5)+'/'+r.ab_monat.slice(0,4):'?'):'fällig '+dmy(r.faellig||r.rechnungsdatum);
+  const zeile=r=>'<tr><td>'+esc(r.kunde)+'</td><td>'+esc(r.objekt||'')+'</td><td>'+esc([r.rechnungsnr?'Nr. '+r.rechnungsnr:'',r.leistung].filter(Boolean).join(' · '))+'</td><td>'+esc(lauf(r))+(r.art==='wiederkehrend'?' · '+esc(r.turnus):'')+'</td><td class="n">'+eur(Number(r.betrag_brutto))+'</td><td class="n">'+(r.datei&&r.datei.pfad?'<button class="b" data-redatei="'+r.id+'">PDF</button> ':'')+'<button class="b" data-reedit="'+r.id+'">bearbeiten</button>'+(r.art==='wiederkehrend'&&!(r.bis_monat&&r.bis_monat<HEUTE.slice(0,7))?' <button class="b" data-restop="'+r.id+'">stoppen</button>':'')+'</td></tr>';
+  const W=L.filter(r=>r.art==='wiederkehrend'), E=L.filter(r=>r.art==='einmalig');
+  return '<div class="liste"><div class="kopfz"><b>Rechnungen von '+esc(F.ges)+'</b><span class="r"><button class="b" data-reneu="1">Rechnung hochladen</button></span></div>'
+   +'<div class="scroll"><table><thead><tr><th>Kunde</th><th>Objekt</th><th>Rechnung / Leistung</th><th>Zeitraum</th><th class="n">Betrag brutto</th><th></th></tr></thead><tbody>'
+   +'<tr><td colspan="6" style="background:var(--soft);font-weight:700">Wiederkehrend ('+W.length+')</td></tr>'+W.map(zeile).join('')
+   +'<tr><td colspan="6" style="background:var(--soft);font-weight:700">Einmalig ('+E.length+')</td></tr>'+E.map(zeile).join('')+'</tbody></table></div></div>'; }
+
+/* ---------- Rechnung hochladen / bearbeiten ---------- */
+const ARTEN_RE=['einmalig','wiederkehrend'], TURNUS_L=['monatlich','quartalsweise','halbjährlich','jährlich'];
+const monTxt=ym=>ym?ym.slice(5)+'/'+ym.slice(0,4):'';
+const monIso=t=>{ t=String(t||'').trim(); if(!t) return ''; let m=t.match(/^(\d{1,2})[./](\d{4})$/); if(m) return m[2]+'-'+m[1].padStart(2,'0'); m=t.match(/^(\d{4})-(\d{2})$/); return m?t:null; };
+const datIso2=t=>{ t=String(t||'').trim(); if(!t) return ''; let m=t.match(/^(\d{4})-(\d{2})-(\d{2})$/); if(m) return t; m=t.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/); if(!m) return null; const y=m[3].length===2?'20'+m[3]:m[3]; return y+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'); };
+const zahlDe=v=>{ v=String(v==null?'':v).trim().replace(/\s|€/g,''); if(!v) return null; if(v.includes(',')) v=v.replace(/\./g,'').replace(',','.'); const n=Number(v); return isFinite(n)?n:null; };
+function reDialog(r){ r=r||{art:'einmalig',ust_satz:19,turnus:'monatlich',tag:1}; REDLG={id:r.id||null,datei:r.datei||null,file:null};
+  const kunden=[...new Set((EB.re||[]).map(x=>x.kunde))].sort((a,b)=>a.localeCompare(b,'de'));
+  const f=(id,l,v,o)=>'<label class="fl">'+esc(l)+'<input id="re-'+id+'" value="'+esc(v==null?'':v)+'"'+(o&&o.list?' list="'+o.list+'" data-wahl="1" autocomplete="off"':'')+(o&&o.ph?' placeholder="'+esc(o.ph)+'"':'')+'></label>';
+  let h='<div class="ovl"><div class="dlg"><h3>'+(r.id?'Rechnung bearbeiten':'Rechnung hochladen')+'</h3>'
+   +'<div class="drop2" id="re-drop">'+(r.datei&&r.datei.name?'Datei: <b>'+esc(r.datei.name)+'</b> – neue Datei hierher ziehen oder klicken':'<b>Rechnung als PDF hierher ziehen</b> oder klicken – die KI liest Nummer, Datum, Kunde und Betrag aus')+'<input type="file" id="re-file" accept="application/pdf,image/*" hidden></div><div class="quelle" id="re-info" style="margin:6px 0 10px"></div>'
+   +'<div class="fgrid">'+f('art','Art',r.art,{list:'dl-reart'})+f('nr','Rechnungsnummer',r.rechnungsnr)+f('datum','Rechnungsdatum',r.rechnungsdatum?dmy(r.rechnungsdatum):'',{ph:'TT.MM.JJJJ'})
+   +f('kunde','Kunde',r.kunde,{list:'dl-rekunde'})+f('obj','Objekt (optional)',r.objekt?objText(OBJ.find(o=>o.kz===r.objekt)||{kz:r.objekt}):'',{list:'dl-reobj'})+f('leist','Leistung',r.leistung,{ph:'z. B. Hausmeister'})
+   +f('betrag','Betrag brutto in €',r.betrag_brutto!=null?Number(r.betrag_brutto).toLocaleString('de-DE',{minimumFractionDigits:2}):'')+f('ust','USt-Satz in %',r.ust_satz!=null?String(Number(r.ust_satz)):'19')
+   +'<div class="nur-e">'+f('faellig','Fällig am (einmalig)',r.faellig?dmy(r.faellig):'',{ph:'TT.MM.JJJJ'})+'</div>'
+   +'<div class="nur-w">'+f('ab','Beginn (wiederkehrend)',monTxt(r.ab_monat),{ph:'MM/JJJJ'})+'</div><div class="nur-w">'+f('bis','Gestoppt ab (leer = läuft)',monTxt(r.bis_monat),{ph:'MM/JJJJ, letzter Monat'})+'</div>'
+   +'<div class="nur-w">'+f('turnus','Turnus',r.turnus,{list:'dl-returnus'})+'</div><div class="nur-w">'+f('tag','Fällig am Tag',r.tag)+'</div>'
+   +f('iban','IBAN des Zahlers (optional)',r.zahler_iban,{ph:'nur wenn der Name im Kontoauszug abweicht'})+'<label class="fl breit">Notiz<input id="re-notiz" value="'+esc(r.notiz||'')+'"></label></div>'
+   +'<datalist id="dl-reart">'+ARTEN_RE.map(x=>'<option value="'+x+'">').join('')+'</datalist><datalist id="dl-returnus">'+TURNUS_L.map(x=>'<option value="'+x+'">').join('')+'</datalist>'
+   +'<datalist id="dl-rekunde">'+kunden.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist><datalist id="dl-reobj">'+OBJ.map(o=>'<option value="'+esc(objText(o))+'">').join('')+'</datalist>'
+   +'<div class="acts">'+(r.id?'<button class="b rot" id="re-del">Löschen</button>':'')+'<span class="rechts"><button class="b" id="re-zu">Abbrechen</button><button class="b p" id="re-ok">Speichern</button></span></div></div></div>';
+  $('ovl').innerHTML=h; reArt(); }
+function reArt(){ const w=String(($('re-art')||{}).value||'').trim()==='wiederkehrend'; document.querySelectorAll('.nur-w').forEach(e=>e.style.display=w?'':'none'); document.querySelectorAll('.nur-e').forEach(e=>e.style.display=w?'none':''); }
+const b64=f=>new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]); r.onerror=rej; r.readAsDataURL(f); });
+async function reDatei(file){ if(!file) return; REDLG.file=file; const info=$('re-info'); $('re-drop').innerHTML='Datei: <b>'+esc(file.name)+'</b> – KI liest …';
+  try{ if(file.size>3*1024*1024) throw new Error('Datei über 3 MB – bitte die Felder selbst ausfüllen.');
+    const {data}=await sb.auth.getSession(); const tok=data&&data.session?data.session.access_token:'';
+    const prompt='Lies diese Rechnung, die '+gesText(F.ges)+' gestellt hat. Antworte nur als JSON: {"rechnungsnr":"","rechnungsdatum":"JJJJ-MM-TT","faellig":"JJJJ-MM-TT oder leer","kunde":"Name des Rechnungsempfängers","leistung":"kurz, z. B. Hausmeister März 2026","betrag_brutto":0,"ust_satz":19,"objekt":"Objekt oder Adresse, falls genannt","wiederkehrend":false}. wiederkehrend ist true, wenn es eine regelmäßige monatliche Leistung ist (z. B. Hausmeister, Mülltonnendienst).';
+    const pay={aufgabe:'beleg_json',text:prompt}; if(/pdf/i.test(file.type)||/\.pdf$/i.test(file.name)) pay.pdf={daten:await b64(file)}; else pay.bild={daten:await b64(file),typ:file.type};
+    const r=await fetch('/api/ki',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(pay)}); const j=await r.json().catch(()=>({})); if(!r.ok||j.error) throw new Error(j.error||('Fehler '+r.status));
+    const J=j.json||{}; const setz=(id,v)=>{ const el=$('re-'+id); if(el&&v!=null&&v!==''&&!el.value) el.value=v; };
+    setz('nr',J.rechnungsnr); setz('datum',J.rechnungsdatum?dmy(J.rechnungsdatum):''); setz('faellig',J.faellig?dmy(J.faellig):(J.rechnungsdatum?dmy(J.rechnungsdatum):'')); setz('kunde',J.kunde); setz('leist',J.leistung);
+    if(J.betrag_brutto) setz('betrag',Number(J.betrag_brutto).toLocaleString('de-DE',{minimumFractionDigits:2})); if(J.ust_satz!=null) { const el=$('re-ust'); if(el) el.value=String(J.ust_satz); }
+    const o=J.objekt?OBJ.find(x=>nrm(J.objekt).includes(nrm(x.kz))||(x.strasse&&nrm(J.objekt).includes(nrm(x.strasse).split(' ')[0]))):null; if(o) setz('obj',objText(o));
+    if(J.wiederkehrend===true&&!REDLG.id){ $('re-art').value='wiederkehrend'; if(J.rechnungsdatum) setz('ab',monTxt(J.rechnungsdatum.slice(0,7))); reArt(); }
+    $('re-drop').innerHTML='Datei: <b>'+esc(file.name)+'</b> – gelesen, bitte prüfen'; if(info) info.textContent=''; }
+  catch(e){ $('re-drop').innerHTML='Datei: <b>'+esc(file.name)+'</b>'; if(info) info.textContent='KI konnte die Rechnung nicht lesen: '+(e.message||e); } }
+async function reSpeichern(btn){ const v=id=>String(($('re-'+id)||{}).value||'').trim(); const fehler=m=>{ $('re-info').textContent=m; $('re-info').classList.add('neg'); };
+  const art=ARTEN_RE.find(x=>x===v('art')); if(!art) return fehler('Art: bitte einmalig oder wiederkehrend wählen.');
+  const betrag=zahlDe(v('betrag')); if(!(betrag>0)) return fehler('Bitte den Betrag brutto eintragen.'); if(!v('kunde')) return fehler('Bitte den Kunden eintragen.');
+  const datum=datIso2(v('datum')); if(datum===null) return fehler('Rechnungsdatum bitte als TT.MM.JJJJ.');
+  let objekt=''; if(v('obj')){ const k=v('obj').split(' – ')[0].trim(); const o=OBJ.find(x=>x.kz.toLowerCase()===k.toLowerCase()); if(!o) return fehler('Objekt bitte aus der Liste wählen oder leer lassen.'); objekt=o.kz; }
+  const d={gesellschaft:F.ges,art,rechnungsnr:v('nr')||null,rechnungsdatum:datum||null,kunde:v('kunde'),objekt:objekt||null,leistung:v('leist')||null,betrag_brutto:Math.round(betrag*100)/100,ust_satz:zahlDe(v('ust'))||0,zahler_iban:v('iban').replace(/\s/g,'')||null,notiz:v('notiz')||null,updated_at:new Date().toISOString()};
+  if(art==='einmalig'){ const fa=datIso2(v('faellig')); if(fa===null) return fehler('Fällig am bitte als TT.MM.JJJJ.'); d.faellig=fa||datum||null; if(!d.faellig) return fehler('Bitte Fälligkeit oder Rechnungsdatum eintragen.'); d.ab_monat=null; d.bis_monat=null; }
+  else { const ab=monIso(v('ab')), bis=monIso(v('bis')); if(!ab) return fehler('Beginn bitte als MM/JJJJ eintragen.'); if(bis===null) return fehler('Gestoppt ab bitte als MM/JJJJ oder leer lassen.');
+    const t=TURNUS_L.find(x=>x===v('turnus')); if(!t) return fehler('Turnus bitte aus der Liste wählen.'); d.ab_monat=ab; d.bis_monat=bis||null; d.turnus=t; d.tag=Math.min(31,Math.max(1,parseInt(v('tag'),10)||1)); d.faellig=null; }
+  btn.disabled=true; btn.textContent='Speichert …';
+  try{ if(REDLG.file){ const pfad=F.ges+'/'+(crypto.randomUUID?crypto.randomUUID():Date.now())+'_'+REDLG.file.name.replace(/[^\w.\-]+/g,'_').slice(-80);
+      const up=await sb.storage.from('ob-rechnungen').upload(pfad,REDLG.file,{contentType:REDLG.file.type||'application/pdf'}); if(up.error) throw new Error('Datei: '+up.error.message); d.datei={pfad,name:REDLG.file.name}; }
+    const r=REDLG.id?await sb.from('ob_rechnungen').update(d).eq('id',REDLG.id):await sb.from('ob_rechnungen').insert(d); if(r.error) throw new Error(r.error.message);
+    $('ovl').innerHTML=''; REDLG=null; await ebLaden(true); }
+  catch(e){ btn.disabled=false; btn.textContent='Speichern'; fehler('Nicht gespeichert: '+(e.message||e)); } }
+function reStop(id){ const r=EB.re.find(x=>x.id===id); if(!r) return; reDialog(Object.assign({},r,{bis_monat:r.bis_monat||HEUTE.slice(0,7)})); const i=$('re-info'); if(i) i.textContent='Zum Stoppen bei „Gestoppt ab“ den letzten Monat eintragen, in dem die Rechnung noch gestellt wird, und speichern.'; const el=$('re-bis'); if(el) el.focus(); }
+async function reLoeschen(){ if(!REDLG||!REDLG.id) return; if(!confirm('Diese Rechnung wirklich löschen? Bei wiederkehrenden Rechnungen besser „stoppen“, dann bleiben die bisherigen Monate erhalten.')) return;
+  const {error}=await sb.from('ob_rechnungen').delete().eq('id',REDLG.id); if(error){ alert('Nicht gelöscht: '+error.message); return; } $('ovl').innerHTML=''; REDLG=null; await ebLaden(true); }
+async function reDateiOeffnen(id){ const r=EB.re.find(x=>x.id===id); if(!r||!r.datei) return; const w=window.open('','_blank');
+  const {data,error}=await sb.storage.from('ob-rechnungen').createSignedUrl(r.datei.pfad,600); if(error){ if(w) w.close(); alert('Datei nicht abrufbar: '+error.message); return; } if(w) w.location.href=data.signedUrl; else window.open(data.signedUrl,'_blank'); }
+document.addEventListener('click',e=>{ const t=e.target.closest('button,#re-drop'); if(!t) return;
+  if(t.id==='re-drop'){ $('re-file').click(); return; }
+  if(t.dataset.reverw){ RE_OFFEN=!RE_OFFEN; render(); return; } if(t.dataset.reneu){ reDialog(null); return; }
+  if(t.dataset.reedit){ reDialog(EB.re.find(x=>x.id===t.dataset.reedit)); return; } if(t.dataset.restop){ reStop(t.dataset.restop); return; } if(t.dataset.redatei){ reDateiOeffnen(t.dataset.redatei); return; }
+  if(t.id==='re-zu'){ $('ovl').innerHTML=''; REDLG=null; return; } if(t.id==='re-ok'){ reSpeichern(t); return; } if(t.id==='re-del'){ reLoeschen(); return; } });
+document.addEventListener('change',e=>{ if(e.target.id==='re-file'){ reDatei(e.target.files[0]); e.target.value=''; } if(e.target.id==='re-art') reArt(); });
+document.addEventListener('dragover',e=>{ if(REDLG){ e.preventDefault(); } });
+document.addEventListener('drop',e=>{ if(!REDLG) return; e.preventDefault(); const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]; if(f) reDatei(f); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&REDLG){ $('ovl').innerHTML=''; REDLG=null; } });
 function erlZeilen(){ if(!ERL.rows) return null; const og=Object.fromEntries(OBJ.map(o=>[o.kz,o.gesellschaft]));
   return ERL.rows.filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)||String(a.mv_von||'').localeCompare(String(b.mv_von||''))); }
 const mvZeit=r=>(r.mv_von?dmy(r.mv_von):'')+' – '+(r.mv_bis?dmy(r.mv_bis):'laufend');
@@ -197,28 +297,26 @@ async function erlDownload(art){ if(ERL_BUCH[F.ges]) return ebDownload(art); con
   const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text('Zeitraum '+z[0]+' bis '+z[1]+' · ohne Kautionen · Quelle Mieterkonten · Stand '+dmy(HEUTE),14,22);
   doc.autoTable({startY:27,head:[kopf],body:L.map(r=>[r.obj,r.einheit||'',r.mieter||'',mvZeit(r),eur(Number(r[f]))]),foot:[['Summe','','','',{content:eur(sum),styles:{halign:'right'}}]],styles:{fontSize:8.5,cellPadding:1.6},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:{4:{halign:'right'}},showFoot:'lastPage'});
   doc.save(datei+'.pdf'); }
-async function ebDownload(art){ const z=zeitraum(), f=ERL.liste; let titel, kopf, zeilen, fuss, breit;
-  if(f==='soll'){ const O=ebObjekte()||[]; titel='Rechnungen je Objekt '+gesText(F.ges); kopf=['Objekt','Leistung','Soll','bezahlt','offen'];
-    zeilen=O.map(x=>[x.obj==='__sonst'?'sonstige Erlöse':x.obj,x.leistung.join(', ')||'ohne feste Rechnung',x.obj==='__sonst'?null:r2x(x.soll),r2x(x.ist),x.obj==='__sonst'?null:r2x(Math.max(0,x.soll-x.ist))]);
-    fuss=['Summe','',r2x(O.reduce((a,x)=>a+x.soll,0)),r2x(O.reduce((a,x)=>a+x.ist,0)),r2x(O.filter(x=>x.obj!=='__sonst').reduce((a,x)=>a+Math.max(0,x.soll-x.ist),0))]; breit=[{wch:16},{wch:50},{wch:13},{wch:13},{wch:13}]; }
-  else { const L=ebZeilen()||[]; titel='Eingänge laut Buchhaltung '+gesText(F.ges); kopf=['Datum','Objekt','Von','Verwendungszweck','Betrag'];
-    zeilen=L.map(x=>[dmy(x.d),x.obj||'',x.n,x.z,r2x(x.b)]); fuss=['Summe','','','',r2x(L.reduce((a,x)=>a+x.b,0))]; breit=[{wch:11},{wch:9},{wch:30},{wch:55},{wch:13}]; }
+async function ebDownload(art){ const P=ebPeriode()||{FA:[],Z:[]}, z=zeitraum(), f=ERL.liste; let titel, kopf, zeilen, fuss, breit, zahlSp;
+  if(f==='soll'){ titel='Fällige Rechnungen '+gesText(F.ges); kopf=['Fällig','Kunde','Objekt','Rechnung','Soll','bezahlt','offen']; zahlSp=[4,5,6];
+    zeilen=P.FA.map(x=>[dmy(x.d),x.r.kunde,x.r.objekt||'',x.txt,r2x(x.b),r2x(x.b-x.offen),r2x(x.offen)]); fuss=['Summe','','','',r2x(P.soll),r2x(P.bez),r2x(P.soll-P.bez)]; breit=[{wch:11},{wch:28},{wch:8},{wch:40},{wch:12},{wch:12},{wch:12}]; }
+  else { titel='Zahlungseingänge '+gesText(F.ges); kopf=['Datum','Von','Verwendungszweck','zugeordnet','Betrag']; zahlSp=[4];
+    zeilen=P.Z.map(t=>[dmy(t.d),t.n,t.z,t.an.length?t.an.map(a=>a.f.txt).join(', '):'sonstige Erlöse',r2x(t.b)]); fuss=['Summe','','','',r2x(P.ist)]; breit=[{wch:11},{wch:28},{wch:45},{wch:35},{wch:12}]; }
   const datei=('Erloese_'+(f==='soll'?'Soll':'Ist')+'_'+F.ges+'_'+isoVon(z[0])+'_bis_'+isoVon(z[1])).replace(/[^\w.\-]+/g,'_');
-  const zahlSp=kopf.map((k,i)=>['Soll','bezahlt','offen','Betrag'].includes(k)?i:-1).filter(i=>i>=0);
   if(art==='xlsx'){ await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
     const aoa=[[titel],['Zeitraum '+z[0]+' bis '+z[1]],[],kopf].concat(zeilen).concat([fuss]); const ws=XLSX.utils.aoa_to_sheet(aoa); ws['!cols']=breit;
     for(let i=4;i<aoa.length;i++) for(const c of zahlSp){ const a=XLSX.utils.encode_cell({r:i,c}); if(ws[a]) ws[a].z='#,##0.00 "€"'; }
     const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,f==='soll'?'Soll':'Ist'); XLSX.writeFile(wb,datei+'.xlsx'); return; }
   await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
-  const fm=(v,i)=>zahlSp.includes(i)?(v==null?'–':eur(v)):v; const cs={}; zahlSp.forEach(i=>cs[i]={halign:'right'});
+  const fm=(v,i)=>zahlSp.includes(i)?eur(v):v; const cs={}; zahlSp.forEach(i=>cs[i]={halign:'right'});
   const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text('Zeitraum '+z[0]+' bis '+z[1]+' · Stand '+dmy(HEUTE),14,22);
-  doc.autoTable({startY:27,head:[kopf],body:zeilen.map(r=>r.map(fm)),foot:[fuss.map((v,i)=>zahlSp.includes(i)?{content:fm(v,i),styles:{halign:'right'}}:v)],styles:{fontSize:8.5,cellPadding:1.6},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:cs,showFoot:'lastPage'});
+  doc.autoTable({startY:27,head:[kopf],body:zeilen.map(r=>r.map(fm)),foot:[fuss.map((v,i)=>zahlSp.includes(i)?{content:fm(v,i),styles:{halign:'right'}}:v)],styles:{fontSize:8,cellPadding:1.5},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:cs,showFoot:'lastPage'});
   doc.save(datei+'.pdf'); }
 const r2x=v=>Math.round(v*100)/100;
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
   erlLaden(); if(ERL_BUCH[F.ges]) ebLaden();
-  $('kacheln').innerHTML=KACHELN.map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); if(ERL_BUCH[F.ges]){ const B=ebZeilen(); return B?eur(B.reduce((a,x)=>a+x.b,0)):'–'; } return L?eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
+  $('kacheln').innerHTML=KACHELN.map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); if(ERL_BUCH[F.ges]){ const P=ebPeriode(); return P?eur(P.ist):'–'; } return L?eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
    :'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill">folgt</span><span class="w">–</span></summary><div class="in">'
     +'<div class="werte">'+k.werte.map(w=>'<div class="wert"><div class="l">'+esc(w)+'</div><div class="z">–</div></div>').join('')+'</div>'
     +'<div class="quelle">Quelle: '+k.quelle+'</div></div></details>').join(''); }
