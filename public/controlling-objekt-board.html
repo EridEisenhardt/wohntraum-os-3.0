@@ -410,7 +410,9 @@ document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t
 let FXD={key:'',lade:false,plan:null,mon:null,fehler:''}, FXL='';
 const MON_K=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
 async function fxLaden(){ const j=F.jahr; if(FXD.key===j||FXD.lade) return; FXD={key:j,lade:true,plan:null,mon:null,fehler:''};
-  const [p,m]=await Promise.all([sb.from('os_docs').select('data').eq('app','mw').eq('pfad','stamm/plan').maybeSingle(),sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+j+'-%')]);
+  const [p,m,l]=await Promise.all([sb.from('os_docs').select('data').eq('app','mw').eq('pfad','stamm/plan').maybeSingle(),sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+j+'-%'),
+    sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+HEUTE.slice(0,4)+'-%')]);
+  FXD.letzt=((l&&l.data)||[]).filter(x=>x.pfad.slice(7)<=HEUTE.slice(0,7)&&x.data&&Object.keys(x.data.konten||{}).length).sort((a,b)=>a.pfad.localeCompare(b.pfad)).map(x=>Object.assign({k:x.pfad.slice(7)},x.data)).pop()||null;
   if(FXD.key!==j) return; FXD.lade=false; const e=[p,m].find(x=>x.error); if(e){ FXD.fehler=e.error.message; FXD.plan=[]; FXD.mon={}; render(); return; }
   FXD.plan=(p.data&&p.data.data&&p.data.data.rows)||[]; FXD.mon={}; for(const r of m.data||[]) FXD.mon[r.pfad.slice(7)]=r.data||{}; render(); }
 const fxIstObj=o=>OBJ.some(x=>x.kz===o);
@@ -427,8 +429,10 @@ function fxZeilen(){ if(!FXD.plan) return null; const out=[];
   return out; }
 /* Konten im Monatswechsel: je Objekt eins, dazu <Ges>-Allgemein und <Ges>-Instandhaltung */
 function fxKonten(md){ return Object.keys(md.konten||{}).filter(o=>{ if(F.ber&&F.ber!=='__allg') return o===F.ber; const og=fxIstObj(o)?(OBJ.find(x=>x.kz===o)||{}).gesellschaft:(o.match(/^(EE|WT|KiBo)-/)||[])[1]; if(og!==F.ges) return false; return F.ber==='__allg'?!fxIstObj(o):true; }); }
-function fxStand(){ const M=fxMonate(), jetzt=HEUTE.slice(0,7); const ks=M.filter(k=>k<=jetzt&&FXD.mon[k]&&Object.keys(FXD.mon[k].konten||{}).length).sort(); const k=ks[ks.length-1]; if(!k) return null;
-  const md=FXD.mon[k], K=fxKonten(md); if(!K.length) return {k,konto:null,datum:md.kontenStand||'',rech:0};
+function fxStand(){ const M=fxMonate(), jetzt=HEUTE.slice(0,7); const ks=M.filter(k=>k<=jetzt&&FXD.mon[k]&&Object.keys(FXD.mon[k].konten||{}).length).sort(); let k=ks[ks.length-1], md=k?FXD.mon[k]:null;
+  /* Zeitraum ohne eigenen Kontostand (z. B. künftige Monate): aktueller Kontostand */
+  if(!md&&FXD.letzt&&(!M.length||M[0]>jetzt)){ md=FXD.letzt; k=md.k; } if(!md) return null;
+  const K=fxKonten(md); if(!K.length) return {k,konto:null,datum:md.kontenStand||'',rech:0};
   const rech=K.reduce((a,o)=>a+((md.rechnungen||{})[o]||[]).reduce((s,x)=>s+(Number(x.betrag)||0),0),0);
   return {k,konto:K.reduce((a,o)=>a+(Number(md.konten[o])||0),0),datum:md.kontenStand||'',rech,n:K.length}; }
 function fxRechnen(){ const Z=fxZeilen(); if(!Z) return null; const su=L=>L.reduce((a,x)=>a+x.b,0), L=Z.filter(x=>!x.extra), E=Z.filter(x=>x.extra), O=Z.filter(x=>!x.paid), B=Z.filter(x=>x.paid);
@@ -443,7 +447,7 @@ function fxKachel(){ const R=fxRechnen(); const knopf=(k,l,v,sub)=>'<button clas
   if(R){ const S=R.S, z=(l,v,cls)=>'<div class="fxr'+(cls?' '+cls:'')+'"><span>'+l+'</span><b>'+v+'</b></div>';
     h+='<div class="fxp">'+z('Kontostand',S&&S.konto!=null?esc(eur(S.konto)):'<span class="neg">fehlt</span>')+(S&&S.konto!=null?'<div class="fxs">Bank, '+esc(dmy(S.datum)||fxMon(S.k))+(S.n>1?' · '+S.n+' Konten':'')+'</div>':'')
       +z('Fixkosten offen',esc(eur(R.offen)))+z('davon Darlehen',esc(eur(R.darl)))+z('offen ohne Darlehen',esc(eur(R.ohne)))+(R.rech?z('offene Rechnungen',esc(eur(R.rech))):'')
-      +(R.diff!=null?z('Differenz (ohne Darlehen)',esc(eur(R.diff)),'hl'+(R.diff<0?' neg':''))+'<div class="fxs">Differenz inkl. Darlehen: <b class="'+(R.diffG<0?'neg':'pos')+'">'+esc(eur(R.diffG))+'</b></div>':'')+'</div>'; }
+      +(R.diff!=null?z('Differenz (ohne Darlehen)',esc(eur(R.diff)))+z('Differenz inkl. Darlehen',esc(eur(R.diffG)),'hl'+(R.diffG<0?' neg':'')):'')+'</div>'; }
   h+='</div>';
   if(FXD.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(FXD.fehler)+'</div>';
   const zr=zeitraum(), ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'', unter='Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Monatswechsel Fixkosten · Stand '+dmy(HEUTE), dn=F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]), dt=' '+gesText(F.ges)+(ber?' '+ber:'');
@@ -458,7 +462,7 @@ function fxKachel(){ const R=fxRechnen(); const knopf=(k,l,v,sub)=>'<button clas
   if(R&&FXL==='einmal') h+=einzeln('fx-einmal','Einmalzahlungen',R.E,'Fixkosten_Einmalzahlungen',true);
   if(R&&FXL==='bez') h+=einzeln('fx-bez','Bezahlte Fixkosten',R.B,'Fixkosten_bezahlt',true);
   if(R&&FXL==='offen') h+=einzeln('fx-offen','Offene Fixkosten',R.O,'Fixkosten_offen',false);
-  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen und Kontostand wie im Monatswechsel; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz = Kontostand minus offene Fixkosten ohne Darlehen und offene Rechnungen.</div>'; }
+  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen und Kontostand wie im Monatswechsel; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz inkl. Darlehen = Kontostand minus alle offenen Fixkosten und offene Rechnungen; für künftige Zeiträume gilt der aktuelle Kontostand.</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-fxl]'); if(!t) return; FXL=FXL===t.dataset.fxl?'':t.dataset.fxl; render(); });
 /* ---------- Kachel Instandhaltung: offene Rechnungen aus der Belegablage, bezahlt aus den Buchungen, Kontostand des Instandhaltungskontos ---------- */
 let IND={key:'',lade:false,re:null,ko:null,kst:null,fehler:''}, INL='';
