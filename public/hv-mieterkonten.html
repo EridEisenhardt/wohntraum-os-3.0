@@ -1719,9 +1719,12 @@ async function snapshotErl(){
       if(Object.keys(m).length) mv.push({pid:mk.pid,obj:mk.obj,einheit:uName(mk.einheit),mieter:ed(mk).mieter||'',von:mk.von||'',bis:mk.bis||'',m}); }
     await sb.from('os_docs').upsert({app:'ob',pfad:'erloese/mieterkonten',data:{stand:new Date().toISOString(),von:ICH||'',mv},updated_at:new Date().toISOString()},{onConflict:'app,pfad'});
     /* Offene Posten je Mietverhältnis (Quelle für die Kachel Offene Posten im Objekt-Controlling), ohne Kaution */
-    const op=[]; for(const x of Object.values(C.res)){ const mk=x.mk; if(mk.extern||!(x.saldo>0.5)) continue; let lm=null; try{ lm=listMahnstufe(x); }catch(e){}
-      op.push({pid:mk.pid,obj:mk.obj,einheit:uName(mk.einheit),mieter:ed(mk).mieter||'',von:mk.von||'',bis:mk.bis||'',laufend:!!x.aktiv,saldo:r2(x.saldo),ueber:r2(x.ueber||0),seit:(x.op&&x.op[0]&&x.op[0].d)||'',mahn:lm?{stufe:lm.stufe,d:lm.d||''}:null,raten:!!listRaten(x),sperre:!!mahnsperre(mk)}); }
-    await sb.from('os_docs').upsert({app:'ob',pfad:'offene-posten/mieterkonten',data:{stand:new Date().toISOString(),von:ICH||'',op},updated_at:new Date().toISOString()},{onConflict:'app,pfad'});
+    /* Mieten (Saldo ohne Kaution) und Kautionen gleich aufgebaut */
+    const op=[], kau=[]; for(const x of Object.values(C.res)){ const mk=x.mk; if(mk.extern) continue; const basis={pid:mk.pid,obj:mk.obj,einheit:uName(mk.einheit),mieter:ed(mk).mieter||'',von:mk.von||'',bis:mk.bis||'',laufend:!!x.aktiv,raten:!!listRaten(x),sperre:!!mahnsperre(mk)};
+      const mahn=(art,ue)=>{ try{ const lm=ue>0.5?letzteMahnung(x,art):null; return lm?{stufe:lm.stufe,d:lm.d||''}:null; }catch(e){ return null; } };
+      if(x.saldo>0.5) op.push(Object.assign({},basis,{saldo:r2(x.saldo),ueber:r2(x.ueber||0),seit:(x.op&&x.op[0]&&x.op[0].d)||'',mahn:mahn('miete',x.ueber||0)}));
+      if(x.kOffen>0.5) kau.push(Object.assign({},basis,{saldo:r2(x.kOffen),ueber:r2(Math.min(x.ueberK||0,x.kOffen)),seit:(x.opK&&x.opK[0]&&x.opK[0].d)||'',mahn:mahn('kaution',x.ueberK||0)})); }
+    await sb.from('os_docs').upsert({app:'ob',pfad:'offene-posten/mieterkonten',data:{stand:new Date().toISOString(),von:ICH||'',op,kau},updated_at:new Date().toISOString()},{onConflict:'app,pfad'});
   }catch(e){}
 }
 /* ---------- Render ---------- */
