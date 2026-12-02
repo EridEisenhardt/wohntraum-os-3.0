@@ -536,6 +536,11 @@ const AUSG={verw:{name:'Verwaltungskosten',f:x=>x[2]==='verw'&&!['lizenzen','per
   software:{name:'Softwarekosten',f:x=>x[2]==='verw'&&x[5]==='lizenzen'},
   fortbildung:{name:'Fortbildungskosten',f:x=>x[2]==='verw'&&x[5]==='fortbildung'}};
 let AGL={}, AGO={};
+/* Firma aus dem Empfänger: erstes aussagekräftiges Wort, ohne Rechtsform (Caya GmbH und CAYA by AMN Data landen zusammen) */
+const AG_LEER=new Set(['gmbh','mbh','ag','kg','co','se','ltd','limited','inc','sarl','s','a','r','l','b','v','bv','the','und','by','de','deutschland','germany','europe','emea','international','services','service','online','payments','payment','gc','re','com']);
+/* Zahlungen über PayPal: eigentliche Firma aus dem Verwendungszweck („Ihr Einkauf bei …“) */
+const agName=x=>{ const n=String(x.n||'').trim(); if(/paypal/i.test(n)){ const m=String(x.z||'').match(/Einkauf bei ([^,]+?)(?:,|\s+SVWZ|\s*$)/i); if(m) return m[1].trim(); } return n; };
+const agFirma=n=>{ const w=String(n||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(x=>x.length>1&&!AG_LEER.has(x)); return w[0]||''; };
 function agRechnen(id){ if(!IND.re&&!IND.ko) return null; if(!IND.ko) return {L:[],sum:0,fehlt:true}; const z=zeitraum(), v=isoVon(z[0]), b=isoVon(z[1]);
   const L=(IND.ko.z||[]).filter(x=>AUSG[id].f(x)&&x[9]===F.ges&&inBer(x[3])&&x[0]>=v&&x[0]<=b).map(x=>({d:x[0],b:-Number(x[1]),obj:x[3],sub:x[5],n:x[6],z:x[7],konto:(IND.ko.konten||{})[x[8]]||x[8]}));
   return {L,sum:L.reduce((a,x)=>a+x.b,0)}; }
@@ -547,10 +552,13 @@ function agKachel(id){ const A=AUSG[id], R=agRechnen(id);
     kopf:['Datum','Konto','Objekt','Empfänger','Verwendungszweck','Bankkonto','Betrag'],zahl:[6],sum:[6],
     zeilen:L.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},SUB_TXT[x.sub]||x.sub||'ohne Unterkonto',x.obj||'Allgemein',x.n,x.z,x.konto,r2x(x.b)])});
   /* Verwaltungskosten: je Konto ein eigener Bereich zum Aufklappen (alphabetisch) */
-  if(R&&!R.fehlt&&id==='verw'&&AGL[id]!==false){ const G={}; for(const x of R.L){ const k=x.sub||''; (G[k]=G[k]||[]).push(x); }
-    const K=Object.keys(G).sort((a,b)=>(SUB_TXT[a]||a||'ohne Unterkonto').localeCompare(SUB_TXT[b]||b||'ohne Unterkonto','de'));
-    h+=K.length?'<div class="agg">'+K.map(k=>{ const L=G[k], t=SUB_TXT[k]||k||'ohne Unterkonto', su=L.reduce((a,x)=>a+x.b,0);
-      return '<details class="agb"'+(AGO[k]?' open':'')+' data-ago="'+esc(k)+'"><summary><b>'+esc(t)+'</b><span class="quelle">'+L.length+' Buchung'+(L.length===1?'':'en')+'</span><span class="w2">'+eur(su)+'</span></summary>'+tab('ag-verw-'+(k||'ohne'),t,L)+'</details>'; }).join('')+'</div>':'<div class="quelle" style="margin-bottom:8px">Keine Buchungen im Zeitraum.</div>'; }
+  /* Verwaltung: je Konto, Software: je Firma ein eigener Bereich zum Aufklappen (alphabetisch) */
+  if(R&&!R.fehlt&&(id==='verw'||id==='software')&&AGL[id]!==false){ const G={}, NAM={};
+    for(const x of R.L){ const nm=agName(x), k=id==='verw'?(x.sub||''):agFirma(nm); (G[k]=G[k]||[]).push(x); if(id!=='verw'){ const c=(NAM[k]=NAM[k]||{}); c[nm]=(c[nm]||0)+1; } }
+    const lab=k=>id==='verw'?(SUB_TXT[k]||k||'ohne Unterkonto'):(Object.entries(NAM[k]||{}).sort((a,b)=>b[1]-a[1])[0]||['ohne Empfänger'])[0];
+    const K=Object.keys(G).sort((a,b)=>lab(a).localeCompare(lab(b),'de'));
+    h+=K.length?'<div class="agg">'+K.map(k=>{ const L=G[k], t=lab(k), su=L.reduce((a,x)=>a+x.b,0), ok=id+':'+k;
+      return '<details class="agb"'+(AGO[ok]?' open':'')+' data-ago="'+esc(ok)+'"><summary><b>'+esc(t)+'</b><span class="quelle">'+L.length+' Buchung'+(L.length===1?'':'en')+'</span><span class="w2">'+eur(su)+'</span></summary>'+tab('ag-'+id+'-'+(k||'ohne'),t,L)+'</details>'; }).join('')+'</div>':'<div class="quelle" style="margin-bottom:8px">Keine Buchungen im Zeitraum.</div>'; }
   else if(R&&AGL[id]!==false) h+=tbHtml({key:'ag-'+id,titel:A.name,dtitel:A.name+' '+gesText(F.ges)+(ber?' '+ber:''),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Buchungen · Stand '+dmy(HEUTE),datei:A.name+'_'+F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:A.name,einheit:'Buchungen',
     kopf:['Datum','Konto','Objekt','Empfänger','Verwendungszweck','Bankkonto','Betrag'],zahl:[6],sum:[6],
     zeilen:R.L.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},SUB_TXT[x.sub]||x.sub||'ohne Unterkonto',x.obj||'Allgemein',x.n,x.z,x.konto,r2x(x.b)])});
