@@ -84,9 +84,9 @@ const KACHELN=[
   {id:'erloese',name:'Erlöse',werte:['Soll','Ist','Differenz'],quelle:'Soll aus den Sollstellungen der Mieterkonten, Ist aus den Konten <b>8200</b> Mieterlöse und <b>8210</b> Sonstige Erlöse'},
   {id:'fortbildung',name:'Fortbildungskosten',werte:['Ist'],quelle:'Konto <b>4945</b> Fortbildung / Fachliteratur Immobilienverwaltung'},
   {id:'inst',name:'Instandhaltung',werte:['Offen','Bezahlt','Kontostand'],quelle:'Konto <b>4260</b> Instandhaltung (je Objekt 4260 + Objektnummer)'},
-  {id:'kfz',name:'Kfz-Kosten',werte:['Ist'],quelle:'Konto <b>4500</b> KFZ'},
+  {id:'kfz',name:'Kfz-Kosten',werte:['Ist','je Fahrzeug'],quelle:'Konto <b>4500</b> KFZ, unterteilt nach Kennzeichen aus dem <b>Fuhrpark</b>'},
   {id:'op',name:'Offene Posten',werte:['Rückstand','davon laufende Mieter','davon ausgezogene'],quelle:'Offene Posten aus den <b>Mieterkonten</b> (täglicher Stand)'},
-  {id:'personal',name:'Personalkosten',werte:['Lohn','Lohnsteuer','Krankenkassen'],quelle:'Konten <b>4120</b> Personal Verwaltung und <b>4124</b> Geschäftsführung, abgleichbar mit <b>Personal › Lohnkosten</b>'},
+  {id:'personal',name:'Personalkosten',werte:['Lohn','Lohnsteuer','Krankenkassen','Sachbezug'],quelle:'Konten <b>4120</b> Personal Verwaltung und <b>4124</b> Geschäftsführung, abgleichbar mit <b>Personal › Lohnkosten</b>'},
   {id:'software',name:'Softwarekosten',werte:['Ist'],quelle:'Konto <b>4806</b> Software / IT / Lizenzen'},
   {id:'umbau',name:'Umbau- und Sanierungskosten',werte:['Budget','Ausgaben','Rest Budget'],quelle:'Konto <b>4265</b> Umbau / Sanierung (je Objekt 4265 + Objektnummer)'},
   {id:'verw',name:'Verwaltungskosten',werte:['Ist'],quelle:'Verwaltungskonten <b>4901 bis 4970</b>, <b>4210</b> Büro und <b>4610</b> Vermietung (ohne die Konten, die eine eigene Kachel haben)'}
@@ -534,8 +534,24 @@ const SUB_TXT={lizenzen:'Software / IT / Lizenzen',personal:'Personal Verwaltung
 /* Unterkonten mit eigener Kachel zählen nicht zu den Verwaltungskosten */
 const AUSG={verw:{name:'Verwaltungskosten',f:x=>x[2]==='verw'&&!['lizenzen','personal','gf','kfz','recht','recht_sonst','fortbildung'].includes(x[5])},
   software:{name:'Softwarekosten',f:x=>x[2]==='verw'&&x[5]==='lizenzen'},
-  fortbildung:{name:'Fortbildungskosten',f:x=>x[2]==='verw'&&x[5]==='fortbildung'}};
-let AGL={}, AGO={};
+  fortbildung:{name:'Fortbildungskosten',f:x=>x[2]==='verw'&&x[5]==='fortbildung'},
+  kfz:{name:'Kfz-Kosten',f:x=>x[2]==='verw'&&x[5]==='kfz'}};
+let AGL={}, AGO={}, FZ=null, FZL=false;
+/* Fahrzeuge aus dem Fuhrpark: Kennzeichen im Verwendungszweck, sonst über Leasinggeber/Leasingvertrag oder Versicherungsnummer, wenn eindeutig */
+async function fzLaden(){ if(FZ||FZL) return; FZL=true; const {data}=await sb.from('fz_fahrzeuge').select('kennzeichen,modell,gesellschaft,leasinggeber,leasingvertrag,versicherungsnr,tankkarte,status'); FZL=false; FZ=data||[]; render(); }
+const fzRx=kz=>new RegExp(String(kz||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim().split(/\s+|(?<=[A-Z])(?=\d)/).filter(Boolean).join('[\\s-]*')+'(?!\\d)','i');
+const fzNrn=t=>(String(t||'').toUpperCase().match(/\b[A-Z]{0,4}-?\d{6,}\b/g)||[]).map(v=>v.replace(/-/g,''));
+/* Vertragsnummern lernen: steht in einer Buchung Kennzeichen und Vertragsnummer, gehören spätere Buchungen mit derselben Nummer (z. B. Erstattung) zum selben Fahrzeug */
+function fzVertraege(L){ const M={}; for(const x of L){ const k=fzZu(x); if(!k||k==='__tank') continue; for(const v of fzNrn(x.z)) M[v]=M[v]&&M[v]!==k?'__x':k; } return M; }
+function fzZu(x,VM){ if(!FZ) return ''; const t=(x.n||'')+' '+(x.z||''), T=t.toUpperCase();
+  for(const f of FZ){ if(f.kennzeichen&&fzRx(f.kennzeichen).test(t)) return f.kennzeichen; }
+  if(VM) for(const v of fzNrn(x.z)) if(VM[v]&&VM[v]!=='__x') return VM[v];
+  const L=FZ.filter(f=>f.leasinggeber&&nrm(x.n).includes(nrm(f.leasinggeber).split(' ')[0])); if(L.length===1) return L[0].kennzeichen;
+  const V=FZ.filter(f=>f.leasingvertrag&&T.includes(String(f.leasingvertrag).toUpperCase())); if(V.length===1) return V[0].kennzeichen;
+  const S=FZ.filter(f=>f.versicherungsnr&&T.includes(String(f.versicherungsnr).toUpperCase())); if(S.length===1) return S[0].kennzeichen;
+  if(/union tank|uta\b/i.test(t)) return '__tank';
+  return ''; }
+const fzLab=k=>k==='__tank'?'Tankkarte UTA (mehrere Fahrzeuge)':k?k+((FZ||[]).find(f=>f.kennzeichen===k)?' · '+((FZ||[]).find(f=>f.kennzeichen===k).modell||''):''):'ohne Kennzeichen';
 /* Firma aus dem Empfänger: erstes aussagekräftiges Wort, ohne Rechtsform (Caya GmbH und CAYA by AMN Data landen zusammen) */
 const AG_LEER=new Set(['gmbh','mbh','ag','kg','co','se','ltd','limited','inc','sarl','s','a','r','l','b','v','bv','the','und','by','de','deutschland','germany','europe','emea','international','services','service','online','payments','payment','gc','re','com']);
 /* Zahlungen über PayPal: eigentliche Firma aus dem Verwendungszweck („Ihr Einkauf bei …“) */
@@ -553,16 +569,17 @@ function agKachel(id){ const A=AUSG[id], R=agRechnen(id);
     zeilen:L.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},SUB_TXT[x.sub]||x.sub||'ohne Unterkonto',x.obj||'Allgemein',x.n,x.z,x.konto,r2x(x.b)])});
   /* Verwaltungskosten: je Konto ein eigener Bereich zum Aufklappen (alphabetisch) */
   /* Verwaltung: je Konto, Software: je Firma ein eigener Bereich zum Aufklappen (alphabetisch) */
-  if(R&&!R.fehlt&&(id==='verw'||id==='software')&&AGL[id]!==false){ const G={}, NAM={};
-    for(const x of R.L){ const nm=agName(x), k=id==='verw'?(x.sub||''):agFirma(nm); (G[k]=G[k]||[]).push(x); if(id!=='verw'){ const c=(NAM[k]=NAM[k]||{}); c[nm]=(c[nm]||0)+1; } }
-    const lab=k=>id==='verw'?(SUB_TXT[k]||k||'ohne Unterkonto'):(Object.entries(NAM[k]||{}).sort((a,b)=>b[1]-a[1])[0]||['ohne Empfänger'])[0];
+  if(R&&!R.fehlt&&(id==='verw'||id==='software'||id==='kfz')&&AGL[id]!==false){ const G={}, NAM={};
+    const VM=id==='kfz'?fzVertraege(R.L):null;
+    for(const x of R.L){ const nm=agName(x), k=id==='verw'?(x.sub||''):id==='kfz'?fzZu(x,VM):agFirma(nm); (G[k]=G[k]||[]).push(x); if(id==='software'){ const c=(NAM[k]=NAM[k]||{}); c[nm]=(c[nm]||0)+1; } }
+    const lab=k=>id==='verw'?(SUB_TXT[k]||k||'ohne Unterkonto'):id==='kfz'?fzLab(k):(Object.entries(NAM[k]||{}).sort((a,b)=>b[1]-a[1])[0]||['ohne Empfänger'])[0];
     const K=Object.keys(G).sort((a,b)=>lab(a).localeCompare(lab(b),'de'));
     h+=K.length?'<div class="agg">'+K.map(k=>{ const L=G[k], t=lab(k), su=L.reduce((a,x)=>a+x.b,0), ok=id+':'+k;
       return '<details class="agb"'+(AGO[ok]?' open':'')+' data-ago="'+esc(ok)+'"><summary><b>'+esc(t)+'</b><span class="quelle">'+L.length+' Buchung'+(L.length===1?'':'en')+'</span><span class="w2">'+eur(su)+'</span></summary>'+tab('ag-'+id+'-'+(k||'ohne'),t,L)+'</details>'; }).join('')+'</div>':'<div class="quelle" style="margin-bottom:8px">Keine Buchungen im Zeitraum.</div>'; }
   else if(R&&AGL[id]!==false) h+=tbHtml({key:'ag-'+id,titel:A.name,dtitel:A.name+' '+gesText(F.ges)+(ber?' '+ber:''),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Buchungen · Stand '+dmy(HEUTE),datei:A.name+'_'+F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:A.name,einheit:'Buchungen',
     kopf:['Datum','Konto','Objekt','Empfänger','Verwendungszweck','Bankkonto','Betrag'],zahl:[6],sum:[6],
     zeilen:R.L.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},SUB_TXT[x.sub]||x.sub||'ohne Unterkonto',x.obj||'Allgemein',x.n,x.z,x.konto,r2x(x.b)])});
-  return h+'<div class="quelle">Quelle: Buchungen der Kategorie Verwaltung'+(id==='software'?', Unterkonto Software / IT / Lizenzen':id==='fortbildung'?', Unterkonto Fortbildung / Fachliteratur':' ohne die Unterkonten mit eigener Kachel (Software, Personal, Geschäftsführung, KFZ, Rechtskosten, Fortbildung)')+'. Gutschriften mindern die Ausgaben.</div>'; }
+  return h+'<div class="quelle">Quelle: Buchungen der Kategorie Verwaltung'+(id==='kfz'?', Unterkonto KFZ, je Fahrzeug aus dem Fuhrpark (Kennzeichen im Verwendungszweck, sonst über Leasingvertrag oder Versicherungsnummer)':id==='software'?', Unterkonto Software / IT / Lizenzen':id==='fortbildung'?', Unterkonto Fortbildung / Fachliteratur':' ohne die Unterkonten mit eigener Kachel (Software, Personal, Geschäftsführung, KFZ, Rechtskosten, Fortbildung)')+'. Gutschriften mindern die Ausgaben.</div>'; }
 document.addEventListener('toggle',e=>{ const d=e.target; if(d.dataset&&d.dataset.ago!=null) AGO[d.dataset.ago]=d.open; },true);
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-agl]'); if(!t) return; AGL[t.dataset.agl]=AGL[t.dataset.agl]===false; render(); });
 /* ---------- Kachel Personal: Lohn, Lohnsteuer und Krankenkassen aus Personal › Lohnkosten (personal_matrix) ---------- */
@@ -573,25 +590,25 @@ async function peLaden(){ const j=F.jahr; if(PED.key===j||PED.lade) return; PED=
 /* Unternehmen aus den Lohnkosten der Gesellschaft zuordnen */
 function peGes(u){ const n=nrm(u); if(/kibo/.test(n)) return 'KiBo'; if(/rheinhessen|wohn t raum|wohntraum/.test(n)) return 'WT'; if(/eisenhardt/.test(n)) return 'EE';
   const g=GES.find(x=>nrm(x.name)===n||n.includes(nrm(x.kuerzel))); return g?g.kuerzel:''; }
-const PE_ART={lohn:'Lohn',lst:'Lohnsteuer',kk:'Krankenkassen'};
-const peArt=l=>/lohnsteuer/i.test(l)?'lst':/knappschaft|krankenkass|\bbkk\b|\baok\b|\bikk\b|firmus|barmer|\bdak\b|techniker|hkk|kkh|viactiv|mobil ?oil|novitas|pronova|audi bkk|bahn ?bkk/i.test(l)?'kk':'lohn';
+const PE_ART={lohn:'Lohn',lst:'Lohnsteuer',kk:'Krankenkassen',sb:'Sachbezug'};
+const peArt=l=>/lohnsteuer/i.test(l)?'lst':/sachbezug/i.test(l)?'sb':/knappschaft|krankenkass|\bbkk\b|\baok\b|\bikk\b|firmus|barmer|\bdak\b|techniker|hkk|kkh|viactiv|mobil ?oil|novitas|pronova|audi bkk|bahn ?bkk/i.test(l)?'kk':'lohn';
 function peRechnen(){ if(!PED.rows) return null; const z=zeitraum(), v=isoVon(z[0]).slice(0,7), b=isoVon(z[1]).slice(0,7), L=[];
   for(const r of PED.rows){ if(peGes(r.unternehmen)!==F.ges) continue; const art=peArt(r.label||'');
     for(let i=1;i<=12;i++){ const k=F.jahr+'-'+String(i).padStart(2,'0'), w=Number(r['m'+i]); if(k<v||k>b||!w) continue; L.push({k,art,name:r.label||'',b:w}); } }
   const su=a=>L.filter(x=>x.art===a).reduce((s2,x)=>s2+x.b,0);
-  return {L,lohn:su('lohn'),lst:su('lst'),kk:su('kk'),ges:L.reduce((a,x)=>a+x.b,0)}; }
+  return {L,lohn:su('lohn'),lst:su('lst'),kk:su('kk'),sb:su('sb'),ges:L.reduce((a,x)=>a+x.b,0)}; }
 function peKachel(){ const R=peRechnen();
   const knopf=(k,v)=>'<button class="wert btn'+(PEL===k?' on':'')+'" data-pel="'+k+'"><div class="l">'+PE_ART[k]+' · Liste</div>'+opZahl(v)+'</button>';
-  let h='<div class="werte">'+knopf('lohn',R&&R.lohn)+knopf('lst',R&&R.lst)+knopf('kk',R&&R.kk)+'</div>';
+  let h='<div class="werte">'+knopf('lohn',R&&R.lohn)+knopf('lst',R&&R.lst)+knopf('kk',R&&R.kk)+knopf('sb',R&&R.sb)+'</div>';
   if(PED.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(PED.fehler)+'</div>';
   const zr=zeitraum();
   if(R&&PEL) h+=tbHtml({key:'pe-'+PEL,titel:PE_ART[PEL],dtitel:PE_ART[PEL]+' '+gesText(F.ges),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Personal › Lohnkosten · Stand '+dmy(HEUTE),datei:PE_ART[PEL]+'_'+F.ges+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:PE_ART[PEL],einheit:'Einträge',
     kopf:['Monat','Name','Betrag'],zahl:[2],sum:[2],zeilen:R.L.filter(x=>x.art===PEL).sort((a,b)=>a.k.localeCompare(b.k)||natur(a.name,b.name)).map(x=>[{v:x.k,t:MON_K[Number(x.k.slice(5))-1]+' '+x.k.slice(0,4)},x.name,r2x(x.b)])});
-  return h+'<div class="quelle">Quelle: <b>Personal › Lohnkosten</b> der Gesellschaft, Monate im Zeitraum. Lohnsteuer: Zeile Lohnsteuer. Krankenkassen: Knappschaft, BKK, Firmus, Techniker usw. Lohn: alle übrigen Zeilen (Mitarbeiter, Sachbezug).</div>'; }
+  return h+'<div class="quelle">Quelle: <b>Personal › Lohnkosten</b> der Gesellschaft, Monate im Zeitraum. Lohnsteuer: Zeile Lohnsteuer. Krankenkassen: Knappschaft, BKK, Firmus, Techniker usw. Sachbezug: Zeile Sachbezug. Lohn: alle übrigen Zeilen (Mitarbeiter).</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-pel]'); if(!t) return; PEL=PEL===t.dataset.pel?'':t.dataset.pel; render(); });
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
-  erlLaden(); opLaden(); fxLaden(); inLaden(); umLaden(); peLaden(); if(ERL_BUCH[F.ges]) ebLaden();
+  erlLaden(); opLaden(); fxLaden(); inLaden(); umLaden(); peLaden(); fzLaden(); if(ERL_BUCH[F.ges]) ebLaden();
   $('kacheln').innerHTML=KACHELN.filter(k=>!F.ber||F.ber==='__allg'||KACH_OBJ.includes(k.id)).map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); if(ERL_BUCH[F.ges]){ const P=ebPeriode(); return P?'Soll '+eur(P.soll)+' · Ist '+eur(P.ist):'–'; } return L?'Soll '+eur(L.reduce((a,r)=>a+Number(r.soll),0))+' · Ist '+eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
    :k.id==='op'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ if(ERL_BUCH[F.ges]){ const L=opRechnungen(); return L?eur(L.reduce((a,f)=>a+f.offen,0)):'–'; } const m=opSumme('miete'), k=opSumme('kaution'); return m==null?'–':'Mieten '+eur(m)+' · Kautionen '+eur(k); })()+'</span></summary><div class="in">'+opKachel()+'</div></details>'
    :k.id==='bk'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=fxRechnen(); return R?'offen '+eur(R.offen)+(R.diffG!=null?' · Rest Budget <span class="'+(R.diffG<-0.005?'neg':'pos')+'">'+eur(R.diffG)+'</span>':''):'–'; })()+'</span></summary><div class="in">'+fxKachel()+'</div></details>'
