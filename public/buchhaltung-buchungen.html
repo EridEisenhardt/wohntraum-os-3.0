@@ -2516,7 +2516,7 @@ const KA=[['grundsteuer','2375','Grundsteuer'],['wasser','4243','Frischwasser'],
 const KAN=Object.fromEntries(KA.map(x=>[x[0],x]));
 const VNR={lizenzen:'4806',personal:'4120',gf:'4124',buchhaltung:'4955',buero:'4210',buerobedarf:'4930',telefon:'4920',bank:'4970',objverw:'4901',forderung:'4902',bkverw:'4903',vermietung:'4610',objbetreuung:'4904',recht:'4950',versicherung:'4366',kfz:'4500',recht_sonst:'4951',steuern:'4320',spende:'2380',fortbildung:'4945',eeprivat:'1800',kauf:'4905',sonstige:'4909'};
 const KONTEN=[
-  ['Einnahmen',[['8200','Mieterlöse','miete','',''],['8210','Sonstige Erlöse','sonst_ein','','']]],
+  ['Einnahmen',[['8200','Mieterlöse','miete','',''],['8210','Sonstige Erlöse','sonst_ein','',''],['8220','Erlöse KiBo (Dienstleistungen)','sonst_ein','kibo','']]],
   ['Betriebskosten (BetrKV)',KA.slice().sort((a,b)=>a[1].localeCompare(b[1])).map(x=>[x[1],x[2],'bk','',x[0]])],
   ['Objektkosten',[['4260','Instandhaltung','inst','',''],['4265','Umbau / Modernisierung','umbau','',''],['2110','Darlehen (Zins und Tilgung)','darl','',''],['4280','Sonstige Objektkosten','obj_sonst','','']]],
   ['Verwaltung',SUBS.map(x=>[VNR[x[0]]||'4909',x[1],'verw',x[0],'']).sort((a,b)=>a[0].localeCompare(b[0]))],
@@ -2525,7 +2525,7 @@ const KONTEN=[
 const OBJNR_DEF={A14:'10',E4:'11',H3:'12',K28:'13',R6:'14',S16:'15',H44:'20',K6:'21',K7:'22',Kw30:'23',M8:'24',S58:'25',U6:'26'};
 let objNrMap={};
 const objNr=kz=>kz&&kz!=='__ges'?(objNrMap[kz]||OBJNR_DEF[kz]||''):'';
-const kval=(k,s,ka)=>[k||'',['verw','darl','obj_sonst'].includes(k)?(s||''):'',k==='bk'?(ka||''):''].join('|');
+const kval=(k,s,ka)=>[k||'',['verw','darl','obj_sonst','sonst_ein'].includes(k)?(s||''):'',k==='bk'?(ka||''):''].join('|');
 /* Filter Buchungen: Kategorien und einzelne Konten (z. B. 4806 Software / IT / Lizenzen), durchsuchbar */
 function katFilt(){ const L=[['__offen','ohne Kategorie']].concat(KATS.filter(([k])=>k).map(([k,l])=>[k,'Kategorie: '+l]));
   const seen=new Set(); KONTEN.forEach(([g,l])=>l.forEach(x=>{ const v='k:'+kval(x[2],x[3],x[4]); if(!seen.has(v)){ seen.add(v); L.push([v,x[0]+' '+x[1]]); } }));
@@ -2565,7 +2565,7 @@ function guessKa(tx){ const t=' '+norm((tx.n||'')+' '+(tx.z||''))+' '; for(const
 const ruleKa=c=>{ if(!c.rule) return ''; const r=regeln.find(x=>x.id===c.rule); return (r&&r.ka)||''; };
 function setKonto(it,val,extra){ const [k,s,ka,o2,kv]=val.split('|'); const c=it.c; let obj=c.obj||'', unit=c.unit||'';
   if(o2&&o2!==obj){ obj=o2; unit=''; }
-  if(k!=='miete'&&k!=='bk') unit=''; if(k==='verw'&&!objKz().has(obj)) obj=''; if(['intern','ignore','ruecklast',''].includes(k)) obj='';
+  if(k!=='miete'&&k!=='bk') unit=''; if(k==='verw'&&!objKz().has(obj)) obj=''; if(k==='sonst_ein'&&s==='kibo') { obj='__ges'; unit=''; } /* Erlöse KiBo gehören zur Gesellschaft, nicht zu einem Objekt */ if(['intern','ignore','ruecklast',''].includes(k)) obj='';
   if(c.kat==='ruecklast'&&k!=='ruecklast') setTx(it.id,'k',k);
   let ka2=ka||''; if(k==='bk'&&ka2==='internet'&&istNeu(it)){ const w=INET_UML[obj]; if(w&&!unit) unit=inetUnit(obj,w); } else if(k==='bk'&&ka2==='internet'){ const w=INET_UML[obj]; if(w){ if(!unit) unit=inetUnit(obj,w); } else if(obj){ ka2='bk_nu'; toast('Internet wird bei '+obj+' nicht umgelegt – gebucht auf 4258 Betriebskosten nicht umlagefähig.'); } }
   return writeTx(it.doc,it.ix,Object.assign({m:1,k,s:s||'',ka:ka2,o:obj,u:unit,kv:k==='bk'&&ka2===(ka||'')?(kv||''):''},extra||{ok:1})); }
@@ -2876,14 +2876,14 @@ document.addEventListener('click',async e=>{
   if(t.dataset.spdel!==undefined){ splitDraft.parts.splice(Number(t.dataset.spdel),1); const P=splitDraft.parts; if(P.length&&P[P.length-1].auto) spRestDraft(); render(); return; }
   if(t.dataset.spcancel){ splitDraft=null; render(); return; }
   if(t.dataset.spclear){ splitDraft=null; await writeTx(it.doc,it.ix,{sp:[]}); toast('Aufteilung aufgehoben.'); return; }
-  if(t.dataset.spsave){ const P=splitDraft.parts.map(p=>({b:r2(spWert(p,it.tx.b)),k:p.k,s:p.k==='verw'?p.s:'',ka:p.k==='bk'?(p.ka||''):'',o:p.o,u:p.k==='miete'?p.u:'',t:(p.t||'').trim()}));
+  if(t.dataset.spsave){ const P=splitDraft.parts.map(p=>({b:r2(spWert(p,it.tx.b)),k:p.k,s:(p.k==='verw'||p.k==='sonst_ein')?p.s:'',ka:p.k==='bk'?(p.ka||''):'',o:p.o,u:p.k==='miete'?p.u:'',t:(p.t||'').trim()}));
     if(P.length<2||P.some(p=>!p.b||isNaN(p.b))){ toast('Bitte mindestens zwei Zeilen mit Betrag.'); return; }
     if(Math.abs(r2(P.reduce((a,p)=>a+p.b,0))-it.tx.b)>0.005){ toast('Die Teile müssen zusammen '+eur(it.tx.b)+' ergeben.'); return; }
     splitDraft=null; await writeTx(it.doc,it.ix,{sp:P}); toast('Aufteilung gespeichert.'); return; }
   if(t.dataset.mkrule){ if(!it.c.kat){ toast('Bitte zuerst die Kategorie wählen.'); return; } ruleDraft={id:it.id,m:it.tx.n||'',sc:kontoTyp(it.k)==='allg'?'allgemein':'alle',o:kontoTyp(it.k)==='obj'?'':it.c.obj&&it.c.obj!=='__ges'?it.c.obj:''}; splitDraft=null; render(); return; }
   if(t.dataset.rcancel){ ruleDraft=null; render(); return; }
   if(t.dataset.rsave){ const m=($('rf-m').value||'').trim(); if(m.length<3){toast('Der Suchbegriff braucht mindestens 3 Zeichen.');return;}
-    const r={id:'r'+Date.now().toString(36),muster:m,kat:it.c.kat,sub:it.c.kat==='verw'?it.c.sub:'',ka:it.c.kat==='bk'?(it.c.ka||''):'',obj:$('rf-o').value,scope:$('rf-sc').value};
+    const r={id:'r'+Date.now().toString(36),muster:m,kat:it.c.kat,sub:(it.c.kat==='verw'||it.c.kat==='sonst_ein')?it.c.sub:'',ka:it.c.kat==='bk'?(it.c.ka||''):'',obj:$('rf-o').value,scope:$('rf-sc').value};
     regeln=[r].concat(regeln); ruleDraft=null; invalidate(); saveStamm('regeln',{regeln}).then(()=>toast('Regel gespeichert – gilt ab sofort für alle passenden Buchungen.')); render(); return; }
   if(t.dataset.rdel!==undefined){ const i=Number(t.dataset.rdel); if(t.dataset.sure!=='1'){t.dataset.sure='1';t.textContent='Wirklich?';return;} regeln=regeln.filter((_,j)=>j!==i); invalidate(); saveStamm('regeln',{regeln}); render(); return; }
   if(t.dataset.rup!==undefined){ const i=Number(t.dataset.rup); if(i<1) return; const a=regeln.slice(); [a[i-1],a[i]]=[a[i],a[i-1]]; regeln=a; invalidate(); saveStamm('regeln',{regeln}); render(); return; }

@@ -121,10 +121,32 @@ async function erlLaden(){ if(!ERLDOC&&!ERLL){ ERLL=true; const {data,error}=awa
   if(!ERLDOC) return; const z=zeitraum(), key=z.join('|'); if(ERL.key===key&&ERL.rows) return; const von=isoVon(z[0]).slice(0,7), bis=isoVon(z[1]).slice(0,7);
   ERL.key=key; ERL.rows=(ERLDOC.mv||[]).map(x=>{ let so=0,is=0; for(const [ym,v] of Object.entries(x.m||{})){ if(ym>=von&&ym<=bis){ so+=v[0]; is+=v[1]; } } return {pid:x.pid,obj:x.obj,einheit:x.einheit,mieter:x.mieter,mv_von:x.von,mv_bis:x.bis,soll:Math.round(so*100)/100,ist:Math.round(is*100)/100}; }).filter(r=>r.soll||r.ist);
   render(); }
+/* Gesellschaften ohne Mieteinnahmen: Erlöse kommen aus der Buchhaltung (Konto 8220 Erlöse KiBo) */
+const ERL_BUCH={KiBo:'kibo'};
+let EB={jahr:'',tx:null,fehler:''};
+async function ebLaden(){ const j=F.jahr; if(EB.jahr===j&&EB.tx) return; EB={jahr:j,tx:null,fehler:''};
+  const {data,error}=await sb.from('os_docs').select('pfad,tx:data->tx').eq('app','oc').like('pfad','buchungen/%_'+j+'-%'); if(EB.jahr!==j) return;
+  if(error){ EB.fehler=error.message; EB.tx=[]; render(); return; } const L=[];
+  for(const d of data||[]) for(const t of d.tx||[]){ const teile=Array.isArray(t.sp)&&t.sp.length?t.sp.map(p=>({b:Number(p.b)||0,k:p.k,s:p.s,t:p.t})):[{b:Number(t.b)||0,k:t.k,s:t.s}];
+    for(const p of teile) if(p.k==='sonst_ein'&&p.s) L.push({d:t.d,b:p.b,s:p.s,n:t.n||'',z:(t.z||'')+(p.t?' · '+p.t:'')}); }
+  EB.tx=L; render(); }
+function ebZeilen(){ const sub=ERL_BUCH[F.ges]; if(!sub||!EB.tx||(F.ber&&F.ber!=='__allg')) return EB.tx?[]:null; const z=zeitraum(), v=isoVon(z[0]), b=isoVon(z[1]);
+  return EB.tx.filter(x=>x.s===sub&&x.d>=v&&x.d<=b).sort((a,c)=>a.d.localeCompare(c.d)); }
+function erlBuchKachel(){ const L=ebZeilen(); const ist=L?L.reduce((a,x)=>a+x.b,0):null;
+  let h='<div class="werte"><div class="wert"><div class="l">Soll</div><div class="z">keine Sollstellungen</div></div>'
+   +'<button class="wert btn'+(ERL.liste==='ist'?' on':'')+'" data-erl="ist"><div class="l">Ist · Liste</div><div class="z'+(ist==null?'':' da')+'">'+(ist==null?'lädt …':eur(ist))+'</div></button>'
+   +'<div class="wert"><div class="l">Differenz</div><div class="z">–</div></div></div>';
+  if(EB.fehler) h+='<div class="quelle neg">Buchungen konnten nicht geladen werden: '+esc(EB.fehler)+'</div>';
+  if(F.ber&&F.ber!=='__allg') h+='<div class="quelle">Die Erlöse von '+esc(F.ges)+' gehören zur Gesellschaft (Allgemein), nicht zu einem Objekt.</div>';
+  if(L&&ERL.liste==='ist') h+='<div class="liste"><div class="kopfz"><b>Erlöse laut Buchhaltung</b><span class="quelle">'+L.length+' Buchungen</span><span class="r"><button class="b" data-erldl="pdf">PDF</button><button class="b" data-erldl="xlsx">Excel</button></span></div>'
+    +'<div class="scroll"><table><thead><tr><th>Datum</th><th>Von</th><th>Verwendungszweck</th><th class="n">Betrag</th></tr></thead><tbody>'
+    +L.map(x=>'<tr><td>'+dmy(x.d)+'</td><td>'+esc(x.n)+'</td><td>'+esc(x.z)+'</td><td class="n">'+eur(x.b)+'</td></tr>').join('')
+    +'<tr class="sum"><td colspan="3">Summe</td><td class="n">'+eur(ist)+'</td></tr></tbody></table></div></div>';
+  return h+'<div class="quelle">Quelle: <b>Buchhaltung</b>, Konto <b>8220</b> Erlöse KiBo. Es zählen alle Buchungen mit diesem Konto, auch noch nicht bestätigte.</div>'; }
 function erlZeilen(){ if(!ERL.rows) return null; const og=Object.fromEntries(OBJ.map(o=>[o.kz,o.gesellschaft]));
   return ERL.rows.filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)||String(a.mv_von||'').localeCompare(String(b.mv_von||''))); }
 const mvZeit=r=>(r.mv_von?dmy(r.mv_von):'')+' – '+(r.mv_bis?dmy(r.mv_bis):'laufend');
-function erlKachel(k){ const L=erlZeilen(); const soll=L?L.reduce((a,r)=>a+Number(r.soll),0):null, ist=L?L.reduce((a,r)=>a+Number(r.ist),0):null, diff=L?ist-soll:null;
+function erlKachel(k){ if(ERL_BUCH[F.ges]) return erlBuchKachel(); const L=erlZeilen(); const soll=L?L.reduce((a,r)=>a+Number(r.soll),0):null, ist=L?L.reduce((a,r)=>a+Number(r.ist),0):null, diff=L?ist-soll:null;
   const zahl=(v,cls)=>'<div class="z'+(v==null?'':' da')+(cls?' '+cls:'')+'">'+(v==null?'lädt …':eur(v))+'</div>';
   let h='<div class="werte">'
    +'<button class="wert btn'+(ERL.liste==='soll'?' on':'')+'" data-erl="soll"><div class="l">Soll · Liste</div>'+zahl(soll)+'</button>'
@@ -141,7 +163,7 @@ function erlKachel(k){ const L=erlZeilen(); const soll=L?L.reduce((a,r)=>a+Numbe
   return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS. Soll: fällige Sollstellungen im Zeitraum (Mieten, Betriebskostenabrechnungen, Mahngebühren). Ist: der Teil dieser Sollstellungen, der durch zugeordnete Zahlungen bezahlt ist. Die Differenz entspricht den offenen Beträgen aus dem Zeitraum. Kautionen sind nicht enthalten.</div>'; }
 /* Herunterladen als PDF oder Excel */
 function ladeSkript(src){ return new Promise((res,rej)=>{ if(document.querySelector('script[src="'+src+'"]')) return res(); const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Bibliothek nicht ladbar')); document.head.appendChild(s); }); }
-async function erlDownload(art){ const L=erlZeilen()||[], f=ERL.liste, z=zeitraum(); const titel=(f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse')+' '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:'');
+async function erlDownload(art){ if(ERL_BUCH[F.ges]) return ebDownload(art); const L=erlZeilen()||[], f=ERL.liste, z=zeitraum(); const titel=(f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse')+' '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:'');
   const kopf=['Objekt','Einheit','Mieter','Mietzeitraum',f==='soll'?'Soll':'Ist']; const sum=L.reduce((a,r)=>a+Number(r[f]),0);
   const datei=('Erloese_'+(f==='soll'?'Soll':'Ist')+'_'+F.ges+(F.ber&&F.ber!=='__allg'?'_'+F.ber:'')+'_'+isoVon(z[0])+'_bis_'+isoVon(z[1])).replace(/[^\w.\-]+/g,'_');
   if(art==='xlsx'){ await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
@@ -153,11 +175,21 @@ async function erlDownload(art){ const L=erlZeilen()||[], f=ERL.liste, z=zeitrau
   const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text('Zeitraum '+z[0]+' bis '+z[1]+' · ohne Kautionen · Quelle Mieterkonten · Stand '+dmy(HEUTE),14,22);
   doc.autoTable({startY:27,head:[kopf],body:L.map(r=>[r.obj,r.einheit||'',r.mieter||'',mvZeit(r),eur(Number(r[f]))]),foot:[['Summe','','','',{content:eur(sum),styles:{halign:'right'}}]],styles:{fontSize:8.5,cellPadding:1.6},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:{4:{halign:'right'}},showFoot:'lastPage'});
   doc.save(datei+'.pdf'); }
+async function ebDownload(art){ const L=ebZeilen()||[], z=zeitraum(), titel='Erlöse laut Buchhaltung '+gesText(F.ges), sum=L.reduce((a,x)=>a+x.b,0), kopf=['Datum','Von','Verwendungszweck','Betrag'];
+  const datei=('Erloese_Ist_'+F.ges+'_'+isoVon(z[0])+'_bis_'+isoVon(z[1])).replace(/[^\w.\-]+/g,'_');
+  if(art==='xlsx'){ await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    const aoa=[[titel],['Zeitraum '+z[0]+' bis '+z[1]+' · Konto 8220'],[],kopf].concat(L.map(x=>[dmy(x.d),x.n,x.z,x.b])).concat([['Summe','','',r2x(sum)]]);
+    const ws=XLSX.utils.aoa_to_sheet(aoa); ws['!cols']=[{wch:11},{wch:32},{wch:60},{wch:14}]; for(let i=4;i<aoa.length;i++){ const c=XLSX.utils.encode_cell({r:i,c:3}); if(ws[c]) ws[c].z='#,##0.00 "€"'; }
+    const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Erlöse'); XLSX.writeFile(wb,datei+'.xlsx'); return; }
+  await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text('Zeitraum '+z[0]+' bis '+z[1]+' · Konto 8220 · Stand '+dmy(HEUTE),14,22);
+  doc.autoTable({startY:27,head:[kopf],body:L.map(x=>[dmy(x.d),x.n,x.z,eur(x.b)]),foot:[['Summe','','',{content:eur(sum),styles:{halign:'right'}}]],styles:{fontSize:8.5,cellPadding:1.6},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:{3:{halign:'right'}},showFoot:'lastPage'});
+  doc.save(datei+'.pdf'); }
 const r2x=v=>Math.round(v*100)/100;
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
-  erlLaden();
-  $('kacheln').innerHTML=KACHELN.map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); return L?eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
+  erlLaden(); if(ERL_BUCH[F.ges]) ebLaden();
+  $('kacheln').innerHTML=KACHELN.map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); if(ERL_BUCH[F.ges]){ const B=ebZeilen(); return B?eur(B.reduce((a,x)=>a+x.b,0)):'–'; } return L?eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
    :'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill">folgt</span><span class="w">–</span></summary><div class="in">'
     +'<div class="werte">'+k.werte.map(w=>'<div class="wert"><div class="l">'+esc(w)+'</div><div class="z">–</div></div>').join('')+'</div>'
     +'<div class="quelle">Quelle: '+k.quelle+'</div></div></details>').join(''); }
