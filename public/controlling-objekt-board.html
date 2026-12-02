@@ -87,7 +87,7 @@ const KACHELN=[
   {id:'op',name:'Offene Posten',werte:['Rückstand','davon laufende Mieter','davon ausgezogene'],quelle:'Offene Posten aus den <b>Mieterkonten</b> (täglicher Stand)'},
   {id:'personal',name:'Personalkosten',werte:['Ist'],quelle:'Konten <b>4120</b> Personal Verwaltung und <b>4124</b> Geschäftsführung, abgleichbar mit <b>Personal › Lohnkosten</b>'},
   {id:'software',name:'Softwarekosten',werte:['Ist'],quelle:'Konto <b>4806</b> Software / IT / Lizenzen'},
-  {id:'umbau',name:'Umbau- und Sanierungskosten',werte:['Rechnungen','offen','Zahlungen'],quelle:'Konto <b>4265</b> Umbau / Sanierung (je Objekt 4265 + Objektnummer)'},
+  {id:'umbau',name:'Umbau- und Sanierungskosten',werte:['Budget','Ausgaben','Rest Budget'],quelle:'Konto <b>4265</b> Umbau / Sanierung (je Objekt 4265 + Objektnummer)'},
   {id:'verw',name:'Verwaltungskosten',werte:['Ist'],quelle:'Verwaltungskonten <b>4901 bis 4970</b>, <b>4210</b> Büro und <b>4610</b> Vermietung (ohne die Konten, die eine eigene Kachel haben)'}
 ];
 /* Reihenfolge wie gewünscht (nicht alphabetisch) */
@@ -503,32 +503,30 @@ document.addEventListener('click',e=>{ const t=e.target.closest('button[data-inl
 let UMD={lade:false,liste:null,fehler:''}, UML='';
 async function umLaden(){ if(UMD.liste||UMD.lade) return; UMD.lade=true; const {data,error}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/umbauten').maybeSingle(); UMD.lade=false;
   if(error){ UMD.fehler=error.message; UMD.liste=[]; } else UMD.liste=(data&&data.data&&data.data.liste)||[]; render(); }
-function umRechnen(){ if(!IND.re||!UMD.liste) return null; const z=zeitraum(), v=isoVon(z[0]), b=isoVon(z[1]), su=L=>L.reduce((a,x)=>a+(Number(x.b)||0),0);
+function umRechnen(){ if(!IND.re||!UMD.liste) return null; const su=L=>L.reduce((a,x)=>a+(Number(x.b)||0),0);
   const alle=IND.re.filter(r=>r.art==='umbau'&&r.ges===F.ges&&inBer(r.obj)).map(r=>Object.assign({},r,{b:Number(r.betrag)||0}));
-  const RZ=alle.filter(r=>(r.datum||r.faellig||'')>=v&&(r.datum||r.faellig||'')<=b), O=alle.filter(r=>!r.bez&&(r.datum||r.faellig||'')<=b);
-  const P=IND.ko?(IND.ko.z||[]).filter(x=>x[2]==='umbau'&&x[9]===F.ges&&inBer(x[3])&&x[0]>=v&&x[0]<=b).map(x=>({d:x[0],b:-Number(x[1]),obj:x[3],n:x[6],z:x[7],konto:(IND.ko.konten||{})[x[8]]||x[8]})):null;
-  const U=UMD.liste.filter(u=>u.ges===F.ges&&inBer(u.obj)).map(u=>{ const R=alle.filter(r=>r.ks===u.id), rg=su(R), of=su(R.filter(r=>!r.bez)), plan=Number(u.plan)||0; return Object.assign({},u,{rg,of,plan,rest:plan-rg}); });
-  return {RZ,O,P,U,rg:su(RZ),of:su(O),bank:P?su(P):null}; }
+  const U=UMD.liste.filter(u=>u.ges===F.ges&&inBer(u.obj)).map(u=>{ const R=alle.filter(r=>r.ks===u.id), aus=su(R), of=su(R.filter(r=>!r.bez)), budget=Number(u.plan)||0; return Object.assign({},u,{aus,of,budget,rest:budget-aus}); });
+  const budget=U.reduce((a,u)=>a+u.budget,0), aus=su(alle), of=su(alle.filter(r=>!r.bez));
+  return {alle,U,budget,aus,of,rest:budget-aus}; }
 function umKachel(){ const R=umRechnen();
   const knopf=(k,l,v,sub,cls)=>'<button class="wert btn'+(UML===k?' on':'')+'" data-uml="'+k+'"><div class="l">'+l+' · Liste</div>'+opZahl(v,cls)+(sub?'<div class="quelle">'+sub+'</div>':'')+'</button>';
-  let h='<div class="werte">'+knopf('rg','Rechnungen im Zeitraum',R&&R.rg,R?R.RZ.length+' Rechnung'+(R.RZ.length===1?'':'en'):'')+knopf('of','Rechnungen offen',R&&R.of,R?R.O.length+' Rechnung'+(R.O.length===1?'':'en'):'',R&&R.of>0.005?'neg':'')
-    +(R&&!IND.ko?'<div class="wert"><div class="l">Zahlungen laut Buchungen</div><div class="z">–</div><div class="quelle">bitte einmal die Seite Buchungen öffnen</div></div>':knopf('za','Zahlungen laut Buchungen',R&&R.bank))+'</div>';
+  let h='<div class="werte">'+knopf('bu','Budget',R&&R.budget,R?R.U.length+' Umbau'+(R.U.length===1?'':'ten'):'')
+    +knopf('au','Ausgaben',R&&R.aus,R?R.alle.length+' Rechnung'+(R.alle.length===1?'':'en')+(R.of>0.005?' · davon offen '+esc(eur(R.of)):''):'')
+    +knopf('re','Rest Budget',R&&R.rest,'',R&&R.rest<-0.005?'neg':'')+'</div>';
   if(UMD.fehler||IND.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(UMD.fehler||IND.fehler)+'</div>';
-  const zr=zeitraum(), ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'', unter='Zeitraum '+zr[0]+' bis '+zr[1]+' · Stand '+dmy(HEUTE), dn=F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]), dt=' '+gesText(F.ges)+(ber?' '+ber:'');
+  const ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'', unter='Gesamt seit Beginn der Umbauten · Stand '+dmy(HEUTE), dn=F.ges+(ber?'_'+ber:''), dt=' '+gesText(F.ges)+(ber?' '+ber:'');
   const ksTxt=id=>{ const u=(UMD.liste||[]).find(x=>x.id===id); return u?u.nr:''; };
   const bezAm=r=>!r.bez?'offen':r.zahl?dmy(r.zahl.d||r.bez):/anderem/.test(r.wie||'')?dmy(r.bez)+' (anderes Konto)':/laut Ramona/.test(r.wie||'')?'bezahlt':dmy(r.bez);
-  const reListe=(key,titel,L)=>tbHtml({key,titel,dtitel:titel+' Umbau'+dt,unter:unter+' · Quelle Belegablage / Umbau & Sanierung',datei:'Umbau_'+titel.replace(/ /g,'_')+'_'+dn,blatt:titel,einheit:'Rechnungen',
+  const ks=(key,titel)=>tbHtml({key,titel,dtitel:titel+' Umbau'+dt,unter,datei:'Umbau_'+titel.replace(/ /g,'_')+'_'+dn,blatt:titel,einheit:'Umbauten',
+      kopf:['Kostenstelle','Objekt','Was wird gemacht','Status','Budget','Ausgaben','davon offen','Rest Budget'],zahl:[4,5,6,7],sum:[4,5,6,7],neg:[6],
+      zeilen:R.U.slice().sort((a,b)=>natur(a.obj,b.obj)||natur(a.nr,b.nr)).map(u=>[u.nr,u.obj+(u.einheit?' '+u.einheit:''),u.titel,u.status==='abgeschlossen'?'abgeschlossen':'laufend',r2x(u.budget),r2x(u.aus),r2x(u.of),r2x(u.rest)])});
+  if(R&&UML==='bu') h+=ks('um-bu','Budget je Kostenstelle');
+  if(R&&UML==='re') h+=ks('um-re','Rest Budget je Kostenstelle');
+  if(R&&UML==='au') h+=tbHtml({key:'um-au',titel:'Ausgaben (Rechnungen)',dtitel:'Ausgaben Umbau'+dt,unter:unter+' · Quelle Belegablage / Umbau & Sanierung',datei:'Umbau_Ausgaben_'+dn,blatt:'Ausgaben',einheit:'Rechnungen',
     kopf:['Datum','Kostenstelle','Objekt','Empfänger','Rechnungsnummer','Betrag','bezahlt am'],zahl:[5],sum:[5],
-    zeilen:L.slice().sort((a,b)=>String(a.datum||'').localeCompare(String(b.datum||''))).map(r=>[{v:r.datum||'',t:dmy(r.datum)},ksTxt(r.ks),r.obj||'',r.abs||'',r.rnr||'',r2x(r.b),{v:r.bez?(r.zahl&&r.zahl.d)||r.bez:'~',t:bezAm(r)}])});
-  if(R&&UML==='rg') h+=reListe('um-rg','Rechnungen',R.RZ);
-  if(R&&UML==='of') h+=reListe('um-of','Offene Rechnungen',R.O);
-  if(R&&R.P&&UML==='za') h+=tbHtml({key:'um-za',titel:'Zahlungen laut Buchungen',dtitel:'Zahlungen Umbau'+dt,unter:unter+' · Quelle Buchungen',datei:'Umbau_Zahlungen_'+dn,blatt:'Zahlungen',einheit:'Zahlungen',
-      kopf:['Datum','Objekt','Empfänger','Verwendungszweck','Konto','Betrag'],zahl:[5],sum:[5],zeilen:R.P.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},x.obj,x.n,x.z,x.konto,r2x(x.b)])});
-  if(R&&R.U.length) h+=tbHtml({key:'um-ks',titel:'Kostenstellen (gesamt, unabhängig vom Zeitraum)',dtitel:'Kostenstellen Umbau'+dt,unter:'Stand '+dmy(HEUTE),datei:'Umbau_Kostenstellen_'+F.ges+(ber?'_'+ber:''),blatt:'Kostenstellen',einheit:'Umbauten',
-      kopf:['Kostenstelle','Objekt','Was wird gemacht','Status','geplant','Rechnungen','offen','Rest Budget'],zahl:[4,5,6,7],sum:[4,5,6,7],neg:[6],
-      zeilen:R.U.slice().sort((a,b)=>natur(a.obj,b.obj)||natur(a.nr,b.nr)).map(u=>[u.nr,u.obj+(u.einheit?' '+u.einheit:''),u.titel,u.status==='abgeschlossen'?'abgeschlossen':'laufend',r2x(u.plan),r2x(u.rg),r2x(u.of),r2x(u.rest)])});
-  else if(R) h+='<div class="quelle" style="margin-bottom:8px">Für diese Auswahl ist kein Umbau angelegt (Hausverwaltung › Umbau &amp; Sanierung).</div>';
-  return h+'<div class="quelle">Rechnungen: in der <b>Belegablage</b> oder unter <b>Hausverwaltung › Umbau &amp; Sanierung</b> erfasste Rechnungen (Rechnungsdatum im Zeitraum). Offen: Rechnungen ohne Zahlvermerk bis zum Ende des Zeitraums. Zahlungen laut Buchungen: Kategorie Umbau, zum Vergleich – sie werden nicht zusätzlich gezählt.</div>'; }
+    zeilen:R.alle.slice().sort((a,b)=>String(a.datum||'').localeCompare(String(b.datum||''))).map(r=>[{v:r.datum||'',t:dmy(r.datum)},ksTxt(r.ks),r.obj||'',r.abs||'',r.rnr||'',r2x(r.b),{v:r.bez?(r.zahl&&r.zahl.d)||r.bez:'~',t:bezAm(r)}])});
+  if(R&&!R.U.length) h+='<div class="quelle" style="margin-bottom:8px">Für diese Auswahl ist kein Umbau angelegt (Hausverwaltung › Umbau &amp; Sanierung).</div>';
+  return h+'<div class="quelle">Budget: geplante Kosten der Umbauten aus <b>Hausverwaltung › Umbau &amp; Sanierung</b>. Ausgaben: alle Rechnungen der Umbauten seit Beginn (Belegablage oder direkt im Umbau hochgeladen). Der Monatsfilter gilt hier nicht.</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-uml]'); if(!t) return; UML=UML===t.dataset.uml?'':t.dataset.uml; render(); });
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
@@ -537,7 +535,7 @@ function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F
    :k.id==='op'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ if(ERL_BUCH[F.ges]){ const L=opRechnungen(); return L?eur(L.reduce((a,f)=>a+f.offen,0)):'–'; } const m=opSumme('miete'), k=opSumme('kaution'); return m==null?'–':'Mieten '+eur(m)+' · Kautionen '+eur(k); })()+'</span></summary><div class="in">'+opKachel()+'</div></details>'
    :k.id==='bk'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=fxRechnen(); return R?'offen '+eur(R.offen)+(R.diffG!=null?' · Differenz inkl. Darlehen '+eur(R.diffG):''):'–'; })()+'</span></summary><div class="in">'+fxKachel()+'</div></details>'
    :k.id==='inst'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=inRechnen('inst'); return R?'offen '+eur(R.offen)+(R.nach!=null?' · Stand nach Zahlung '+eur(R.nach):''):'–'; })()+'</span></summary><div class="in">'+inKachel('inst')+'</div></details>'
-   :k.id==='umbau'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=umRechnen(); return R?'Rechnungen '+eur(R.rg)+(R.of>0.005?' · offen '+eur(R.of):''):'–'; })()+'</span></summary><div class="in">'+umKachel()+'</div></details>'
+   :k.id==='umbau'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=umRechnen(); return R?'Budget '+eur(R.budget)+' · Rest Budget '+eur(R.rest):'–'; })()+'</span></summary><div class="in">'+umKachel()+'</div></details>'
    :'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill">folgt</span><span class="w">–</span></summary><div class="in">'
     +'<div class="werte">'+k.werte.map(w=>'<div class="wert"><div class="l">'+esc(w)+'</div><div class="z">–</div></div>').join('')+'</div>'
     +'<div class="quelle">Quelle: '+k.quelle+'</div></div></details>').join(''); }
