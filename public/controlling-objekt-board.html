@@ -528,6 +528,24 @@ function umKachel(){ const R=umRechnen();
   if(R&&!R.U.length) h+='<div class="quelle" style="margin-bottom:8px">Für diese Auswahl ist kein Umbau angelegt (Hausverwaltung › Umbau &amp; Sanierung).</div>';
   return h+'<div class="quelle">Budget: geplante Kosten der Umbauten aus <b>Hausverwaltung › Umbau &amp; Sanierung</b>. Ausgaben: alle Rechnungen der Umbauten seit Beginn (Belegablage oder direkt im Umbau hochgeladen). Der Monatsfilter gilt hier nicht.</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-uml]'); if(!t) return; UML=UML===t.dataset.uml?'':t.dataset.uml; render(); });
+/* ---------- Kacheln nur mit Ausgaben (Verwaltung, Software): Buchungen der Buchhaltung im Zeitraum ---------- */
+const SUB_TXT={lizenzen:'Software / IT / Lizenzen',personal:'Personal Verwaltung',gf:'Geschäftsführung',buchhaltung:'Buchhaltung / Steuerberatung',buero:'Büro / Miete / Nebenkosten',buerobedarf:'Bürobedarf / Porto / Druck',telefon:'Telefon / Internet',bank:'Bank- und Zahlungsverkehr',objverw:'Miet- und Objektverwaltung',forderung:'Forderungsmanagement / Mahnwesen',bkverw:'Betriebskostenverwaltung',vermietung:'Vermietung / Inserate',objbetreuung:'Objektbetreuung / Fahrten',recht:'Rechtskosten objektbezogen',versicherung:'Versicherungen Verwaltung',kfz:'KFZ',recht_sonst:'Rechtskosten nicht objektbezogen',steuern:'Steuern der Gesellschaft',spende:'Spenden',fortbildung:'Fortbildung / Fachliteratur',eeprivat:'EE Privat',kauf:'Kauf & Verkauf Immobilie',sonstige:'Sonstige'};
+/* Unterkonten mit eigener Kachel zählen nicht zu den Verwaltungskosten */
+const AUSG={verw:{name:'Verwaltungskosten',f:x=>x[2]==='verw'&&!['lizenzen','personal','gf','kfz','recht','recht_sonst','fortbildung'].includes(x[5])},
+  software:{name:'Softwarekosten',f:x=>x[2]==='verw'&&x[5]==='lizenzen'}};
+let AGL={};
+function agRechnen(id){ if(!IND.re&&!IND.ko) return null; if(!IND.ko) return {L:[],sum:0,fehlt:true}; const z=zeitraum(), v=isoVon(z[0]), b=isoVon(z[1]);
+  const L=(IND.ko.z||[]).filter(x=>AUSG[id].f(x)&&x[9]===F.ges&&inBer(x[3])&&x[0]>=v&&x[0]<=b).map(x=>({d:x[0],b:-Number(x[1]),obj:x[3],sub:x[5],n:x[6],z:x[7],konto:(IND.ko.konten||{})[x[8]]||x[8]}));
+  return {L,sum:L.reduce((a,x)=>a+x.b,0)}; }
+function agKachel(id){ const A=AUSG[id], R=agRechnen(id);
+  let h='<div class="werte"><button class="wert btn'+(AGL[id]!==false?' on':'')+'" data-agl="'+id+'"><div class="l">Ausgaben im Zeitraum · Liste</div>'+opZahl(R?R.sum:null)+(R?'<div class="quelle">'+(R.fehlt?'noch keine Buchungsdaten – bitte einmal die Seite Buchungen öffnen':R.L.length+' Buchung'+(R.L.length===1?'':'en'))+'</div>':'')+'</button></div>';
+  if(IND.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(IND.fehler)+'</div>';
+  const zr=zeitraum(), ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'';
+  if(R&&AGL[id]!==false) h+=tbHtml({key:'ag-'+id,titel:A.name,dtitel:A.name+' '+gesText(F.ges)+(ber?' '+ber:''),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Buchungen · Stand '+dmy(HEUTE),datei:A.name+'_'+F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:A.name,einheit:'Buchungen',
+    kopf:['Datum','Konto','Objekt','Empfänger','Verwendungszweck','Bankkonto','Betrag'],zahl:[6],sum:[6],
+    zeilen:R.L.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},SUB_TXT[x.sub]||x.sub||'ohne Unterkonto',x.obj||'Allgemein',x.n,x.z,x.konto,r2x(x.b)])});
+  return h+'<div class="quelle">Quelle: Buchungen der Kategorie Verwaltung'+(id==='software'?', Unterkonto Software / IT / Lizenzen':' ohne die Unterkonten mit eigener Kachel (Software, Personal, Geschäftsführung, KFZ, Rechtskosten, Fortbildung)')+'. Gutschriften mindern die Ausgaben.</div>'; }
+document.addEventListener('click',e=>{ const t=e.target.closest('button[data-agl]'); if(!t) return; AGL[t.dataset.agl]=AGL[t.dataset.agl]===false; render(); });
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
   erlLaden(); opLaden(); fxLaden(); inLaden(); umLaden(); if(ERL_BUCH[F.ges]) ebLaden();
@@ -536,6 +554,7 @@ function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F
    :k.id==='bk'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=fxRechnen(); return R?'offen '+eur(R.offen)+(R.diffG!=null?' · Rest Budget <span class="'+(R.diffG<-0.005?'neg':'pos')+'">'+eur(R.diffG)+'</span>':''):'–'; })()+'</span></summary><div class="in">'+fxKachel()+'</div></details>'
    :k.id==='inst'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=inRechnen('inst'); return R?'offen '+eur(R.offen)+(R.nach!=null?' · Rest Budget <span class="'+(R.nach<-0.005?'neg':'pos')+'">'+eur(R.nach)+'</span>':''):'–'; })()+'</span></summary><div class="in">'+inKachel('inst')+'</div></details>'
    :k.id==='umbau'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=umRechnen(); return R?'Budget '+eur(R.budget)+' · Rest Budget <span class="'+(R.rest<-0.005?'neg':'pos')+'">'+eur(R.rest)+'</span>':'–'; })()+'</span></summary><div class="in">'+umKachel()+'</div></details>'
+   :AUSG[k.id]?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=agRechnen(k.id); return R&&!R.fehlt?'Ausgaben '+eur(R.sum):'–'; })()+'</span></summary><div class="in">'+agKachel(k.id)+'</div></details>'
    :'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill">folgt</span><span class="w">–</span></summary><div class="in">'
     +'<div class="werte">'+k.werte.map(w=>'<div class="wert"><div class="l">'+esc(w)+'</div><div class="z">–</div></div>').join('')+'</div>'
     +'<div class="quelle">Quelle: '+k.quelle+'</div></div></details>').join(''); }
