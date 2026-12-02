@@ -1708,6 +1708,18 @@ async function snapshotOP(){
     await sb.from('mieterkonto_snapshot').upsert({datum:today,summe,summe_laufend:laufend,summe_beendet:r2(summe-laufend),n:rk.length,posten,generated_at:new Date().toISOString()},{onConflict:'datum'});
   }catch(e){}
 }
+/* ---------- Erlöse je Mietverhältnis und Monat (Quelle für das Objekt-Controlling) ----------
+   Soll: fällige Sollstellungen ohne Kaution. Bezahlt: der Teil jeder Sollstellung, der durch zugeordnete Zahlungen gedeckt ist (Soll minus offen). */
+let __erlT=null;
+function erlPlanen(){ if(!canWrite) return; clearTimeout(__erlT); __erlT=setTimeout(snapshotErl,4000); }
+async function snapshotErl(){
+  try{ const sb=window.osSupabase; if(!sb) return; const alt=M.alle; M.alle=true; let C; try{ C=compute(); } finally { M.alle=alt; }
+    const mv=[]; for(const x of Object.values(C.res)){ const mk=x.mk; if(mk.extern) continue; const m={};
+      for(const r of x.rows||[]){ if(!(r.s>0)||r.k||r.fut||r.v||!r.d) continue; const ym=r.d.slice(0,7); const o=r.offen!=null?r.offen:r.s; const z=(m[ym]=m[ym]||[0,0]); z[0]=r2(z[0]+r.s); z[1]=r2(z[1]+Math.max(0,r.s-o)); }
+      if(Object.keys(m).length) mv.push({pid:mk.pid,obj:mk.obj,einheit:uName(mk.einheit),mieter:ed(mk).mieter||'',von:mk.von||'',bis:mk.bis||'',m}); }
+    await sb.from('os_docs').upsert({app:'ob',pfad:'erloese/mieterkonten',data:{stand:new Date().toISOString(),von:ICH||'',mv},updated_at:new Date().toISOString()},{onConflict:'app,pfad'});
+  }catch(e){}
+}
 /* ---------- Render ---------- */
 /* Aufruf mit ?mahnlauf=1 (Menüpunkt Mahnläufe): Mahnlauf direkt öffnen, sobald die Daten geladen sind */
 window.__mlAuto=/[?&]mahnlauf=1/.test(location.search); window.__bkaAuto=/[?&]bka=1/.test(location.search);
@@ -1722,7 +1734,7 @@ function render(){
   const f=document.activeElement, fid=f&&f.id, fv=fid?f.value:null;
   if(!Object.keys(MK).length){ $('view').innerHTML='<div class="pad">'+importCard(true)+'</div>'; return; }
   if(!slAuto&&loadedSL&&canWrite&&today>=curM+'-25'&&!SL[nextMon()]){ slAuto=true; runSoll(nextMon(),true); }
-  if(!calc) calc=compute();
+  if(!calc){ calc=compute(); erlPlanen(); }
   const all=Object.values(calc.res);
   if(canWrite&&!__opSnapDone){__opSnapDone=true;snapshotOP();}
   const q=norm(M.q);

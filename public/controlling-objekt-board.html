@@ -114,10 +114,13 @@ const eur=v=>v==null||isNaN(v)?'–':Number(v).toLocaleString('de-DE',{minimumFr
 const dmy=s=>s?String(s).slice(8,10)+'.'+String(s).slice(5,7)+'.'+String(s).slice(0,4):'';
 const natur=(a,b)=>String(a||'').localeCompare(String(b||''),'de',{numeric:true});
 /* ---------- Kachel Erlöse: Soll und Ist je Mietverhältnis (ohne Kautionen) ---------- */
-let ERL={key:'',rows:null,fehler:'',liste:''};
-async function erlLaden(){ const z=zeitraum(), key=z.join('|'); if(ERL.key===key&&ERL.rows) return; ERL={key,rows:null,fehler:'',liste:ERL.liste};
-  const {data,error}=await sb.rpc('ob_erloese',{p_von:isoVon(z[0]),p_bis:isoVon(z[1])}); if(ERL.key!==key) return;
-  if(error){ ERL.fehler=error.message; ERL.rows=[]; } else ERL.rows=data||[]; render(); }
+/* Quelle: Mieterkonten im OS. Die Seite Mieterkonten legt bei jedem Öffnen und nach Änderungen je Mietverhältnis und Monat Soll und bezahlt ab. */
+let ERL={key:'',rows:null,fehler:'',liste:''}, ERLDOC=null, ERLL=false;
+async function erlLaden(){ if(!ERLDOC&&!ERLL){ ERLL=true; const {data,error}=await sb.from('os_docs').select('data').eq('app','ob').eq('pfad','erloese/mieterkonten').maybeSingle(); ERLL=false;
+    if(error){ ERL.fehler=error.message; ERL.rows=[]; render(); return; } ERLDOC=(data&&data.data)||{mv:[]}; }
+  if(!ERLDOC) return; const z=zeitraum(), key=z.join('|'); if(ERL.key===key&&ERL.rows) return; const von=isoVon(z[0]).slice(0,7), bis=isoVon(z[1]).slice(0,7);
+  ERL.key=key; ERL.rows=(ERLDOC.mv||[]).map(x=>{ let so=0,is=0; for(const [ym,v] of Object.entries(x.m||{})){ if(ym>=von&&ym<=bis){ so+=v[0]; is+=v[1]; } } return {pid:x.pid,obj:x.obj,einheit:x.einheit,mieter:x.mieter,mv_von:x.von,mv_bis:x.bis,soll:Math.round(so*100)/100,ist:Math.round(is*100)/100}; }).filter(r=>r.soll||r.ist);
+  render(); }
 function erlZeilen(){ if(!ERL.rows) return null; const og=Object.fromEntries(OBJ.map(o=>[o.kz,o.gesellschaft]));
   return ERL.rows.filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)||String(a.mv_von||'').localeCompare(String(b.mv_von||''))); }
 const mvZeit=r=>(r.mv_von?dmy(r.mv_von):'')+' – '+(r.mv_bis?dmy(r.mv_bis):'laufend');
@@ -128,12 +131,14 @@ function erlKachel(k){ const L=erlZeilen(); const soll=L?L.reduce((a,r)=>a+Numbe
    +'<button class="wert btn'+(ERL.liste==='ist'?' on':'')+'" data-erl="ist"><div class="l">Ist · Liste</div>'+zahl(ist)+'</button>'
    +'<div class="wert"><div class="l">Differenz (Ist – Soll)</div>'+zahl(diff,diff<-0.005?'neg':diff>0.005?'pos':'')+'</div></div>';
   if(ERL.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(ERL.fehler)+'</div>';
+  if(ERLDOC&&!ERLDOC.stand) h+='<div class="quelle neg">Noch keine Daten: bitte einmal die Seite Mieterkonten öffnen.</div>';
+  if(ERLDOC&&ERLDOC.stand) h+='<div class="quelle" style="margin-bottom:8px">Stand der Mieterkonten: '+esc(new Date(ERLDOC.stand).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))+' Uhr</div>';
   if(L&&F.ber==='__allg') h+='<div class="quelle">Mieterlöse gehören immer zu einem Objekt. Erlöse ohne Objekt (8210 Sonstige Erlöse) folgen mit den Buchungen.</div>';
   if(L&&ERL.liste){ const f=ERL.liste; h+='<div class="liste"><div class="kopfz"><b>'+(f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse')+' je Einheit</b><span class="quelle">'+L.length+' Mietverhältnisse</span><span class="r"><button class="b" data-erldl="pdf">PDF</button><button class="b" data-erldl="xlsx">Excel</button></span></div>'
     +'<div class="scroll"><table><thead><tr><th>Objekt</th><th>Einheit</th><th>Mieter</th><th>Mietzeitraum</th><th class="n">'+(f==='soll'?'Soll':'Ist')+'</th></tr></thead><tbody>'
     +L.map(r=>'<tr><td>'+esc(r.obj)+'</td><td>'+esc(r.einheit||'')+'</td><td>'+esc(r.mieter||'')+'</td><td>'+esc(mvZeit(r))+'</td><td class="n">'+eur(Number(r[f]))+'</td></tr>').join('')
     +'<tr class="sum"><td colspan="4">Summe</td><td class="n">'+eur(f==='soll'?soll:ist)+'</td></tr></tbody></table></div></div>'; }
-  return h+'<div class="quelle">Soll: Mieten, Betriebskosten-Nachzahlungen und -Guthaben, Mahngebühren laut Mieterkonto (bis zur Nahaus-Übernahme aus Nahaus, danach Sollstellungsläufe und BK-Abrechnungen im OS). Ist: Zahlungen der Mieter laut Mieterkonto. Kautionen sind nicht enthalten. Später kommen die Konten <b>8200</b> und <b>8210</b> aus der Buchhaltung dazu.</div>'; }
+  return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS. Soll: fällige Sollstellungen im Zeitraum (Mieten, Betriebskostenabrechnungen, Mahngebühren). Ist: der Teil dieser Sollstellungen, der durch zugeordnete Zahlungen bezahlt ist. Die Differenz entspricht den offenen Beträgen aus dem Zeitraum. Kautionen sind nicht enthalten.</div>'; }
 /* Herunterladen als PDF oder Excel */
 function ladeSkript(src){ return new Promise((res,rej)=>{ if(document.querySelector('script[src="'+src+'"]')) return res(); const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Bibliothek nicht ladbar')); document.head.appendChild(s); }); }
 async function erlDownload(art){ const L=erlZeilen()||[], f=ERL.liste, z=zeitraum(); const titel=(f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse')+' '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:'');
@@ -145,7 +150,7 @@ async function erlDownload(art){ const L=erlZeilen()||[], f=ERL.liste, z=zeitrau
     for(let i=4;i<aoa.length;i++){ const c=XLSX.utils.encode_cell({r:i,c:4}); if(ws[c]) ws[c].z='#,##0.00 "€"'; }
     const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,f==='soll'?'Soll':'Ist'); XLSX.writeFile(wb,datei+'.xlsx'); return; }
   await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
-  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text('Zeitraum '+z[0]+' bis '+z[1]+' · ohne Kautionen · Stand '+dmy(HEUTE),14,22);
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text('Zeitraum '+z[0]+' bis '+z[1]+' · ohne Kautionen · Quelle Mieterkonten · Stand '+dmy(HEUTE),14,22);
   doc.autoTable({startY:27,head:[kopf],body:L.map(r=>[r.obj,r.einheit||'',r.mieter||'',mvZeit(r),eur(Number(r[f]))]),foot:[['Summe','','','',{content:eur(sum),styles:{halign:'right'}}]],styles:{fontSize:8.5,cellPadding:1.6},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:{4:{halign:'right'}},showFoot:'lastPage'});
   doc.save(datei+'.pdf'); }
 const r2x=v=>Math.round(v*100)/100;
