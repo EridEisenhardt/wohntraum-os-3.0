@@ -455,6 +455,7 @@ table th{background:var(--bb-grau);color:var(--bb-text2);text-transform:uppercas
 .ab-fl span.sub{background:none}
 .ab-ziele{border:1px solid var(--bb-rand);padding:6px 12px}
 .ab-z{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--bb-grau);font-size:14px;cursor:pointer}
+.ab-hw{display:block;border:1px solid var(--bb-blau);border-radius:8px;padding:9px 12px;margin:0 0 8px;font-size:14px}.ab-hw .sub{display:block;font-size:12.5px;margin-top:2px}label.ab-hw.ab-z{display:flex;border-bottom:1px solid var(--bb-blau)}
 .ab-z:last-of-type{border-bottom:0}
 .ab-z input{margin-top:3px}
 .ab-z .sub{display:block;font-size:12.5px}
@@ -1708,7 +1709,11 @@ function bvZiele(){ const S=new Set();
   return [...S].sort((a,b)=>a.localeCompare(b,'de',{numeric:true})); }
 function bvZielVorschlag(){ if(BV.view!=='liste') return ''; const cnt={}; for(const x of bvListe().L){ const p=(x.f.pfad||'').split('/').slice(0,-1).join('/'); if(p) cnt[p]=(cnt[p]||0)+1; }
   const b=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0]; return b?b[0]:''; }
-function bvUpHtml(){ const U2=BV.up; if(!U2) return '';
+function bvUpHtml(){ const U2=BV.up; if(!U2||BV.ab) return '';
+  if(U2.fertig&&U2.files.every(x=>x.status==='gespeichert')){ let h='<div class="kdrw-bg" data-bvupzu="1"></div><section class="bv-dlg" role="dialog" aria-label="Belege gespeichert"><div class="bv-dh"><b>Belege gespeichert</b><button class="bb-lnk" data-bvupzu="1">Schließen</button></div><div class="bv-db">';
+    h+='<div style="margin-bottom:10px">Ist eine <b>Abschlagsrechnung</b> oder <b>Jahresabrechnung</b> dabei? Dann hier direkt in den Fixkosten-Plan übernehmen – neue Abschläge ab dem Monat der Änderung, Nachzahlung oder Guthaben in den Monat der Fälligkeit.</div>';
+    h+=U2.fertig.map(x=>'<div class="bv-uf"><span style="flex:1;word-break:break-all">'+esc(x.name)+(x.erl?' <span class="sub">· '+esc(x.erl)+'</span>':'')+'</span><button class="ghost small" data-bvupab="'+esc(x.id)+'">Abschlag / Jahresabrechnung</button><button class="ghost small" data-bvupfix="'+esc(x.id)+'">Fixkosten</button></div>').join('');
+    return h+'</div><div class="bv-df"><button class="primary" data-bvupzu="1">Nein, fertig</button></div></section>'; }
   let h='<div class="kdrw-bg" data-bvupzu="1"></div><section class="bv-dlg" role="dialog" aria-label="Belege hochladen"><div class="bv-dh"><b>Belege hochladen</b><button class="bb-lnk" data-bvupzu="1">Schließen</button></div><div class="bv-db">';
   h+='<label class="bdrop" id="bvdrop" for="bv-file">Dateien hierher ziehen oder klicken (bis 20 MB je Datei)<input type="file" id="bv-file" multiple hidden></label>';
   h+='<div class="sub" style="margin:6px 0 10px">Dateiname nach Schema Kürzel_Absender_JJJJ-MM-TT_Betrag, z. B. WT_Telekom_2026-10-28_56,89€.pdf – dann werden Datum, Betrag und Kostenträger erkannt.</div>';
@@ -1731,7 +1736,8 @@ async function bvUpLos(){ const U2=BV.up; if(!U2||U2.busy) return; const S=windo
     catch(e){ x.status='Fehler: '+(e.message||e); } }
   U2.busy='';
   if(neu.length){ BOS=BOS.concat(neu); bvOsNeu(); try{ await saveStamm('belegeos',{liste:BOS}); }catch(e){ toast('Fehler beim Speichern der Belegliste.'); } }
-  if(U2.files.every(x=>x.status==='gespeichert')){ BV.up=null; toast(ok+' Beleg'+(ok===1?'':'e')+' im OS gespeichert.'); }
+  if(U2.files.every(x=>x.status==='gespeichert')){ toast(ok+' Beleg'+(ok===1?'':'e')+' im OS gespeichert.'); U2.fertig=(U2.fertig||[]).concat(neu.map(x=>({id:x.id,name:x.name}))); if(!U2.fertig.length) BV.up=null; }
+  else if(neu.length) U2.fertig=(U2.fertig||[]).concat(neu.map(x=>({id:x.id,name:x.name})));
   render(); }
 
 /* ---------- Überweisen per GiroCode (EPC-QR): mit der Banking-App scannen, prüfen und dort freigeben ----------
@@ -1882,7 +1888,7 @@ function abLies(t,f){ const out={}, T=t||'', n=norm(T+' '+f.name);
   if(ka) out.ka=ka[0];
   if(/monatlich|je monat|pro monat|mtl\b/.test(n)) out.rh='1'; else if(/vierteljahr|quartal/.test(n)) out.rh='3'; else if(/halbjahr/.test(n)) out.rh='6'; else if(/zweimonat|alle 2 monate|alle zwei monate/.test(n)) out.rh='2'; else if(/jahrlich|einmal im jahr/.test(n)) out.rh='12';
   const ab=T.match(/Abschlag(?:sbetrag|szahlung)?[^0-9]{0,60}?(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:€|EUR)/i)||T.match(/Vorauszahlung[^0-9]{0,60}?(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:€|EUR)/i);
-  if(ab) out.betrag=abBetragNum(ab[1]);
+  if(ab) out.betrag=abBetragNum(ab[1]); else { const ab2=T.match(/(?:Abschlag|Vorauszahlung)[^€]{0,80}?(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:€|EUR)/i); if(ab2) out.betrag=abBetragNum(ab2[1]); }
   const ib=T.match(/\bab\s+(?:dem\s+)?(\d{1,2}\.\d{1,2}\.\d{4})/i)||T.match(/(?:fällig|faellig|Fälligkeit)[^0-9]{0,30}(\d{1,2}\.\d{1,2}\.\d{4})/i); if(ib) out.start=abIso(ib[1]);
   /* Termine mit dem Abschlagsbetrag (z. B. Abschlagsplan) */
   if(out.betrag){ const bt=fnum.format(out.betrag), ds=[];
@@ -1895,6 +1901,10 @@ function abLies(t,f){ const out={}, T=t||'', n=norm(T+' '+f.name);
   const jz=T.match(/(?:Abrechnungszeitraum|Verbrauchszeitraum|Abrechnungsjahr|Zeitraum)[^0-9]{0,20}\d{1,2}\.\d{1,2}\.(\d{4})\s*(?:-|–|bis)\s*\d{1,2}\.\d{1,2}\.(\d{4})/i);
   if(jz){ out.jahr=jz[2]; const jb=T.match(/(?:Gesamtbetrag|Rechnungsbetrag|Summe (?:Ihrer )?(?:Kosten|Entgelte)|Gesamtkosten|Bruttobetrag)[^0-9]{0,40}(\d{1,3}(?:\.\d{3})*,\d{2})/i); if(jb) out.jbetrag=abBetragNum(jb[1]); }
   if(/lastschrift|wird .{0,40}(abgebucht|eingezogen)|einzugserm/i.test(T)) out.sepa=true;
+  /* Einmalzahlung aus der Jahresabrechnung: Nachzahlung oder Guthaben mit Fälligkeit */
+  { const nz=T.match(/(?:Nachzahlung|nachzuzahlen(?:der Betrag)?|Nachforderung|Restforderung|zu zahlender Betrag)[^0-9]{0,60}?(\d{1,3}(?:\.\d{3})*,\d{2})/i), gu=T.match(/(?:Guthaben|Gutschrift|Erstattungsbetrag|Erstattung)[^0-9]{0,60}?(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+    if(nz){ out.nz=abBetragNum(nz[1]); out.nzart='Nachzahlung'; } else if(gu){ out.nz=abBetragNum(gu[1]); out.nzart='Guthaben'; }
+    if(out.nz){ const m0=nz||gu, um=T.slice(m0.index,m0.index+m0[0].length+160), fd=um.match(/(\d{1,2}\.\d{1,2}\.\d{4})/); if(fd) out.nzd=abIso(fd[1]); } }
   return out; }
 /* Fälligkeiten aus Rhythmus, Beginn und Ende */
 function abFaellig(a){ if(a.rh==='ind'&&(a.termine||[]).length) return abTermine(a).map(t=>t.d); if(a.rh==='ind') return String(a.ftext||'').split(/[,;\s]+/).map(x=>/\d{4}-\d{2}-\d{2}/.test(x)?x:abIso(x)).filter(Boolean).sort();
@@ -1916,7 +1926,7 @@ const abPos=a=>a.art==='fix'?(a.anbieter||'Fixkosten'):abSparteText(a);
 const abPlanObj=a=>a.art==='fix'?(a.obj||(a.ges+'-Allgemein')):a.obj;
 function abVertragFinden(a,L){ const sp=norm(abSparteText(a)), art=a.art==='fix'?'Verwaltung':'Versorger';
   return (L||[]).find(v=>v.art===art&&(a.art==='fix'?(norm(v.anbieter)===norm(a.anbieter)&&v.ges===a.ges):(v.obj===a.obj&&norm(v.sparte)===sp&&(!a.unit||!v.einheit||v.einheit===a.unit)))); }
-function abPlanFinden(a,R){ const o=abPlanObj(a), pos=norm(abPos(a));
+function abPlanFinden(a,R){ if(a.planId==='__neu') return null; if(a.planId) return (R||[]).find(r=>r.id===a.planId)||null; const o=abPlanObj(a), pos=norm(abPos(a));
   return (R||[]).find(r=>r.obj===o&&(norm(r.pos)===pos||(a.art!=='fix'&&norm(r.pos).startsWith(pos))||(a.art==='fix'&&norm(r.pos).includes(norm(a.anbieter).split(' ')[0]||'#')))); }
 /* Empfänger, wie er auf dem Kontoauszug steht (für Regel und Dauerbeleg) */
 const AB_ALLG=new Set(['gmbh','mbh','und','der','die','das','co','kg','ag','stadt','stadtwerke','verbandsgemeinde','gemeinde','kreis','landkreis','verwaltung','service','deutschland','germany','europe']);
@@ -1928,8 +1938,8 @@ function abEmpfaenger(a){ const w=norm(a.anbieter||'').split(' ').filter(x=>x.le
 const abBisVon=st=>{ if(!/^\d{4}-\d{2}-\d{2}$/.test(st||'')) return ''; const d=new Date(st+'T12:00:00'); d.setFullYear(d.getFullYear()+1); d.setDate(d.getDate()-1); return d.toISOString().slice(0,10); };
 function abOeffnen(f,art){ const obj=art==='fix'?'':(f.bereich==='obj'?bvObjKz(f):(objekte.some(o=>o.kz===f.pre)?f.pre:'')), ges=['EE','WT','KiBo'].find(g=>g.toLowerCase()===String(f.pre||'').toLowerCase())||((objekte.find(o=>o.kz===obj)||{}).ges)||'';
   const j=new Date().getFullYear(), d=bvDatum(f);
-  const a={art,f,anbieter:f.abs||'',ka:'',sparte:art==='fix'?'Software / Abo':'',sub:'',ges:ges||(art==='fix'?'WT':''),obj,unit:'',rh:'1',start:'',bis:j+'-12-31',betrag:f.betrag!=null?fnum.format(f.betrag):'',ftext:'',knr:'',sepa:bvSepa(f),jahr:'',jbetrag:'',
-    zt:{vertrag:true,plan:true,regel:true,dauer:true,bk:true},lese:'Lese die Rechnung …',ziele:null,fehler:''};
+  const a={art,f,anbieter:f.abs||'',ka:'',sparte:art==='fix'?'Software / Abo':'',sub:'',ges:ges||(art==='fix'?'WT':''),obj,unit:'',rh:'1',start:'',bis:j+'-12-31',betrag:f.betrag!=null?fnum.format(f.betrag):'',ftext:'',knr:'',sepa:bvSepa(f),jahr:'',jbetrag:'',nz:'',nzart:'Nachzahlung',nzd:'',
+    zt:{vertrag:true,plan:true,regel:true,dauer:true,bk:true,einmal:true},lese:'Lese die Rechnung …',ziele:null,fehler:''};
   if(d&&d.length===10){ const nx=new Date(d+'T12:00:00'); nx.setDate(1); nx.setMonth(nx.getMonth()+1); a.start=nx.toISOString().slice(0,10); a.bis=abBisVon(a.start); }
   const e=abEmpfaenger(a); a.kkey=(art!=='fix'&&abKontoVorschlag(a))||(e&&e.kkey)||abKontoVorschlag(a)||''; a.muster=abMuster(a,e);
   BV.ab=a; render();
@@ -1938,6 +1948,7 @@ function abOeffnen(f,art){ const obj=art==='fix'?'':(f.bereich==='obj'?bvObjKz(f
       for(const k of ['ka','rh','start','knr','jahr']) if(R[k]&&!a[k+'Edit']) a[k]=R[k];
       if(R.betrag&&!a.betragEdit) a.betrag=fnum.format(R.betrag);
       if(R.jbetrag&&!a.jbetragEdit) a.jbetrag=fnum.format(R.jbetrag);
+      if(R.nz&&!a.nzEdit){ a.nz=fnum.format(R.nz); a.nzart=R.nzart||'Nachzahlung'; } if(R.nzd&&!a.nzdEdit) a.nzd=R.nzd;
       if(R.start&&!a.bisEdit&&!R.faellig) a.bis=abBisVon(a.start);
       if(R.faellig&&!a.ftextEdit){ a.ftext=R.faellig.map(dmy).join(', '); a.bis=R.faellig[R.faellig.length-1]; }
       if(R.termine&&!a.termineEdit){ a.rh='ind'; a.termine=R.termine.map(t=>({d:dmy(t.d),b:fnum.format(t.b)})); }
@@ -1947,6 +1958,19 @@ function abOeffnen(f,art){ const obj=art==='fix'?'':(f.bereich==='obj'?bvObjKz(f
 /* Fenster neu aufbauen, ohne das Feld mit dem Cursor zu stören */
 function abNeu(){ const el=$('ab-dlg'); if(!el){ render(); return; } const a=document.activeElement, id=a&&a.id, pos=a&&a.selectionStart;
   el.outerHTML=abHtmlDlg(); const n=id&&$(id); if(n){ n.focus(); try{ if(pos!=null) n.setSelectionRange(pos,pos); }catch(e){} } }
+const abMonTxt=d=>d?d.slice(5,7)+'/'+d.slice(0,4):'';
+const abNzGuth=a=>/guthaben/i.test(a.nzart||'');
+const abEinmal=a=>!!(abBetragNum(a.nz)&&/^\d{4}-\d{2}-\d{2}$/.test(a.nzd||''));
+/* Abfrage: was sich im Fixkosten-Plan ändert und welche Einmalzahlung in welchen Monat kommt */
+function abHinweis(a){ if(!a.ziele) return ''; const F=abFaellig(a), b=a.rh==='ind'&&(a.termine||[]).length?(abTermine(a)[0]||{}).b:abBetragNum(a.betrag); let h='';
+  if(b&&F.length){ const p=abPlanFinden(a,a.ziele.P.rows), alt=p?(p.doc&&p.doc.betrag!=null?Number(p.doc.betrag):((p.plan||[]).find(v=>v)||null)):null;
+    const t=p?(alt!=null&&Math.abs(alt-b)<0.005?'Abschlag ab '+abMonTxt(F[0])+' unverändert '+eur(b):'Abschlag ab '+abMonTxt(F[0])+(alt!=null?' statt '+eur(alt)+' jetzt '+eur(b):' jetzt '+eur(b))):'Abschlag ab '+abMonTxt(F[0])+' '+eur(b)+' – neue Position im Plan ('+(abPlanObj(a)||'?')+' · '+abPos(a)+')';
+    const R=(a.ziele.P.rows||[]).filter(r=>r.obj===abPlanObj(a)), lab=r=>r.obj+' · '+r.pos+(r.kat?' ('+r.kat+')':'');
+    h+='<div class="ab-hw"><b>Neue Rechnung:</b> '+esc(t)+(abUngleich(a)?' (einzelne Termine mit unterschiedlichen Beträgen)':'')
+      +'<label class="ab-f" style="margin-top:8px">Position im Fixkosten-Plan<input type="text" id="ab-planpos" list="ab-planpos-l" value="'+esc(p?lab(p):'neue Position anlegen')+'" autocomplete="off"><datalist id="ab-planpos-l"><option value="neue Position anlegen"></option>'+R.map(r=>'<option value="'+esc(lab(r))+'"></option>').join('')+'</datalist></label></div>'; }
+  if(abBetragNum(a.nz)){ const g=abNzGuth(a);
+    h+='<label class="ab-hw ab-z"><input type="checkbox" data-abzt="einmal"'+(a.zt.einmal?' checked':'')+'><span><b>Jahresabrechnung:</b> '+esc((g?'Guthaben ':'Nachzahlung ')+eur(abBetragNum(a.nz)))+(abEinmal(a)?' fällig '+esc(dmy(a.nzd))+' – als Einmalzahlung in den Monat '+esc(abMonTxt(a.nzd))+' übernehmen':' – bitte unten das Fälligkeitsdatum eintragen')+'<span class="sub">'+(g?'Guthaben wird als Minusbetrag eingetragen.':'Erscheint im Monatswechsel bei den Fixkosten dieses Monats.')+'</span></span></label>'; }
+  return h; }
 function abVorschau(a){ const F=abFaellig(a), b=abBetragNum(a.betrag); const z=[];
   if(!a.ziele) return '<div class="sub">'+(a.fehler?esc(a.fehler):'Lade Verträge und Fixkosten …')+'</div>';
   const v=abVertragFinden(a,a.ziele.V.liste), p=abPlanFinden(a,a.ziele.P.rows), e=abEmpfaenger(a);
@@ -1966,7 +1990,7 @@ function abHtmlDlg(){ const a=BV.ab; if(!a) return ''; const fix=a.art==='fix', 
   const sVal=a.sub?((SUBS.find(x=>x[0]===a.sub)||[])[1]||''):'';
   const o=objekte.find(x=>x.kz===a.obj);
   let h='<section class="bv-dlg ab-dlg" id="ab-dlg" role="dialog" aria-label="'+(fix?'Fixkosten':'Abschlag')+' übernehmen"><div class="bv-dh"><b>'+(fix?'Fixkosten':'Abschlag')+' übernehmen</b><button class="bb-lnk" data-abzu="1">Schließen</button></div><div class="bv-db ab-db">';
-  h+='<div class="ab-k"><a href="#" data-kaopen="'+esc(a.f.id)+'">'+esc(a.f.name)+'</a><span class="sub">'+esc(a.lese||'')+'</span></div><div class="ab-g">';
+  h+='<div class="ab-k"><a href="#" data-kaopen="'+esc(a.f.id)+'">'+esc(a.f.name)+'</a><span class="sub">'+esc(a.lese||'')+'</span></div><div class="ab-hws">'+abHinweis(a)+'</div><div class="ab-g">';
   const fld=(l,inner,cls)=>'<label class="ab-f'+(cls?' '+cls:'')+'">'+l+inner+'</label>';
   h+=fld('Anbieter','<input type="text" id="ab-anbieter" value="'+esc(a.anbieter)+'" autocomplete="off">');
   if(fix){ h+=fld('Verwaltungskonto','<input type="text" id="ab-sub" list="ab-sub-l" value="'+esc(sVal)+'" placeholder="z. B. Software / IT / Lizenzen" autocomplete="off"><datalist id="ab-sub-l">'+SUBS.map(x=>'<option value="'+esc(x[1])+'"></option>').join('')+'</datalist>');
@@ -1989,12 +2013,18 @@ function abHtmlDlg(){ const a=BV.ab; if(!a) return ''; const fix=a.art==='fix', 
   h+='<label class="ab-f ab-cb"><input type="checkbox" id="ab-sepa"'+(a.sepa?' checked':'')+'> per SEPA-Lastschrift</label>';
   h+='</div><div class="ab-fl">'+(F.length?F.map(x=>'<span>'+esc(dmy(x))+'</span>').join(''):'<span class="sub">Noch keine Fälligkeiten – bitte erste Fälligkeit und Rhythmus wählen.</span>')+'</div>';
   if(!fix){ h+='<div class="ab-h">Jahresabrechnung (falls dieser Beleg eine ist)</div><div class="ab-g">'+fld('Jahr','<input type="text" id="ab-jahr" inputmode="numeric" value="'+esc(a.jahr)+'" placeholder="z. B. 2025" autocomplete="off">')+fld('Betrag der Abrechnung (€)','<input type="text" id="ab-jbetrag" inputmode="decimal" value="'+esc(a.jbetrag)+'" autocomplete="off">')+'</div>'; }
+  h+='<div class="ab-h">Einmalzahlung (Nachzahlung oder Guthaben aus der Jahresabrechnung)</div><div class="ab-g">'+fld('Art','<input type="text" id="ab-nzart" list="ab-nzart-l" value="'+esc(a.nzart)+'" autocomplete="off"><datalist id="ab-nzart-l"><option value="Nachzahlung"></option><option value="Guthaben"></option></datalist>')
+    +fld('Betrag (€)','<input type="text" id="ab-nz" inputmode="decimal" value="'+esc(a.nz)+'" placeholder="leer = keine Einmalzahlung" autocomplete="off">')+fld('Fällig am','<input type="date" id="ab-nzd" value="'+esc(a.nzd)+'">')+'</div>';
   h+='<div class="ab-h">Wird übernommen in</div><div class="ab-ziele">'+abVorschau(a)+'</div>';
-  h+='</div><div class="bv-df"><button class="primary" data-abok="1"'+(a.busy||!a.ziele?' disabled':'')+'>'+(a.busy?esc(a.busy):'Übernehmen')+'</button><button class="ghost" data-abzu="1">Abbrechen</button></div></section>';
+  h+='</div><div class="bv-df"><button class="primary" data-abok="1"'+(a.busy||!a.ziele?' disabled':'')+'>'+(a.busy?esc(a.busy):'In den Plan übernehmen')+'</button><button class="ghost" data-abzu="1">Abbrechen</button></div></section>';
   return h; }
 function abHtml(){ return BV.ab?'<div class="kdrw-bg" data-abzu="1"></div>'+abHtmlDlg():''; }
 function abFehler(a){ const F=abFaellig(a), b=abBetragNum(a.betrag);
   if(!String(a.anbieter||'').trim()) return 'Bitte den Anbieter eintragen.';
+  if(a.zt.einmal&&abBetragNum(a.nz)&&!abEinmal(a)) return 'Bitte das Fälligkeitsdatum der '+(abNzGuth(a)?'Gutschrift':'Nachzahlung')+' eintragen.';
+  if(a.zt.einmal&&abBetragNum(a.nz)&&!/^(nachzahlung|guthaben)$/i.test(String(a.nzart||'').trim())) return 'Bitte bei der Einmalzahlung Nachzahlung oder Guthaben wählen.';
+  const nurEinmal=!a.zt.vertrag&&!a.zt.plan&&!a.zt.regel&&!a.zt.dauer;
+  if(nurEinmal){ if(!(a.zt.einmal&&abEinmal(a))&&!(a.zt.bk&&a.jahr&&abBetragNum(a.jbetrag))) return 'Es ist nichts zum Übernehmen ausgewählt.'; if(a.art==='fix'?!['EE','WT','KiBo'].includes(a.ges):!objekte.some(o=>o.kz===a.obj)) return a.art==='fix'?'Bitte die Gesellschaft wählen.':'Bitte das Objekt wählen.'; return ''; }
   if(a.art==='fix'){ if(!a.sub) return 'Bitte das Verwaltungskonto wählen.'; if(!['EE','WT','KiBo'].includes(a.ges)) return 'Bitte die Gesellschaft wählen (EE, WT oder KiBo).'; }
   else { if(!a.ka) return 'Bitte die Kategorie wählen.'; if(!objekte.some(o=>o.kz===a.obj)) return 'Bitte das Objekt wählen.'; }
   if(a.rh==='ind'&&(a.termine||[]).length){ if((a.termine||[]).some(t=>String(t.d).trim()||String(t.b).trim())&&abTermine(a).length<(a.termine||[]).filter(t=>String(t.d).trim()||String(t.b).trim()).length) return 'Bitte bei jeder Fälligkeit Datum (TT.MM.JJJJ) und Betrag eintragen.'; }
@@ -2037,15 +2067,23 @@ async function abSpeichern(){ const a=BV.ab; if(!a||a.busy) return; const fe=abF
           const {error}=await sb.from('bk_kosten').insert({abrechnung_id:abr.id,kostenart_id:art?art.id:null,datum:a.jahr+'-12-31',betrag:abBetragNum(a.jbetrag),empfaenger:a.anbieter,verwendungszweck:'Jahresabrechnung '+a.jahr+' '+sparte,quelle:'beleg',notiz:f.name});
           erg.push(error?'Betriebskostenabrechnung: '+error.message:'in die Betriebskostenabrechnung '+a.obj+' '+a.jahr+' eingetragen'+(art?'':' (Kostenart bitte zuordnen)')); }
         else erg.push('Jahresabrechnung am Vertrag gemerkt – Betriebskostenabrechnung '+a.obj+' '+a.jahr+' gibt es noch nicht'); }catch(err){ erg.push('Betriebskostenabrechnung nicht erreichbar'); } }
+    if(a.zt.einmal&&abEinmal(a)){ const key=a.nzd.slice(0,7), pf='monate/'+key, nz=abBetragNum(a.nz), g=abNzGuth(a);
+      const {data:md,error:e1}=await sb.from('os_docs').select('data').eq('app','mw').eq('pfad',pf).maybeSingle(); if(e1) throw new Error('Monat '+abMonTxt(a.nzd)+': '+e1.message);
+      const cur=(md&&md.data)||{monat:key,paid:{},betrag:{},extra:[],konten:{},kontenStand:'',rechnungen:{},abgeschlossen:false};
+      if(cur.abgeschlossen) erg.push('Monat '+abMonTxt(a.nzd)+' ist schon abgeschlossen – '+(g?'Guthaben':'Nachzahlung')+' bitte von Hand eintragen');
+      else { const pos=(a.anbieter.trim()+' '+(a.art==='fix'?'':sparte+' ')+'Jahresabrechnung'+(a.jahr?' '+a.jahr:'')+' '+(g?'Guthaben':'Nachzahlung')).replace(/\s+/g,' ').trim();
+        const ex=(cur.extra||[]).filter(x=>x.od!==f.id); ex.push({id:'x'+Date.now().toString(36),ges,obj:abPlanObj(a),pos,kat:a.art==='fix'?'Verwaltung':'Betriebskosten',betrag:g?-nz:nz,od:f.id,am:heute});
+        const {error}=await sb.from('os_docs').upsert({app:'mw',pfad:pf,data:Object.assign({},cur,{extra:ex}),updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); if(error) throw new Error('Monat '+abMonTxt(a.nzd)+': '+error.message);
+        erg.push((g?'Guthaben ':'Nachzahlung ')+eur(nz)+' im Monat '+abMonTxt(a.nzd)+' eingetragen'); } }
     if(a.sepa&&!bvSepa(f)) await bvSepaSetzen(f,true);
     BV.ab=null; render(); toast('Übernommen: '+erg.join(' · ')+'.',8000); }
   catch(err){ a.busy=''; abNeu(); toast('Nicht gespeichert: '+(err.message||err),8000); } }
 document.addEventListener('input',e=>{ const t=e.target, a=BV.ab; if(!a||!t.id||!t.id.startsWith('ab-')) return; const k=t.id.slice(3);
-  if(['anbieter','knr','betrag','jahr','jbetrag','ftext','sparte','muster'].includes(k)){ a[k]=t.value; a[k+'Edit']=true; clearTimeout(abNeu._t); abNeu._t=setTimeout(()=>{ const z=document.querySelector('#ab-dlg .ab-ziele'); if(z) z.innerHTML=abVorschau(a); const fl=document.querySelector('#ab-dlg .ab-fl'); if(fl&&k==='ftext'){ const F=abFaellig(a); fl.innerHTML=F.length?F.map(x=>'<span>'+esc(dmy(x))+'</span>').join(''):''; } },300); } });
+  if(['anbieter','knr','betrag','jahr','jbetrag','ftext','sparte','muster','nz'].includes(k)){ a[k]=t.value; a[k+'Edit']=true; clearTimeout(abNeu._t); abNeu._t=setTimeout(()=>{ const z=document.querySelector('#ab-dlg .ab-ziele'); if(z) z.innerHTML=abVorschau(a); const hw=document.querySelector('#ab-dlg .ab-hws'); if(hw) hw.innerHTML=abHinweis(a); const fl=document.querySelector('#ab-dlg .ab-fl'); if(fl&&k==='ftext'){ const F=abFaellig(a); fl.innerHTML=F.length?F.map(x=>'<span>'+esc(dmy(x))+'</span>').join(''):''; } },300); } });
 document.addEventListener('change',e=>{ const t=e.target, a=BV.ab; if(!a||!t.id||!t.id.startsWith('ab-')) return; const k=t.id.slice(3), v=t.value.trim();
   if(k==='ka'){ const x=KA.find(y=>(y[1]+' '+y[2])===v)||KA.find(y=>norm(y[1]+' '+y[2]).includes(norm(v))); if(!x&&v){ toast('Bitte eine Kategorie aus der Liste wählen.'); return; } a.ka=x?x[0]:''; a.kaEdit=true; }
   else if(k==='sub'){ const x=SUBS.find(y=>y[1]===v)||SUBS.find(y=>norm(y[1]).includes(norm(v))); if(!x&&v){ toast('Bitte ein Verwaltungskonto aus der Liste wählen.'); return; } a.sub=x?x[0]:''; }
-  else if(k==='obj'){ const x=bvObjListe().find(y=>norm(y)===norm(v)); if(!x&&v){ toast('Bitte ein Objekt aus der Liste wählen.'); return; } a.obj=x||''; a.unit=''; if(!a.kkeyEdit) a.kkey=abKontoVorschlag(a)||a.kkey; }
+  else if(k==='obj'){ const x=bvObjListe().find(y=>norm(y)===norm(v)); if(!x&&v){ toast('Bitte ein Objekt aus der Liste wählen.'); return; } a.obj=x||''; a.unit=''; a.planId=''; if(!a.kkeyEdit) a.kkey=abKontoVorschlag(a)||a.kkey; }
   else if(k==='ges'){ const x=['EE','WT','KiBo'].find(y=>y.toLowerCase()===v.toLowerCase()); if(!x){ toast('Bitte EE, WT oder KiBo wählen.'); return; } a.ges=x; if(!a.kkeyEdit) a.kkey=abKontoVorschlag(a)||a.kkey; }
   else if(k==='unit') a.unit=v;
   else if(k==='rh'){ a.rh=v; if(v==='ind'&&!a.ftext) a.ftext=abFaellig(Object.assign({},a,{rh:'1'})).map(dmy).join(', '); a.rhEdit=true; }
@@ -2053,17 +2091,21 @@ document.addEventListener('change',e=>{ const t=e.target, a=BV.ab; if(!a||!t.id|
   else if(k==='bis'){ a.bis=v; a.bisEdit=true; }
   else if(k==='konto'){ const x=konten.find(y=>y.name===v); if(!x){ toast('Bitte ein Konto aus der Liste wählen.'); return; } a.kkey=x.key||x.iban; a.kkeyEdit=true; }
   else if(k==='sepa') a.sepa=t.checked;
+  else if(k==='nzart'){ const x=['Nachzahlung','Guthaben'].find(y=>y.toLowerCase()===v.toLowerCase()); if(!x&&v){ toast('Bitte Nachzahlung oder Guthaben wählen.'); return; } a.nzart=x||'Nachzahlung'; }
+  else if(k==='nzd'){ a.nzd=v; a.nzdEdit=true; }
+  else if(k==='planpos'){ if(!v||/^neue position/i.test(v)){ a.planId='__neu'; } else { const R=((a.ziele&&a.ziele.P.rows)||[]).filter(r=>r.obj===abPlanObj(a)); const x=R.find(r=>(r.obj+' · '+r.pos+(r.kat?' ('+r.kat+')':''))===v)||R.find(r=>norm(r.obj+' '+r.pos).includes(norm(v))); if(!x){ toast('Bitte eine Position aus der Liste wählen.'); return; } a.planId=x.id; } }
+  else if(k==='nz'){ a.nz=t.value; a.nzEdit=true; }
   else if(['anbieter','knr','betrag','jahr','jbetrag','ftext','sparte','muster'].includes(k)){ a[k]=t.value; if(k==='anbieter'&&!a.musterEdit) a.muster=abMuster(a,abEmpfaenger(a)); }
   else return;
   setTimeout(abNeu,0); });
-document.addEventListener('change',e=>{ const t=e.target; if(!BV.ab||!t.dataset||t.dataset.abzt===undefined) return; BV.ab.zt[t.dataset.abzt]=t.checked; });
+document.addEventListener('change',e=>{ const t=e.target; if(!BV.ab||!t.dataset||t.dataset.abzt===undefined) return; BV.ab.zt[t.dataset.abzt]=t.checked; document.querySelectorAll('[data-abzt="'+t.dataset.abzt+'"]').forEach(x=>{ if(x!==t) x.checked=t.checked; }); });
 document.addEventListener('change',e=>{ const t=e.target, a=BV.ab; if(!a||!t.dataset||t.dataset.abt===undefined) return; const i=+t.dataset.abt, k=t.dataset.k; if(!a.termine||!a.termine[i]) return;
   if(k==='d'&&t.value.trim()&&!abIso(t.value)){ toast('Bitte das Datum als TT.MM.JJJJ eingeben.'); return; } a.termine[i][k]=k==='d'&&abIso(t.value)?dmy(abIso(t.value)):t.value; a.termineEdit=true; setTimeout(abNeu,0); });
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-abtneu],button[data-abtweg]'); if(!t||!BV.ab) return; const a=BV.ab; e.preventDefault();
   document.querySelectorAll('[data-abt]').forEach(el=>{ const r=a.termine[+el.dataset.abt]; if(r) r[el.dataset.k]=el.value; });
   if(t.dataset.abtneu){ const L=abTermine(a); a.termine.push({d:'',b:L.length?fnum.format(L[L.length-1].b):''}); } else a.termine.splice(+t.dataset.abtweg,1); a.termineEdit=true; abNeu(); });
-document.addEventListener('focusin',e=>{ const t=e.target; if(t&&['ab-ka','ab-sub','ab-obj','ab-ges','ab-konto'].includes(t.id)){ t.dataset.alt=t.value; t.value=''; } });
-document.addEventListener('focusout',e=>{ const t=e.target; if(t&&['ab-ka','ab-sub','ab-obj','ab-ges','ab-konto'].includes(t.id)&&!t.value&&t.dataset.alt) t.value=t.dataset.alt; });
+document.addEventListener('focusin',e=>{ const t=e.target; if(t&&['ab-ka','ab-sub','ab-obj','ab-ges','ab-konto','ab-nzart','ab-planpos'].includes(t.id)){ t.dataset.alt=t.value; t.value=''; } });
+document.addEventListener('focusout',e=>{ const t=e.target; if(t&&['ab-ka','ab-sub','ab-obj','ab-ges','ab-konto','ab-nzart','ab-planpos'].includes(t.id)&&!t.value&&t.dataset.alt) t.value=t.dataset.alt; });
 document.addEventListener('click',e=>{ const t=e.target.closest('[data-abzu],button[data-abok],button[data-bvab],button[data-bvfix]'); if(!t) return; const d=t.dataset;
   if(d.abzu){ if(BV.ab&&BV.ab.busy) return; BV.ab=null; render(); return; }
   if(d.abok){ abSpeichern(); return; }
@@ -2073,7 +2115,7 @@ function renderBelegeTab(){ const h=BV.view==='liste'?bvListeHtml():bvStart(); c
 function bvOeffnen(root,sub){ BV.view='liste'; BV.root=root; BV.sub=sub||(root==='ges'||root==='bar'?String(year):''); BV.menu=''; BV.mehr=100; render(); window.scrollTo(0,0); }
 document.addEventListener('click',async e=>{ if(tab!=='belege') return;
   if(BV.menu&&!e.target.closest('.bv-menu,[data-bvmen]')){ BV.menu=''; render(); }
-  const t=e.target.closest('button[data-bvvx],[data-bvent],[data-bvman],[data-bvmanweg],button[data-bvmanalle],[data-bvlos],button[data-bvsepa],button[data-bvign],[data-bvzw],[data-bvzalle],button[data-bvzzu],button[data-bvzz],[data-bvauf],[data-bvka],[data-bvgo],button[data-bvzur],button[data-bvmen],button[data-bvk],button[data-bvzu],button[data-bvsuch],button[data-bvreset],button[data-bvneu],button[data-bvup],[data-bvupzu],button[data-bvupgo],button[data-bvux],button[data-bvsort],button[data-bvmehr]'); if(!t) return;
+  const t=e.target.closest('button[data-bvvx],[data-bvent],[data-bvman],[data-bvmanweg],button[data-bvmanalle],[data-bvlos],button[data-bvsepa],button[data-bvign],[data-bvzw],[data-bvzalle],button[data-bvzzu],button[data-bvzz],[data-bvauf],[data-bvka],[data-bvgo],button[data-bvzur],button[data-bvmen],button[data-bvk],button[data-bvzu],button[data-bvsuch],button[data-bvreset],button[data-bvneu],button[data-bvup],[data-bvupzu],button[data-bvupgo],button[data-bvupab],button[data-bvupfix],button[data-bvux],button[data-bvsort],button[data-bvmehr]'); if(!t) return;
   const d=t.dataset;
   const finde=id=>{ for(const x of bvListe().L) if(x.f.id===id) return x; return null; };
   if(d.bvauf){ e.stopPropagation(); BV.auf.has(d.bvauf)?BV.auf.delete(d.bvauf):BV.auf.add(d.bvauf); render(); return; }
@@ -2086,6 +2128,7 @@ document.addEventListener('click',async e=>{ if(tab!=='belege') return;
   if(d.bvup){ bvUpOeffnen(); return; }
   if(d.bvupzu!==undefined&&d.bvupzu){ if(BV.up&&BV.up.busy) return; BV.up=null; render(); return; }
   if(d.bvupgo){ bvUpLos(); return; }
+  if(d.bvupab||d.bvupfix){ const id=d.bvupab||d.bvupfix, f=bvFindeDatei(id); if(!f){ toast('Beleg nicht gefunden – bitte in der Liste über „Abschlag“ öffnen.'); return; } const x=BV.up&&(BV.up.fertig||[]).find(y=>y.id===id); if(x) x.erl='geöffnet'; abOeffnen(f,d.bvupab?'abschlag':'fix'); return; }
   if(d.bvux){ if(BV.up) BV.up.files.splice(Number(d.bvux),1); render(); return; }
   if(d.bvsort){ if(BV.sort===d.bvsort) BV.dir=-BV.dir; else { BV.sort=d.bvsort; BV.dir=d.bvsort==='g'?1:-1; } render(); return; }
   if(d.bvmehr){ BV.mehr+=100; render(); return; }
