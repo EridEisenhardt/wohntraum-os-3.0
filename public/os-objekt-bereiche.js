@@ -344,7 +344,7 @@ window.addEventListener('message',e=>{if(e.origin!==location.origin)return;const
 function zuSeite(pfad,obj){if(obj){try{localStorage.setItem('oc_obj',obj);localStorage.setItem('oc_tab','objekt');}catch(e){}}(window.top||window).location.href=pfad;}
 function rKosten(){const box=document.getElementById('bx-kosten');if(!box)return;
   if(!box.dataset.ok){box.dataset.ok='1';box.innerHTML=`<div id="kFix"></div><div class="rh" style="margin-top:14px">Ist-Zahlen aus den Kontoauszügen (Objekt-Controlling)</div><iframe id="ocFrame" title="Objekt-Controlling" style="width:100%;height:520px;border:0;display:block"></iframe>
-    <div class="acts"><button class="small" onclick="zuSeite('/controlling/objekt-controlling','${jq(OB.kz)}')">Im Objekt-Controlling öffnen</button><button class="small" onclick="zuSeite('/controlling/monatswechsel-fixkosten')">Monatswechsel Fixkosten öffnen</button></div>`;
+    <div class="acts"><button class="small" onclick="zuSeite('/controlling/objekt-controlling-alt','${jq(OB.kz)}')">Im Objekt-Controlling (alt) öffnen</button><button class="small" onclick="zuSeite('/controlling/monatswechsel-fixkosten')">Monatswechsel Fixkosten öffnen</button></div>`;
     if(SECO.kosten)kostenOeffnen();}
   const k=document.getElementById('kFix');if(!FIX){k.innerHTML='<div class="sub">Lädt …</div>';document.getElementById('bs-kosten').textContent='aufklappen zum Laden';return;}
   const m=Number(HEUTE.slice(5,7))-1,ov=FIXM.betrag||{},paid=FIXM.paid||{};
