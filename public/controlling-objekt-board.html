@@ -413,13 +413,14 @@ const MON_K=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov',
 async function fxLaden(){ const j=F.jahr; if(FXD.key===j||FXD.lade) return; FXD={key:j,lade:true,plan:null,mon:null,fehler:''};
   const [p,m,l]=await Promise.all([sb.from('os_docs').select('data').eq('app','mw').eq('pfad','stamm/plan').maybeSingle(),sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+j+'-%'),
     sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+HEUTE.slice(0,4)+'-%')]);
+  try{ const er=await sb.from('os_docs').select('pfad').eq('app','mw').like('pfad','monate/%').order('pfad').limit(1); FXD.erst=er&&er.data&&er.data[0]?er.data[0].pfad.slice(7):''; }catch(e){ FXD.erst=''; }
   FXD.letzt=((l&&l.data)||[]).filter(x=>x.pfad.slice(7)<=HEUTE.slice(0,7)&&x.data&&Object.keys(x.data.konten||{}).length).sort((a,b)=>a.pfad.localeCompare(b.pfad)).map(x=>Object.assign({k:x.pfad.slice(7)},x.data)).pop()||null;
   if(FXD.key!==j) return; FXD.lade=false; const e=[p,m].find(x=>x.error); if(e){ FXD.fehler=e.error.message; FXD.plan=[]; FXD.mon={}; render(); return; }
   FXD.plan=(p.data&&p.data.data&&p.data.data.rows)||[]; FXD.mon={}; for(const r of m.data||[]) FXD.mon[r.pfad.slice(7)]=r.data||{}; render(); }
 const fxIstObj=o=>OBJ.some(x=>x.kz===o);
 const fxBer=obj=>!F.ber||(F.ber==='__allg'?!fxIstObj(obj):obj===F.ber);
 function fxMonate(){ const z=zeitraum(), v=isoVon(z[0]).slice(0,7), b=isoVon(z[1]).slice(0,7), out=[]; for(let i=1;i<=12;i++){ const k=F.jahr+'-'+String(i).padStart(2,'0'); if(k>=v&&k<=b) out.push(k); } return out; }
-/* Vergangene Monate gelten als bezahlt (Monatswechsel erledigt), offen sind nur der laufende und künftige Monate.
+/* Bezahlt: im Monatswechsel abgehakt, oder der Monat ist abgeschlossen, oder er liegt vor dem ersten Monat im Monatswechsel.
    Zeilen je Monat wie im Monatswechsel: abgeschlossene Monate mit ihrem Stand, sonst Plan mit Monatsbetrag und Einmalposten */
 function fxZeilen(){ if(!FXD.plan) return null; const out=[];
   for(const k of fxMonate()){ const md=FXD.mon[k]||{}, i=Number(k.slice(5))-1, paid=md.paid||{}; let rows=[];
@@ -427,7 +428,7 @@ function fxZeilen(){ if(!FXD.plan) return null; const out=[];
     else { const ov=md.betrag||{};
       for(const r of FXD.plan){ const pv=r.plan&&r.plan[i]; if(pv==null||pv===0) continue; rows.push({id:r.id,ges:r.ges,obj:r.obj,pos:r.pos,kat:r.kat||'',b:ov[r.id]!=null?Number(ov[r.id]):Number(pv),extra:false,rh:r.rh||''}); }
       for(const e of md.extra||[]) rows.push({id:e.id,ges:e.ges,obj:e.obj,pos:e.pos,kat:e.kat||'Einmalig',b:Number(e.betrag)||0,extra:true,rh:''}); }
-    for(const r of rows){ if(r.ges!==F.ges||!fxBer(r.obj)||!r.b) continue; out.push(Object.assign(r,{k,paid:paid[r.id]||(k<HEUTE.slice(0,7)?'~vorbei':'')})); } }
+    for(const r of rows){ if(r.ges!==F.ges||!fxBer(r.obj)||!r.b) continue; out.push(Object.assign(r,{k,paid:paid[r.id]||(md.abgeschlossen||(!FXD.mon[k]&&FXD.erst&&k<FXD.erst)?'~vorbei':'')})); } }
   return out; }
 /* Konten im Monatswechsel: je Objekt eins, dazu <Ges>-Allgemein und <Ges>-Instandhaltung */
 function fxKonten(md){ return Object.keys(md.konten||{}).filter(o=>{ if(F.ber&&F.ber!=='__allg') return o===F.ber; const og=fxIstObj(o)?(OBJ.find(x=>x.kz===o)||{}).gesellschaft:(o.match(/^(EE|WT|KiBo)-/)||[])[1]; if(og!==F.ges) return false; return F.ber==='__allg'?!fxIstObj(o):true; }); }
@@ -464,7 +465,7 @@ function fxKachel(){ const R=fxRechnen(); const knopf=(k,l,v,sub)=>'<button clas
   if(R&&FXL==='einmal') h+=einzeln('fx-einmal','Einmalzahlungen',R.E,'Fixkosten_Einmalzahlungen',true);
   if(R&&FXL==='bez') h+=einzeln('fx-bez','Bezahlte Fixkosten',R.B,'Fixkosten_bezahlt',true);
   if(R&&FXL==='offen') h+=einzeln('fx-offen','Offene Fixkosten',R.O,'Fixkosten_offen',false);
-  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen wie im Monatswechsel; vergangene Monate gelten als bezahlt, offen sind nur der laufende und künftige Monate; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz inkl. Darlehen = Kontostand minus alle offenen Fixkosten und offene Rechnungen; für künftige Zeiträume gilt der aktuelle Kontostand.</div>'; }
+  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen wie im Monatswechsel; abgeschlossene Monate (und Monate vor Beginn des Monatswechsels) gelten als bezahlt; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz inkl. Darlehen = Kontostand minus alle offenen Fixkosten und offene Rechnungen; für künftige Zeiträume gilt der aktuelle Kontostand.</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-fxl]'); if(!t) return; FXL=FXL===t.dataset.fxl?'':t.dataset.fxl; render(); });
 /* ---------- Kachel Instandhaltung: offene Rechnungen aus der Belegablage, bezahlt aus den Buchungen, Kontostand des Instandhaltungskontos ---------- */
 let IND={key:'',lade:false,re:null,ko:null,kst:null,fehler:''}, INL='';
@@ -603,7 +604,14 @@ function peKachel(){ const R=peRechnen();
   let h='<div class="werte">'+knopf('lohn',R&&R.lohn)+knopf('lst',R&&R.lst)+knopf('kk',R&&R.kk)+knopf('sb',R&&R.sb)+'</div>';
   if(PED.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(PED.fehler)+'</div>';
   const zr=zeitraum();
-  if(R&&PEL) h+=tbHtml({key:'pe-'+PEL,titel:PE_ART[PEL],dtitel:PE_ART[PEL]+' '+gesText(F.ges),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Personal › Lohnkosten · Stand '+dmy(HEUTE),datei:PE_ART[PEL]+'_'+F.ges+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:PE_ART[PEL],einheit:'Einträge',
+  if(R&&PEL){ const G={}, nk=n=>String(n||'').trim().replace(/\s+/g,' ').replace(/(^|[\s-])(\p{L})/gu,(m,a,c)=>a+c.toUpperCase());
+    for(const x of R.L.filter(x=>x.art===PEL)){ const k=nk(x.name)||'ohne Name'; (G[k]=G[k]||[]).push(x); }
+    const K=Object.keys(G).sort((a,b)=>a.localeCompare(b,'de'));
+    h+=K.length?'<div class="agg">'+K.map(k=>{ const L=G[k], su=L.reduce((a,x)=>a+x.b,0), ok='pe-'+PEL+':'+k, mz=new Set(L.map(x=>x.k)).size;
+      return '<details class="agb"'+(AGO[ok]?' open':'')+' data-ago="'+esc(ok)+'"><summary><b>'+esc(k)+'</b><span class="quelle">'+mz+' Monat'+(mz===1?'':'e')+'</span><span class="w2">'+eur(su)+'</span></summary>'
+        +tbHtml({key:'pe-'+PEL+'-'+k,titel:k,dtitel:PE_ART[PEL]+' '+k+' '+gesText(F.ges),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Personal › Lohnkosten · Stand '+dmy(HEUTE),datei:PE_ART[PEL]+'_'+k.replace(/[^\p{L}\d]+/gu,'_')+'_'+F.ges+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:k.slice(0,31),einheit:'Monate',
+          kopf:['Monat','Betrag'],zahl:[1],sum:[1],zeilen:L.slice().sort((a,b)=>a.k.localeCompare(b.k)).map(x=>[{v:x.k,t:MON_K[Number(x.k.slice(5))-1]+' '+x.k.slice(0,4)},r2x(x.b)])})+'</details>'; }).join('')+'</div>':'<div class="quelle" style="margin-bottom:8px">Keine Einträge im Zeitraum.</div>'; }
+  if(false) h+=tbHtml({key:'pe-'+PEL,titel:PE_ART[PEL],dtitel:PE_ART[PEL]+' '+gesText(F.ges),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Personal › Lohnkosten · Stand '+dmy(HEUTE),datei:PE_ART[PEL]+'_'+F.ges+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:PE_ART[PEL],einheit:'Einträge',
     kopf:['Monat','Name','Betrag'],zahl:[2],sum:[2],zeilen:R.L.filter(x=>x.art===PEL).sort((a,b)=>a.k.localeCompare(b.k)||natur(a.name,b.name)).map(x=>[{v:x.k,t:MON_K[Number(x.k.slice(5))-1]+' '+x.k.slice(0,4)},x.name,r2x(x.b)])});
   return h+'<div class="quelle">Quelle: <b>Personal › Lohnkosten</b> der Gesellschaft, Monate im Zeitraum. Lohnsteuer: Zeile Lohnsteuer. Krankenkassen: Knappschaft, BKK, Firmus, Techniker usw. Sachbezug: Zeile Sachbezug. Lohn: alle übrigen Zeilen (Mitarbeiter).</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-pel]'); if(!t) return; PEL=PEL===t.dataset.pel?'':t.dataset.pel; render(); });
