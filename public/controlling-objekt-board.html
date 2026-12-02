@@ -131,9 +131,14 @@ let ERL={key:'',rows:null,fehler:'',liste:''}, ERLDOC=null, ERLL=false;
 async function erlLaden(){ if(!ERLDOC&&!ERLL){ ERLL=true; const {data,error}=await sb.from('os_docs').select('data').eq('app','ob').eq('pfad','erloese/mieterkonten').maybeSingle(); ERLL=false;
     if(error){ ERL.fehler=error.message; ERL.rows=[]; render(); return; } ERLDOC=(data&&data.data)||{mv:[]}; }
   if(!ERLDOC) return; const z=zeitraum(), key=z.join('|'); if(ERL.key===key&&ERL.rows) return; const von=isoVon(z[0]).slice(0,7), bis=isoVon(z[1]).slice(0,7);
-  ERL.key=key; ERL.rows=(ERLDOC.mv||[]).map(x=>{ let so=0,is=0; const mvV=(x.von||'').slice(0,7), mvB=(x.bis||'').slice(0,7);
-    /* nur Monate innerhalb des Mietverhältnisses: nach dem Auszug zählt nichts mehr (z. B. spätere BK-Nachforderungen stehen bei den Offenen Posten) */
-    for(const [ym,v] of Object.entries(x.m||{})){ if(ym>=von&&ym<=bis&&(!mvV||ym>=mvV)&&(!mvB||ym<=mvB)){ so+=v[0]; is+=v[1]; } } return {pid:x.pid,obj:x.obj,einheit:x.einheit,mieter:x.mieter,mv_von:x.von,mv_bis:x.bis,soll:Math.round(so*100)/100,ist:Math.round(is*100)/100}; }).filter(r=>r.soll||r.ist);
+  ERL.key=key; const R=[];
+  /* je Mietverhältnis eine Zeile je Art: Miete nur während des Mietverhältnisses, BKA (Betriebskostenabrechnung), MG (Mahngebühren/Zinsen) und SO (Sonstiges) auch nach dem Auszug */
+  for(const x of ERLDOC.mv||[]){ const mvV=(x.von||'').slice(0,7), mvB=(x.bis||'').slice(0,7), S={Miete:[0,0],BKA:[0,0],MG:[0,0],SO:[0,0]};
+    for(const [ym,v] of Object.entries(x.m||{})){ if(ym<von||ym>bis) continue; const xa=(x.xa||{})[ym]||{}; let ms=v[0], mi=v[1];
+      for(const g of ['BKA','MG','SO']){ const w=xa[g]; if(!w) continue; S[g][0]+=w[0]; S[g][1]+=w[1]; ms-=w[0]; mi-=w[1]; }
+      if((!mvV||ym>=mvV)&&(!mvB||ym<=mvB)){ S.Miete[0]+=ms; S.Miete[1]+=mi; } }
+    for(const [art,[so,is]] of Object.entries(S)){ const a=Math.round(so*100)/100, b=Math.round(is*100)/100; if(Math.abs(a)>0.004||Math.abs(b)>0.004) R.push({pid:x.pid,obj:x.obj,einheit:x.einheit,mieter:x.mieter,mv_von:x.von,mv_bis:x.bis,art,soll:a,ist:b}); } }
+  ERL.rows=R;
   render(); }
 /* Gesellschaften ohne Mieteinnahmen (z. B. KiBo): Erlöse aus den eigenen Rechnungen.
    Rechnungen werden hier hochgeladen: einmalig (zählt im Monat der Fälligkeit) oder wiederkehrend (zählt jeden Monat ab Beginn, bis sie gestoppt wird).
@@ -272,7 +277,8 @@ document.addEventListener('dragover',e=>{ if(REDLG){ e.preventDefault(); } });
 document.addEventListener('drop',e=>{ if(!REDLG) return; e.preventDefault(); const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]; if(f) reDatei(f); });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&REDLG){ $('ovl').innerHTML=''; REDLG=null; } });
 function erlZeilen(){ if(!ERL.rows) return null; const og=Object.fromEntries(OBJ.map(o=>[o.kz,o.gesellschaft]));
-  return ERL.rows.filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)||String(a.mv_von||'').localeCompare(String(b.mv_von||''))); }
+  return ERL.rows.filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)||String(a.mv_von||'').localeCompare(String(b.mv_von||''))||(ERL_ART_O[a.art]||9)-(ERL_ART_O[b.art]||9)); }
+const ERL_ART_O={Miete:1,BKA:2,MG:3,SO:4};
 const mvZeit=r=>(r.mv_von?dmy(r.mv_von):'')+' – '+(r.mv_bis?dmy(r.mv_bis):'laufend');
 function erlKachel(k){ if(ERL_BUCH[F.ges]) return erlBuchKachel(); const L=erlZeilen(); const soll=L?L.reduce((a,r)=>a+Number(r.soll),0):null, ist=L?L.reduce((a,r)=>a+Number(r.ist),0):null, diff=L?ist-soll:null;
   const zahl=(v,cls)=>'<div class="z'+(v==null?'':' da')+(cls?' '+cls:'')+'">'+(v==null?'lädt …':eur(v))+'</div>';
@@ -286,9 +292,9 @@ function erlKachel(k){ if(ERL_BUCH[F.ges]) return erlBuchKachel(); const L=erlZe
   if(L&&F.ber==='__allg') h+='<div class="quelle">Mieterlöse gehören immer zu einem Objekt. Erlöse ohne Objekt (8210 Sonstige Erlöse) folgen mit den Buchungen.</div>';
   if(L&&ERL.liste){ const f=ERL.liste, zr=zeitraum(), nm=f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse';
     h+=tbHtml({key:'erl-'+f,titel:nm+' je Einheit',dtitel:nm+' '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:''),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · ohne Kautionen · Quelle Mieterkonten · Stand '+dmy(HEUTE),
-      datei:'Erloese_'+(f==='soll'?'Soll':'Ist')+'_'+F.ges+(F.ber&&F.ber!=='__allg'?'_'+F.ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:f==='soll'?'Soll':'Ist',einheit:'Mietverhältnisse',
-      kopf:['Objekt','Einheit','Mieter','Mietzeitraum',f==='soll'?'Soll':'Ist'],zahl:[4],sum:[4],zeilen:L.map(r=>[r.obj,r.einheit||'',r.mieter||'',{v:r.mv_von||'',t:mvZeit(r)},r2x(Number(r[f])||0)])}); }
-  return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS. Soll: fällige Sollstellungen im Zeitraum (Mieten, Betriebskostenabrechnungen, Mahngebühren). Ist: der Teil dieser Sollstellungen, der durch zugeordnete Zahlungen bezahlt ist. Die Differenz entspricht den offenen Beträgen aus dem Zeitraum. Es zählen nur laufende Mietverhältnisse: Sollstellungen nach dem Auszug (z. B. spätere BK-Nachforderungen) sind hier nicht enthalten, sie stehen bei den Offenen Posten. Künftige Monate ohne Sollstellung zeigen als Vorschau die Miete laut Mietvertrag. Kautionen sind nicht enthalten.</div>'; }
+      datei:'Erloese_'+(f==='soll'?'Soll':'Ist')+'_'+F.ges+(F.ber&&F.ber!=='__allg'?'_'+F.ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:f==='soll'?'Soll':'Ist',einheit:'Einträge',
+      kopf:['Objekt','Einheit','Mieter','Mietzeitraum','Art',f==='soll'?'Soll':'Ist'],zahl:[5],sum:[5],zeilen:L.filter(r=>Math.abs(Number(r[f])||0)>0.004).map(r=>[r.obj,r.einheit||'',r.mieter||'',{v:r.mv_von||'',t:mvZeit(r)},{v:ERL_ART_O[r.art]||9,t:r.art},r2x(Number(r[f])||0)])}); }
+  return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS. Soll: fällige Sollstellungen im Zeitraum (Mieten, Betriebskostenabrechnungen, Mahngebühren). Ist: der Teil dieser Sollstellungen, der durch zugeordnete Zahlungen bezahlt ist. Die Differenz entspricht den offenen Beträgen aus dem Zeitraum. Art: Miete = Mieten (nur während des Mietverhältnisses), BKA = Betriebskostenabrechnung, MG = Mahngebühren und Verzugszinsen, SO = Sonstiges. BKA, MG und SO zählen auch nach dem Auszug. Künftige Monate ohne Sollstellung zeigen als Vorschau die Miete laut Mietvertrag. Kautionen sind nicht enthalten.</div>'; }
 /* Herunterladen als PDF oder Excel */
 function ladeSkript(src){ return new Promise((res,rej)=>{ if(document.querySelector('script[src="'+src+'"]')) return res(); const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Bibliothek nicht ladbar')); document.head.appendChild(s); }); }
 async function erlDownload(art){ if(ERL_BUCH[F.ges]) return ebDownload(art); const L=erlZeilen()||[], f=ERL.liste, z=zeitraum(); const titel=(f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse')+' '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:'');
