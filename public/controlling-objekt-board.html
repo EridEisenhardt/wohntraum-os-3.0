@@ -40,7 +40,7 @@ td{padding:6px 8px;border-bottom:1px solid var(--line)}
 tr.sum td{font-weight:700;background:var(--soft)}
 .scroll{overflow-x:auto}
 .fxw{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;margin-bottom:10px}.fxw .werte{flex:1 1 420px;margin-bottom:0}
-.fxp{flex:0 1 340px;min-width:260px;border:1px solid var(--line);border-radius:10px;padding:10px 14px}.fxr{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13.5px}.fxr b{font-variant-numeric:tabular-nums}.fxr.hl{background:var(--accent-soft);border-radius:8px;padding:7px 9px;margin-top:6px;font-weight:700}.fxs{font-size:12px;color:var(--muted);text-align:right;margin-top:2px}
+.fxp{flex:0 1 340px;min-width:260px;border:1px solid var(--line);border-radius:10px;padding:10px 14px}.fxr{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13.5px}.fxr b{font-variant-numeric:tabular-nums;white-space:nowrap}.fxr.hl{background:var(--accent-soft);border-radius:8px;padding:7px 9px;margin-top:6px;font-weight:700}.fxs{font-size:12px;color:var(--muted);text-align:right;margin-top:2px}
 .tbf{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--muted);margin-bottom:6px}.tbf.leer{font-size:11.5px}
 table.tb th.s{cursor:pointer;user-select:none}table.tb th.s:hover,table.tb th.an{color:var(--accent)}table.tb td.fz{cursor:pointer}table.tb td.fz:hover{text-decoration:underline;text-decoration-color:var(--accent)}
 .opt{font-weight:700;font-size:13.5px;margin:6px 0 6px}.opt~.opt{border-top:1px solid var(--line);padding-top:10px;margin-top:4px}
@@ -82,7 +82,7 @@ const KACHELN=[
   {id:'bk',name:'Fixkosten',werte:['laufend','Einmalzahlungen','offen'],quelle:'Konten der Betriebskosten (BetrKV) <b>4240 bis 4259</b> und <b>2375</b> Grundsteuer, nicht umlagefähig: <b>4258</b>'},
   {id:'erloese',name:'Erlöse',werte:['Soll','Ist','Differenz'],quelle:'Soll aus den Sollstellungen der Mieterkonten, Ist aus den Konten <b>8200</b> Mieterlöse und <b>8210</b> Sonstige Erlöse'},
   {id:'fortbildung',name:'Fortbildungskosten',werte:['Ist'],quelle:'Konto <b>4945</b> Fortbildung / Fachliteratur Immobilienverwaltung'},
-  {id:'inst',name:'Instandhaltungskosten',werte:['Ist'],quelle:'Konto <b>4260</b> Instandhaltung (je Objekt 4260 + Objektnummer)'},
+  {id:'inst',name:'Instandhaltung',werte:['Offen','Bezahlt','Kontostand'],quelle:'Konto <b>4260</b> Instandhaltung (je Objekt 4260 + Objektnummer)'},
   {id:'kfz',name:'Kfz-Kosten',werte:['Ist'],quelle:'Konto <b>4500</b> KFZ'},
   {id:'op',name:'Offene Posten',werte:['Rückstand','davon laufende Mieter','davon ausgezogene'],quelle:'Offene Posten aus den <b>Mieterkonten</b> (täglicher Stand)'},
   {id:'personal',name:'Personalkosten',werte:['Ist'],quelle:'Konten <b>4120</b> Personal Verwaltung und <b>4124</b> Geschäftsführung, abgleichbar mit <b>Personal › Lohnkosten</b>'},
@@ -131,7 +131,14 @@ let ERL={key:'',rows:null,fehler:'',liste:''}, ERLDOC=null, ERLL=false;
 async function erlLaden(){ if(!ERLDOC&&!ERLL){ ERLL=true; const {data,error}=await sb.from('os_docs').select('data').eq('app','ob').eq('pfad','erloese/mieterkonten').maybeSingle(); ERLL=false;
     if(error){ ERL.fehler=error.message; ERL.rows=[]; render(); return; } ERLDOC=(data&&data.data)||{mv:[]}; }
   if(!ERLDOC) return; const z=zeitraum(), key=z.join('|'); if(ERL.key===key&&ERL.rows) return; const von=isoVon(z[0]).slice(0,7), bis=isoVon(z[1]).slice(0,7);
-  ERL.key=key; ERL.rows=(ERLDOC.mv||[]).map(x=>{ let so=0,is=0; for(const [ym,v] of Object.entries(x.m||{})){ if(ym>=von&&ym<=bis){ so+=v[0]; is+=v[1]; } } return {pid:x.pid,obj:x.obj,einheit:x.einheit,mieter:x.mieter,mv_von:x.von,mv_bis:x.bis,soll:Math.round(so*100)/100,ist:Math.round(is*100)/100}; }).filter(r=>r.soll||r.ist);
+  ERL.key=key; const R=[];
+  /* je Mietverhältnis eine Zeile je Art: Miete nur während des Mietverhältnisses, BKA (Betriebskostenabrechnung), MG (Mahngebühren/Zinsen) und SO (Sonstiges) auch nach dem Auszug */
+  for(const x of ERLDOC.mv||[]){ const mvV=(x.von||'').slice(0,7), mvB=(x.bis||'').slice(0,7), S={Miete:[0,0],BKA:[0,0],MG:[0,0],SO:[0,0]};
+    for(const [ym,v] of Object.entries(x.m||{})){ if(ym<von||ym>bis) continue; const xa=(x.xa||{})[ym]||{}; let ms=v[0], mi=v[1];
+      for(const g of ['BKA','MG','SO']){ const w=xa[g]; if(!w) continue; S[g][0]+=w[0]; S[g][1]+=w[1]; ms-=w[0]; mi-=w[1]; }
+      if((!mvV||ym>=mvV)&&(!mvB||ym<=mvB)){ S.Miete[0]+=ms; S.Miete[1]+=mi; } }
+    for(const [art,[so,is]] of Object.entries(S)){ const a=Math.round(so*100)/100, b=Math.round(is*100)/100; if(Math.abs(a)>0.004||Math.abs(b)>0.004) R.push({pid:x.pid,obj:x.obj,einheit:x.einheit,mieter:x.mieter,mv_von:x.von,mv_bis:x.bis,art,soll:a,ist:b}); } }
+  ERL.rows=R;
   render(); }
 /* Gesellschaften ohne Mieteinnahmen (z. B. KiBo): Erlöse aus den eigenen Rechnungen.
    Rechnungen werden hier hochgeladen: einmalig (zählt im Monat der Fälligkeit) oder wiederkehrend (zählt jeden Monat ab Beginn, bis sie gestoppt wird).
@@ -270,7 +277,8 @@ document.addEventListener('dragover',e=>{ if(REDLG){ e.preventDefault(); } });
 document.addEventListener('drop',e=>{ if(!REDLG) return; e.preventDefault(); const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0]; if(f) reDatei(f); });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&REDLG){ $('ovl').innerHTML=''; REDLG=null; } });
 function erlZeilen(){ if(!ERL.rows) return null; const og=Object.fromEntries(OBJ.map(o=>[o.kz,o.gesellschaft]));
-  return ERL.rows.filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)||String(a.mv_von||'').localeCompare(String(b.mv_von||''))); }
+  return ERL.rows.filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)||String(a.mv_von||'').localeCompare(String(b.mv_von||''))||(ERL_ART_O[a.art]||9)-(ERL_ART_O[b.art]||9)); }
+const ERL_ART_O={Miete:1,BKA:2,MG:3,SO:4};
 const mvZeit=r=>(r.mv_von?dmy(r.mv_von):'')+' – '+(r.mv_bis?dmy(r.mv_bis):'laufend');
 function erlKachel(k){ if(ERL_BUCH[F.ges]) return erlBuchKachel(); const L=erlZeilen(); const soll=L?L.reduce((a,r)=>a+Number(r.soll),0):null, ist=L?L.reduce((a,r)=>a+Number(r.ist),0):null, diff=L?ist-soll:null;
   const zahl=(v,cls)=>'<div class="z'+(v==null?'':' da')+(cls?' '+cls:'')+'">'+(v==null?'lädt …':eur(v))+'</div>';
@@ -284,9 +292,9 @@ function erlKachel(k){ if(ERL_BUCH[F.ges]) return erlBuchKachel(); const L=erlZe
   if(L&&F.ber==='__allg') h+='<div class="quelle">Mieterlöse gehören immer zu einem Objekt. Erlöse ohne Objekt (8210 Sonstige Erlöse) folgen mit den Buchungen.</div>';
   if(L&&ERL.liste){ const f=ERL.liste, zr=zeitraum(), nm=f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse';
     h+=tbHtml({key:'erl-'+f,titel:nm+' je Einheit',dtitel:nm+' '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:''),unter:'Zeitraum '+zr[0]+' bis '+zr[1]+' · ohne Kautionen · Quelle Mieterkonten · Stand '+dmy(HEUTE),
-      datei:'Erloese_'+(f==='soll'?'Soll':'Ist')+'_'+F.ges+(F.ber&&F.ber!=='__allg'?'_'+F.ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:f==='soll'?'Soll':'Ist',einheit:'Mietverhältnisse',
-      kopf:['Objekt','Einheit','Mieter','Mietzeitraum',f==='soll'?'Soll':'Ist'],zahl:[4],sum:[4],zeilen:L.map(r=>[r.obj,r.einheit||'',r.mieter||'',{v:r.mv_von||'',t:mvZeit(r)},r2x(Number(r[f])||0)])}); }
-  return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS. Soll: fällige Sollstellungen im Zeitraum (Mieten, Betriebskostenabrechnungen, Mahngebühren). Ist: der Teil dieser Sollstellungen, der durch zugeordnete Zahlungen bezahlt ist. Die Differenz entspricht den offenen Beträgen aus dem Zeitraum. Künftige Monate ohne Sollstellung zeigen als Vorschau die Miete laut Mietvertrag. Kautionen sind nicht enthalten.</div>'; }
+      datei:'Erloese_'+(f==='soll'?'Soll':'Ist')+'_'+F.ges+(F.ber&&F.ber!=='__allg'?'_'+F.ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]),blatt:f==='soll'?'Soll':'Ist',einheit:'Einträge',
+      kopf:['Objekt','Einheit','Mieter','Mietzeitraum','Art',f==='soll'?'Soll':'Ist'],zahl:[5],sum:[5],zeilen:L.filter(r=>Math.abs(Number(r[f])||0)>0.004).map(r=>[r.obj,r.einheit||'',r.mieter||'',{v:r.mv_von||'',t:mvZeit(r)},{v:ERL_ART_O[r.art]||9,t:r.art},r2x(Number(r[f])||0)])}); }
+  return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS. Soll: fällige Sollstellungen im Zeitraum (Mieten, Betriebskostenabrechnungen, Mahngebühren). Ist: der Teil dieser Sollstellungen, der durch zugeordnete Zahlungen bezahlt ist. Die Differenz entspricht den offenen Beträgen aus dem Zeitraum. Art: Miete = Mieten (nur während des Mietverhältnisses), BKA = Betriebskostenabrechnung, MG = Mahngebühren und Verzugszinsen, SO = Sonstiges. BKA, MG und SO zählen auch nach dem Auszug. Künftige Monate ohne Sollstellung zeigen als Vorschau die Miete laut Mietvertrag. Kautionen sind nicht enthalten.</div>'; }
 /* Herunterladen als PDF oder Excel */
 function ladeSkript(src){ return new Promise((res,rej)=>{ if(document.querySelector('script[src="'+src+'"]')) return res(); const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Bibliothek nicht ladbar')); document.head.appendChild(s); }); }
 async function erlDownload(art){ if(ERL_BUCH[F.ges]) return ebDownload(art); const L=erlZeilen()||[], f=ERL.liste, z=zeitraum(); const titel=(f==='soll'?'Soll-Erlöse':'Bezahlte Erlöse')+' '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:'');
@@ -402,7 +410,9 @@ document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t
 let FXD={key:'',lade:false,plan:null,mon:null,fehler:''}, FXL='';
 const MON_K=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
 async function fxLaden(){ const j=F.jahr; if(FXD.key===j||FXD.lade) return; FXD={key:j,lade:true,plan:null,mon:null,fehler:''};
-  const [p,m]=await Promise.all([sb.from('os_docs').select('data').eq('app','mw').eq('pfad','stamm/plan').maybeSingle(),sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+j+'-%')]);
+  const [p,m,l]=await Promise.all([sb.from('os_docs').select('data').eq('app','mw').eq('pfad','stamm/plan').maybeSingle(),sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+j+'-%'),
+    sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+HEUTE.slice(0,4)+'-%')]);
+  FXD.letzt=((l&&l.data)||[]).filter(x=>x.pfad.slice(7)<=HEUTE.slice(0,7)&&x.data&&Object.keys(x.data.konten||{}).length).sort((a,b)=>a.pfad.localeCompare(b.pfad)).map(x=>Object.assign({k:x.pfad.slice(7)},x.data)).pop()||null;
   if(FXD.key!==j) return; FXD.lade=false; const e=[p,m].find(x=>x.error); if(e){ FXD.fehler=e.error.message; FXD.plan=[]; FXD.mon={}; render(); return; }
   FXD.plan=(p.data&&p.data.data&&p.data.data.rows)||[]; FXD.mon={}; for(const r of m.data||[]) FXD.mon[r.pfad.slice(7)]=r.data||{}; render(); }
 const fxIstObj=o=>OBJ.some(x=>x.kz===o);
@@ -419,8 +429,10 @@ function fxZeilen(){ if(!FXD.plan) return null; const out=[];
   return out; }
 /* Konten im Monatswechsel: je Objekt eins, dazu <Ges>-Allgemein und <Ges>-Instandhaltung */
 function fxKonten(md){ return Object.keys(md.konten||{}).filter(o=>{ if(F.ber&&F.ber!=='__allg') return o===F.ber; const og=fxIstObj(o)?(OBJ.find(x=>x.kz===o)||{}).gesellschaft:(o.match(/^(EE|WT|KiBo)-/)||[])[1]; if(og!==F.ges) return false; return F.ber==='__allg'?!fxIstObj(o):true; }); }
-function fxStand(){ const M=fxMonate(), jetzt=HEUTE.slice(0,7); const ks=M.filter(k=>k<=jetzt&&FXD.mon[k]&&Object.keys(FXD.mon[k].konten||{}).length).sort(); const k=ks[ks.length-1]; if(!k) return null;
-  const md=FXD.mon[k], K=fxKonten(md); if(!K.length) return {k,konto:null,datum:md.kontenStand||'',rech:0};
+function fxStand(){ const M=fxMonate(), jetzt=HEUTE.slice(0,7); const ks=M.filter(k=>k<=jetzt&&FXD.mon[k]&&Object.keys(FXD.mon[k].konten||{}).length).sort(); let k=ks[ks.length-1], md=k?FXD.mon[k]:null;
+  /* Zeitraum ohne eigenen Kontostand (z. B. künftige Monate): aktueller Kontostand */
+  if(!md&&FXD.letzt&&(!M.length||M[0]>jetzt)){ md=FXD.letzt; k=md.k; } if(!md) return null;
+  const K=fxKonten(md); if(!K.length) return {k,konto:null,datum:md.kontenStand||'',rech:0};
   const rech=K.reduce((a,o)=>a+((md.rechnungen||{})[o]||[]).reduce((s,x)=>s+(Number(x.betrag)||0),0),0);
   return {k,konto:K.reduce((a,o)=>a+(Number(md.konten[o])||0),0),datum:md.kontenStand||'',rech,n:K.length}; }
 function fxRechnen(){ const Z=fxZeilen(); if(!Z) return null; const su=L=>L.reduce((a,x)=>a+x.b,0), L=Z.filter(x=>!x.extra), E=Z.filter(x=>x.extra), O=Z.filter(x=>!x.paid), B=Z.filter(x=>x.paid);
@@ -435,7 +447,7 @@ function fxKachel(){ const R=fxRechnen(); const knopf=(k,l,v,sub)=>'<button clas
   if(R){ const S=R.S, z=(l,v,cls)=>'<div class="fxr'+(cls?' '+cls:'')+'"><span>'+l+'</span><b>'+v+'</b></div>';
     h+='<div class="fxp">'+z('Kontostand',S&&S.konto!=null?esc(eur(S.konto)):'<span class="neg">fehlt</span>')+(S&&S.konto!=null?'<div class="fxs">Bank, '+esc(dmy(S.datum)||fxMon(S.k))+(S.n>1?' · '+S.n+' Konten':'')+'</div>':'')
       +z('Fixkosten offen',esc(eur(R.offen)))+z('davon Darlehen',esc(eur(R.darl)))+z('offen ohne Darlehen',esc(eur(R.ohne)))+(R.rech?z('offene Rechnungen',esc(eur(R.rech))):'')
-      +(R.diff!=null?z('Differenz (ohne Darlehen)',esc(eur(R.diff)),'hl'+(R.diff<0?' neg':''))+'<div class="fxs">Differenz inkl. Darlehen: <b class="'+(R.diffG<0?'neg':'pos')+'">'+esc(eur(R.diffG))+'</b></div>':'')+'</div>'; }
+      +(R.diff!=null?z('Differenz (ohne Darlehen)',esc(eur(R.diff)))+z('Differenz inkl. Darlehen',esc(eur(R.diffG)),'hl'+(R.diffG<0?' neg':'')):'')+'</div>'; }
   h+='</div>';
   if(FXD.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(FXD.fehler)+'</div>';
   const zr=zeitraum(), ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'', unter='Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Monatswechsel Fixkosten · Stand '+dmy(HEUTE), dn=F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]), dt=' '+gesText(F.ges)+(ber?' '+ber:'');
@@ -450,14 +462,50 @@ function fxKachel(){ const R=fxRechnen(); const knopf=(k,l,v,sub)=>'<button clas
   if(R&&FXL==='einmal') h+=einzeln('fx-einmal','Einmalzahlungen',R.E,'Fixkosten_Einmalzahlungen',true);
   if(R&&FXL==='bez') h+=einzeln('fx-bez','Bezahlte Fixkosten',R.B,'Fixkosten_bezahlt',true);
   if(R&&FXL==='offen') h+=einzeln('fx-offen','Offene Fixkosten',R.O,'Fixkosten_offen',false);
-  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen und Kontostand wie im Monatswechsel; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz = Kontostand minus offene Fixkosten ohne Darlehen und offene Rechnungen.</div>'; }
+  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen und Kontostand wie im Monatswechsel; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz inkl. Darlehen = Kontostand minus alle offenen Fixkosten und offene Rechnungen; für künftige Zeiträume gilt der aktuelle Kontostand.</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-fxl]'); if(!t) return; FXL=FXL===t.dataset.fxl?'':t.dataset.fxl; render(); });
+/* ---------- Kachel Instandhaltung: offene Rechnungen aus der Belegablage, bezahlt aus den Buchungen, Kontostand des Instandhaltungskontos ---------- */
+let IND={key:'',lade:false,re:null,ko:null,kst:null,fehler:''}, INL='';
+async function inLaden(){ const j=F.jahr; if(IND.key===j||IND.lade) return; IND={key:j,lade:true,re:null,ko:null,kst:null,fehler:''};
+  const [r,k,m]=await Promise.all([sb.from('os_docs').select('data').eq('app','ob').eq('pfad','rechnungen').maybeSingle(),sb.from('os_docs').select('data').eq('app','ob').eq('pfad','kosten/'+j).maybeSingle(),
+    sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+HEUTE.slice(0,4)+'-%')]);
+  if(IND.key!==j) return; IND.lade=false; const e=[r,k,m].find(x=>x.error); if(e){ IND.fehler=e.error.message; IND.re=[]; render(); return; }
+  IND.re=(r.data&&r.data.data&&r.data.data.L)||[]; IND.reStand=r.data&&r.data.data&&r.data.data.stand; IND.ko=(k.data&&k.data.data)||null;
+  IND.kst=(m.data||[]).filter(x=>x.pfad.slice(7)<=HEUTE.slice(0,7)&&x.data&&Object.keys(x.data.konten||{}).length).sort((a,b)=>a.pfad.localeCompare(b.pfad)).map(x=>x.data).pop()||null; render(); }
+const inBer=obj=>!F.ber||(F.ber==='__allg'?!OBJ.some(o=>o.kz===obj):obj===F.ber);
+function inRechnen(art){ if(!IND.re) return null; const z=zeitraum(), v=isoVon(z[0]), b=isoVon(z[1]), su=L=>L.reduce((a,x)=>a+x.b,0);
+  /* offen: nicht bezahlt, fällig im Zeitraum – ältere, noch offene Rechnungen bleiben als überfällig sichtbar */
+  const O=IND.re.filter(r=>r.art===art&&r.ges===F.ges&&inBer(r.obj)&&!r.bez&&r.faellig&&r.faellig<=b&&(r.faellig>=v||r.faellig<HEUTE)).map(r=>Object.assign({},r,{b:Number(r.betrag)||0}));
+  const B=IND.ko?(IND.ko.z||[]).filter(x=>x[2]===art&&x[9]===F.ges&&inBer(x[3])&&x[0]>=v&&x[0]<=b).map(x=>({d:x[0],b:-Number(x[1]),obj:x[3],n:x[6],z:x[7],konto:(IND.ko.konten||{})[x[8]]||x[8]})):null;
+  const md=IND.kst, kn=F.ges+'-Instandhaltung', ks=md&&md.konten&&md.konten[kn]!=null?Number(md.konten[kn]):null;
+  return {O,B,offen:su(O),bez:B?su(B):null,konto:ks,kontoName:kn,kontoStand:md?md.kontenStand:'',nach:ks!=null?ks-su(O):null}; }
+function inKachel(art){ const R=inRechnen(art), name=art==='inst'?'Instandhaltung':'Umbau und Sanierung';
+  const knopf=(k,l,v,sub,cls)=>'<button class="wert btn'+(INL===art+':'+k?' on':'')+'" data-inl="'+art+':'+k+'"><div class="l">'+l+' · Liste</div>'+opZahl(v,cls)+(sub?'<div class="quelle">'+sub+'</div>':'')+'</button>';
+  const ueb=R?R.O.filter(x=>x.faellig<HEUTE):[];
+  const kein=R&&!IND.ko;
+  let h='<div class="fxw"><div class="werte">'+knopf('offen','Offen',R&&R.offen,R?(R.O.length+' Rechnung'+(R.O.length===1?'':'en')+(ueb.length?', davon '+ueb.length+' überfällig':'')):'',R&&R.offen>0.005?'neg':'')
+    +(kein?'<div class="wert"><div class="l">Bezahlt</div><div class="z">–</div><div class="quelle">noch keine Buchungsdaten – bitte einmal die Seite Buchungen öffnen</div></div>':knopf('bez','Bezahlt',R&&R.bez))+'</div>';
+  if(R){ const z=(l,v,cls)=>'<div class="fxr'+(cls?' '+cls:'')+'"><span>'+l+'</span><b>'+v+'</b></div>', uS=ueb.reduce((a,x)=>a+x.b,0);
+    h+='<div class="fxp">'+z('Kontostand '+esc(R.kontoName),R.konto!=null?esc(eur(R.konto)):'<span class="neg">fehlt</span>')+(R.konto!=null?'<div class="fxs">Bank'+(R.kontoStand?', '+esc(dmy(R.kontoStand)):'')+'</div>':'')
+      +z('Rechnungen offen',esc(eur(R.offen)))+(uS?z('davon überfällig',esc(eur(uS))):'')
+      +(R.nach!=null?z('Stand nach Zahlung',esc(eur(R.nach)),'hl'+(R.nach<0?' neg':'')):'')+'</div>'; }
+  h+='</div>';
+  if(IND.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(IND.fehler)+'</div>';
+  const zr=zeitraum(), ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'', unter='Zeitraum '+zr[0]+' bis '+zr[1]+' · Stand '+dmy(HEUTE), dn=F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]), dt=' '+name+' '+gesText(F.ges)+(ber?' '+ber:'');
+  if(R&&INL===art+':offen') h+=tbHtml({key:'in-'+art+'-offen',titel:'Offene Rechnungen',dtitel:'Offene Rechnungen'+dt,unter:unter+' · Quelle Belegablage',datei:name.replace(/ /g,'_')+'_offen_'+dn,blatt:'Offen',einheit:'Rechnungen',
+      kopf:['Fällig','Status','Objekt','Absender','Rechnung','Notiz','Betrag'],zahl:[6],sum:[6],
+      zeilen:R.O.slice().sort((a,b)=>a.faellig.localeCompare(b.faellig)).map(x=>{ const t=Math.floor((Date.parse(HEUTE)-Date.parse(x.faellig))/864e5); return [{v:x.faellig,t:dmy(x.faellig)},{v:t,t:t>0?'überfällig ('+t+' Tage)':'fällig'},x.obj||'Allgemein',x.abs||'',x.n||'',x.notiz||'',r2x(x.b)]; })});
+  if(R&&R.B&&INL===art+':bez') h+=tbHtml({key:'in-'+art+'-bez',titel:'Bezahlt laut Buchungen',dtitel:'Bezahlt'+dt,unter:unter+' · Quelle Buchungen',datei:name.replace(/ /g,'_')+'_bezahlt_'+dn,blatt:'Bezahlt',einheit:'Buchungen',
+      kopf:['Datum','Objekt','Empfänger','Verwendungszweck','Konto','Betrag'],zahl:[5],sum:[5],zeilen:R.B.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},x.obj||'Allgemein',x.n,x.z,x.konto,r2x(x.b)])});
+  return h+'<div class="quelle">Offen: Rechnungen, die in der <b>Belegablage</b> als offene Rechnung ('+name+') erfasst sind, im Monat der Fälligkeit; ältere, noch nicht bezahlte bleiben als überfällig stehen. Bezahlt ist eine Rechnung, sobald ihr Beleg in den <b>Buchungen</b> einer Zahlung zugeordnet oder als bezahlt markiert ist. Bezahlt: alle Buchungen der Kategorie '+name+' im Zeitraum. Kontostand: '+esc(F.ges)+'-Instandhaltung aus <b>Monatswechsel Fixkosten</b>.</div>'; }
+document.addEventListener('click',e=>{ const t=e.target.closest('button[data-inl]'); if(!t) return; INL=INL===t.dataset.inl?'':t.dataset.inl; render(); });
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
-  erlLaden(); opLaden(); fxLaden(); if(ERL_BUCH[F.ges]) ebLaden();
+  erlLaden(); opLaden(); fxLaden(); inLaden(); if(ERL_BUCH[F.ges]) ebLaden();
   $('kacheln').innerHTML=KACHELN.filter(k=>!F.ber||F.ber==='__allg'||KACH_OBJ.includes(k.id)).map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); if(ERL_BUCH[F.ges]){ const P=ebPeriode(); return P?'Soll '+eur(P.soll)+' · Ist '+eur(P.ist):'–'; } return L?'Soll '+eur(L.reduce((a,r)=>a+Number(r.soll),0))+' · Ist '+eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
    :k.id==='op'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ if(ERL_BUCH[F.ges]){ const L=opRechnungen(); return L?eur(L.reduce((a,f)=>a+f.offen,0)):'–'; } const m=opSumme('miete'), k=opSumme('kaution'); return m==null?'–':'Mieten '+eur(m)+' · Kautionen '+eur(k); })()+'</span></summary><div class="in">'+opKachel()+'</div></details>'
-   :k.id==='bk'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=fxRechnen(); return R?'offen '+eur(R.offen)+(R.diff!=null?' · Differenz '+eur(R.diff):''):'–'; })()+'</span></summary><div class="in">'+fxKachel()+'</div></details>'
+   :k.id==='bk'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=fxRechnen(); return R?'offen '+eur(R.offen)+(R.diffG!=null?' · Differenz inkl. Darlehen '+eur(R.diffG):''):'–'; })()+'</span></summary><div class="in">'+fxKachel()+'</div></details>'
+   :k.id==='inst'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=inRechnen('inst'); return R?'offen '+eur(R.offen)+(R.konto!=null?' · Konto '+eur(R.konto):''):'–'; })()+'</span></summary><div class="in">'+inKachel('inst')+'</div></details>'
    :'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill">folgt</span><span class="w">–</span></summary><div class="in">'
     +'<div class="werte">'+k.werte.map(w=>'<div class="wert"><div class="l">'+esc(w)+'</div><div class="z">–</div></div>').join('')+'</div>'
     +'<div class="quelle">Quelle: '+k.quelle+'</div></div></details>').join(''); }
@@ -476,6 +524,11 @@ document.addEventListener('change',e=>{ const t=e.target, v=String(t.value||'').
 /* Auswahlfelder: beim Anklicken leeren, damit alle Einträge sichtbar sind */
 document.addEventListener('focusin',e=>{ const t=e.target; if(t.matches&&t.matches('input[data-wahl]')){ t.dataset.alt=t.value; t.value=''; } });
 document.addEventListener('focusout',e=>{ const t=e.target; if(t.matches&&t.matches('input[data-wahl]')&&t.value===''&&t.dataset.alt) t.value=t.dataset.alt; });
+/* neue Daten holen, wenn die Seite wieder angezeigt wird (z. B. nach dem Erfassen einer Rechnung in der Belegablage) */
+let NEU_T=Date.now();
+function neuLaden(){ if(Date.now()-NEU_T<15000) return; NEU_T=Date.now(); IND.key=''; FXD.key=''; OPD=null; ERLDOC=null; ERL.key=''; ERL.rows=null; if(typeof EB!=='undefined') EB.key=''; render(); }
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') neuLaden(); });
+window.addEventListener('focus',neuLaden);
 laden();
 </script>
 </body></html>
