@@ -419,14 +419,15 @@ async function fxLaden(){ const j=F.jahr; if(FXD.key===j||FXD.lade) return; FXD=
 const fxIstObj=o=>OBJ.some(x=>x.kz===o);
 const fxBer=obj=>!F.ber||(F.ber==='__allg'?!fxIstObj(obj):obj===F.ber);
 function fxMonate(){ const z=zeitraum(), v=isoVon(z[0]).slice(0,7), b=isoVon(z[1]).slice(0,7), out=[]; for(let i=1;i<=12;i++){ const k=F.jahr+'-'+String(i).padStart(2,'0'); if(k>=v&&k<=b) out.push(k); } return out; }
-/* Zeilen je Monat wie im Monatswechsel: abgeschlossene Monate mit ihrem Stand, sonst Plan mit Monatsbetrag und Einmalposten */
+/* Vergangene Monate gelten als bezahlt (Monatswechsel erledigt), offen sind nur der laufende und künftige Monate.
+   Zeilen je Monat wie im Monatswechsel: abgeschlossene Monate mit ihrem Stand, sonst Plan mit Monatsbetrag und Einmalposten */
 function fxZeilen(){ if(!FXD.plan) return null; const out=[];
   for(const k of fxMonate()){ const md=FXD.mon[k]||{}, i=Number(k.slice(5))-1, paid=md.paid||{}; let rows=[];
     if(md.abgeschlossen&&Array.isArray(md.snapshot)) rows=md.snapshot.map(r=>({id:r.id,ges:r.ges,obj:r.obj,pos:r.pos,kat:r.kat||(r.extra?'Einmalig':''),b:Number(r.betrag)||0,extra:!!r.extra,rh:''}));
     else { const ov=md.betrag||{};
       for(const r of FXD.plan){ const pv=r.plan&&r.plan[i]; if(pv==null||pv===0) continue; rows.push({id:r.id,ges:r.ges,obj:r.obj,pos:r.pos,kat:r.kat||'',b:ov[r.id]!=null?Number(ov[r.id]):Number(pv),extra:false,rh:r.rh||''}); }
       for(const e of md.extra||[]) rows.push({id:e.id,ges:e.ges,obj:e.obj,pos:e.pos,kat:e.kat||'Einmalig',b:Number(e.betrag)||0,extra:true,rh:''}); }
-    for(const r of rows){ if(r.ges!==F.ges||!fxBer(r.obj)||!r.b) continue; out.push(Object.assign(r,{k,paid:paid[r.id]||''})); } }
+    for(const r of rows){ if(r.ges!==F.ges||!fxBer(r.obj)||!r.b) continue; out.push(Object.assign(r,{k,paid:paid[r.id]||(k<HEUTE.slice(0,7)?'~vorbei':'')})); } }
   return out; }
 /* Konten im Monatswechsel: je Objekt eins, dazu <Ges>-Allgemein und <Ges>-Instandhaltung */
 function fxKonten(md){ return Object.keys(md.konten||{}).filter(o=>{ if(F.ber&&F.ber!=='__allg') return o===F.ber; const og=fxIstObj(o)?(OBJ.find(x=>x.kz===o)||{}).gesellschaft:(o.match(/^(EE|WT|KiBo)-/)||[])[1]; if(og!==F.ges) return false; return F.ber==='__allg'?!fxIstObj(o):true; }); }
@@ -452,7 +453,7 @@ function fxKachel(){ const R=fxRechnen(); const knopf=(k,l,v,sub)=>'<button clas
   h+='</div>';
   if(FXD.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(FXD.fehler)+'</div>';
   const zr=zeitraum(), ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'', unter='Zeitraum '+zr[0]+' bis '+zr[1]+' · Quelle Monatswechsel Fixkosten · Stand '+dmy(HEUTE), dn=F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]), dt=' '+gesText(F.ges)+(ber?' '+ber:'');
-  const st=x=>x.paid?'bezahlt '+dmy(x.paid):'offen';
+  const st=x=>x.paid==='~vorbei'?'bezahlt':x.paid?'bezahlt '+dmy(x.paid):'offen';
   if(R&&FXL==='lauf'){ const G={}; for(const x of R.L){ const g=G[x.id]=G[x.id]||{kat:x.kat,obj:x.obj,pos:x.pos,rh:x.rh,ms:[],b:0,bez:0}; g.ms.push(x.k); g.b+=x.b; if(x.paid) g.bez+=x.b; }
     h+=tbHtml({key:'fx-lauf',titel:'Laufende Fixkosten je Position',dtitel:'Laufende Fixkosten'+dt,unter,datei:'Fixkosten_laufend_'+dn,blatt:'Fixkosten',einheit:'Positionen',
       kopf:['Kategorie','Objekt','Position','Rhythmus','fällig in','Summe','bezahlt','offen'],zahl:[5,6,7],sum:[5,6,7],neg:[7],
@@ -463,7 +464,7 @@ function fxKachel(){ const R=fxRechnen(); const knopf=(k,l,v,sub)=>'<button clas
   if(R&&FXL==='einmal') h+=einzeln('fx-einmal','Einmalzahlungen',R.E,'Fixkosten_Einmalzahlungen',true);
   if(R&&FXL==='bez') h+=einzeln('fx-bez','Bezahlte Fixkosten',R.B,'Fixkosten_bezahlt',true);
   if(R&&FXL==='offen') h+=einzeln('fx-offen','Offene Fixkosten',R.O,'Fixkosten_offen',false);
-  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen und Kontostand wie im Monatswechsel; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz inkl. Darlehen = Kontostand minus alle offenen Fixkosten und offene Rechnungen; für künftige Zeiträume gilt der aktuelle Kontostand.</div>'; }
+  return h+'<div class="quelle">Quelle: <b>Monatswechsel Fixkosten</b> – alle Kategorien (Darlehen, Betriebskosten, WEG, Miete, Verwaltung, Personal, Abgaben &amp; Steuern) mit dem Betrag des jeweiligen Monats, dazu die Einmalzahlungen. Bezahlt/offen wie im Monatswechsel; vergangene Monate gelten als bezahlt, offen sind nur der laufende und künftige Monate; der Kontostand ist der letzte im Zeitraum (höchstens der laufende Monat). Differenz inkl. Darlehen = Kontostand minus alle offenen Fixkosten und offene Rechnungen; für künftige Zeiträume gilt der aktuelle Kontostand.</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button[data-fxl]'); if(!t) return; FXL=FXL===t.dataset.fxl?'':t.dataset.fxl; render(); });
 /* ---------- Kachel Instandhaltung: offene Rechnungen aus der Belegablage, bezahlt aus den Buchungen, Kontostand des Instandhaltungskontos ---------- */
 let IND={key:'',lade:false,re:null,ko:null,kst:null,fehler:''}, INL='';
