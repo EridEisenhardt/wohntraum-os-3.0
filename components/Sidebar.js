@@ -53,7 +53,7 @@ export const NAV = [
     { href: '/buchhaltung/buchungen', icon: 'ti-arrows-exchange', label: 'Buchungen' },
     { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Monatswechsel Fixkosten' },
     { href: '/betriebskosten', icon: 'ti-receipt-2', label: 'Betriebskostenabrechnung' },
-    { href: '/controlling/objekt-controlling', icon: 'ti-building-bank', label: 'Objekt-Controlling' },
+    { href: '/controlling/objekt-controlling', icon: 'ti-building-bank', label: 'FinanzBlick' },
     { href: '/controlling/objekt-controlling-alt', icon: 'ti-archive', label: 'Objekt-Controlling (alt)' },
   ] },
   { type: 'group', key: 'v-dokumente', icon: 'ti-files', label: 'Dokumente erstellen', mod: 'verwalto', items: [
@@ -197,7 +197,7 @@ export const NAV = [
     { href: '/controlling/statistik', icon: 'ti-chart-bar', label: 'Statistik' },
     { href: '/controlling/xray', icon: 'ti-scan', label: 'xRay' },
     { href: '/controlling/monatswechsel', icon: 'ti-calendar-dollar', label: 'Monatswechsel (Controlling)' },
-    { href: '/controlling/objekt-controlling', icon: 'ti-building-bank', label: 'Objekt-Controlling' },
+    { href: '/controlling/objekt-controlling', icon: 'ti-building-bank', label: 'FinanzBlick' },
     { href: '/controlling/objekt-controlling-alt', icon: 'ti-archive', label: 'Objekt-Controlling (alt)' },
   ] },
   { type: 'group', key: 'produktivitaet', icon: 'ti-rocket', label: 'Produktivität', area: 'hv', mod: 'produktivitaet', items: [
