@@ -1473,7 +1473,29 @@ async function bkEinheitenLaden(b){ b.einheiten=null; try{ const sb=abSb(); cons
 function bkOeffnen(f){ const alt=BKM.get(f.id), d=bvDatum(f)||'', T=String(f.name||'').replace(/\.[a-z0-9]+$/i,'').split('_');
   const kaN=alt?alt.ka:(BK_KA.find(k=>T.some(t=>norm(t)&&(norm(k).startsWith(norm(t))||norm(t).startsWith(norm(k).slice(0,6)))))||'');
   BV.bk={f,obj:alt?alt.obj:(f.bereich==='obj'?bvObjKz(f):(objekte.some(o=>o.kz===f.pre)?f.pre:'')),jahr:alt?String(alt.jahr):(d?d.slice(0,4):String(new Date().getFullYear())),zeilen:alt&&alt.zeilen?alt.zeilen.map(z=>({ka:z.ka,betrag:fnum.format(z.betrag)})):[{ka:kaN,betrag:alt?fnum.format(alt.betrag):(f.betrag!=null?fnum.format(f.betrag):'')}],ka:kaN,
-    betrag:alt?fnum.format(alt.betrag):(f.betrag!=null?fnum.format(f.betrag):''),von:alt?bkDmy(alt.von):'',bis:alt?bkDmy(alt.bis):'',wahl:alt&&alt.einheiten?alt.einheiten.slice():[],einheiten:null,lauf:false,info:''}; render(); if(BV.bk.obj) bkEinheitenLaden(BV.bk); }
+    betrag:alt?fnum.format(alt.betrag):(f.betrag!=null?fnum.format(f.betrag):''),von:alt?bkDmy(alt.von):'',bis:alt?bkDmy(alt.bis):'',wahl:alt&&alt.einheiten?alt.einheiten.slice():[],einheiten:null,lauf:false,info:''};
+  const b=BV.bk, ra=bkRegelFuer(f.abs,b.obj); b.autoAn=!!ra; b.nr=ra?ra.nr||'':''; if(ra&&!alt&&!b.zeilen[0].ka){ b.zeilen[0].ka=ra.ka; b.ka=ra.ka; if(ra.wahl&&ra.wahl.length) b.wahl=ra.wahl.slice(); }
+  render(); if(b.obj) bkEinheitenLaden(b);
+  if(!b.nr) belText(f).then(t=>{ if(BV.bk!==b||b.nr) return; const k=abLies(t,f).knr; if(k){ bkMerken(); b.nr=k; render(); } }).catch(()=>{}); }
+/* Automatik: künftige Rechnungen desselben Absenders für dasselbe Objekt (bei mehreren Verträgen über die Kunden-/Vertragsnummer) automatisch vormerken.
+   stamm/belegbkauto {liste:[{id,abs,obj,ka,nr,wahl,einheitenText,ab,am,von}], nicht:[od]} */
+var BKAUTO={liste:[],nicht:[]}, BKA_L=false, BKA_T=null; const BKA_GES=new Set();
+const bkNr=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const bkAbsGleich=(a,b)=>{ a=norm(a||''); b=norm(b||''); return !!(a&&b&&(a===b||a.startsWith(b)||b.startsWith(a))); };
+function bkRegelFuer(abs,obj){ return (BKAUTO.liste||[]).find(r=>bkAbsGleich(r.abs,abs)&&r.obj===obj)||null; }
+function bkAutoPlanen(){ if(!canWrite||!(BKAUTO.liste||[]).length) return; clearTimeout(BKA_T); BKA_T=setTimeout(()=>{ bkAutoLauf().catch(e=>console.warn('Betriebskosten automatisch',e)); },3000); }
+async function bkAutoLauf(){ if(BKA_L||BV.bk) return; BKA_L=true; let n=0;
+  try{ const nicht=new Set(BKAUTO.nicht||[]), seen=new Set(), D=[].concat(SP.dateien||[],(BOS||[]).map(o=>{ try{ return bvOsMeta(o); }catch(e){ return null; } }));
+    for(const f of D){ if(!f||!f.id||seen.has(f.id)) continue; seen.add(f.id);
+      if(BKM.has(f.id)||nicht.has(f.id)||BKA_GES.has(f.id)||(typeof ENT!=='undefined'&&ENT.has(f.id))||(typeof IGN!=='undefined'&&IGN.has(f.id))||f.betrag==null) continue;
+      const R=(BKAUTO.liste||[]).filter(r=>bkAbsGleich(r.abs,f.abs)&&(bvDatum(f)||'')>=(r.ab||'')); if(!R.length) continue; BKA_GES.add(f.id);
+      const ok=objekte.some(o=>o.kz===f.pre)?f.pre:(f.bereich==='obj'?bvObjKz(f):'');
+      let kand=R.filter(r=>ok&&r.obj===ok);
+      if(kand.length!==1){ const pool=(kand.length?kand:R).filter(r=>r.nr); kand=[]; if(pool.length){ let t=''; try{ t=bkNr(await belText(f)); }catch(e){} kand=pool.filter(r=>t.includes(r.nr)); } }
+      if(kand.length!==1) continue; const r=kand[0];
+      await bkSpeichern({f,obj:r.obj,jahr:String((bvDatum(f)||new Date().toISOString()).slice(0,4)),zeilen:[{ka:r.ka,betrag:fnum.format(f.betrag)}],von:'',bis:'',wahl:(r.wahl||[]).slice(),einheiten:null,eT:r.einheitenText||'',lauf:false,info:''}); n++; } }
+  finally{ BKA_L=false; }
+  if(n) toast(n+' Beleg'+(n===1?'':'e')+' automatisch für die Betriebskostenabrechnung vorgemerkt.',6000); }
 function bkHtml(){ const b=BV.bk; if(!b) return ''; const alt=BKM.get(b.f.id);
   const fld=(l,inner)=>'<label class="ab-f">'+l+inner+'</label>';
   return '<div class="kdrw-bg" data-bkzu="1"></div><section class="bv-dlg bk-dlg" role="dialog" aria-label="Für die Betriebskostenabrechnung vormerken"><div class="bv-dh"><b>Für die Betriebskostenabrechnung vormerken</b><button class="bb-lnk" data-bkzu="1">Schließen</button></div><div class="bv-db">'
@@ -1487,10 +1509,12 @@ function bkHtml(){ const b=BV.bk; if(!b) return ''; const alt=BKM.get(b.f.id);
     +fld('Leistung bis (optional)','<input type="text" id="bk-bis" value="'+esc(b.bis)+'" placeholder="TT.MM.JJJJ" autocomplete="off">')
     +'</div><div style="margin-top:10px"><div class="sub" style="margin-bottom:4px">Gilt für</div>'+(b.einheiten==null?'<span class="sub">'+(b.obj?'Lade die Einheiten …':'Bitte zuerst das Objekt wählen.')+'</span>':!b.einheiten.length?'<span class="sub">Keine Einheiten im Objekt hinterlegt – gilt für das ganze Objekt.</span>'
       :'<label class="sub" style="margin-right:14px"><input type="checkbox" data-bkein="" '+(!b.wahl.length?'checked':'')+'> alle Einheiten</label>'+b.einheiten.map(e=>'<label class="sub" style="margin-right:14px;white-space:nowrap"><input type="checkbox" data-bkein="'+esc(e.id)+'" '+(b.wahl.includes(e.id)?'checked':'')+'> '+esc(e.bezeichnung)+'</label>').join(''))+'</div><div class="sub" style="margin-top:10px">Die Rechnung wird direkt in die Betriebskostenabrechnung eingetragen. Gibt es die Abrechnung noch nicht, legt das OS sie an. Es wird keine Kopie in OneDrive angelegt.</div>'
+    +'<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--bb-line,#e5e7eb)"><label class="sub" style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="bk-auto"'+(b.autoAn?' checked':'')+'><span>Künftige Rechnungen von <b>'+esc(b.f.abs||'diesem Absender')+'</b> für dieses Objekt automatisch so vormerken (Objekt aus dem Kürzel im Dateinamen, bei mehreren Verträgen über die Nummer)</span></label>'
+    +'<div class="bk-g" style="margin-top:6px">'+fld('Kunden- / Vertragsnummer','<input type="text" id="bk-nr" value="'+esc(b.nr||'')+'" placeholder="aus der Rechnung, falls vorhanden" autocomplete="off">')+'</div></div>'
     +(b.info?'<div class="sub" style="margin-top:6px">'+esc(b.info)+'</div>':'')
     +'</div><div class="bv-df" style="display:flex;gap:8px;padding:12px 18px;border-top:1px solid var(--bb-line,#e5e7eb)"><button class="primary" data-bksave="1"'+(b.lauf?' disabled':'')+'>'+(b.lauf?'Speichere …':'Vormerken')+'</button>'+(alt?'<button class="ghost" data-bkweg="1">Vormerkung entfernen</button>':'')+'</div></section>'; }
-async function bkSpeichern(){ const b=BV.bk; if(!b||b.lauf) return; const f=b.f, sb=abSb(); bkMerken();
-  const obj=($('bk-obj').value||'').trim(), jahr=Number(String(b.jahr||'').trim()), von=bkDat(b.von), bis=bkDat(b.bis);
+async function bkSpeichern(bx){ const b=bx||BV.bk; if(!b||b.lauf) return; const f=b.f, sb=abSb(); if(!bx) bkMerken();
+  const obj=(bx?b.obj:($('bk-obj').value||'')).trim(), jahr=Number(String(b.jahr||'').trim()), von=bkDat(b.von), bis=bkDat(b.bis);
   const Z=b.zeilen.map(z=>({ka:String(z.ka||'').trim(),betrag:parseNum(z.betrag)})).filter(z=>z.ka||z.betrag!=null);
   const o=objekte.find(x=>x.kz.toLowerCase()===obj.toLowerCase()); if(!o){ toast('Bitte ein Objekt aus der Liste wählen.'); return; }
   if(!(jahr>=2020&&jahr<=2100)){ toast('Bitte das Abrechnungsjahr eintragen.'); return; } if(!Z.length||Z.some(z=>!z.ka)){ toast('Bitte bei jeder Zeile eine Kostenart eintragen.'); return; }
@@ -1515,18 +1539,26 @@ async function bkSpeichern(){ const b=BV.bk; if(!b||b.lauf) return; const f=b.f,
       const {data:k,error:e2}=await sb.from('bk_kosten').insert({abrechnung_id:a.id,kostenart_id:art.id,datum:bvDatum(f)||null,betrag:r2(z.betrag),anteil,empfaenger:f.abs||null,quelle:'beleg',notiz:f.name,beleg:bel,von:von||null,bis:bis||null,einheiten:einB}).select().single(); if(e2) throw e2;
       kids.push(k.id); } }
   catch(e){ hinweis=(hinweis?hinweis+' ':'')+'Nicht in die Betriebskostenabrechnung eingetragen: '+(e.message||e); }
-  const eT=(b.einheiten||[]).filter(e=>b.wahl.includes(e.id)).map(e=>e.bezeichnung).join(', ');
+  const eT=b.eT!=null?b.eT:(b.einheiten||[]).filter(e=>b.wahl.includes(e.id)).map(e=>e.bezeichnung).join(', ');
   const L=[...BKM.values()].filter(x=>x.od!==f.id); L.push({od:f.id,n:f.name,obj:o.kz,jahr,ka:kaText,betrag:gesamt,zeilen:Z.map(z=>({ka:z.ka,betrag:r2(z.betrag)})),von:von||'',bis:bis||'',einheiten:b.wahl.slice(),einheitenText:eT,kopie:kopie?kopie.od:'',kids,am:new Date().toISOString().slice(0,10),wer:(typeof ICH!=='undefined'&&ICH)||''});
-  BKM=new Map(L.map(x=>[x.od,x])); await saveStamm('belegbk',{liste:L}); BV.bk=null; render();
-  toast((kids.length?(neuAngelegt?'Betriebskostenabrechnung '+jahr+' für '+o.kz+' angelegt und ':'In die Betriebskostenabrechnung '+jahr+' von '+o.kz+' ')+'eingetragen ('+Z.map(z=>z.ka+' '+eur(z.betrag)).join(', ')+(eT?', nur '+eT:'')+').':'Für die Betriebskostenabrechnung '+jahr+' vorgemerkt.')+(hinweis?' '+hinweis:''),hinweis?9000:6000); }
+  BKM=new Map(L.map(x=>[x.od,x])); await saveStamm('belegbk',{liste:L});
+  if(bx){ render(); if(hinweis) toast(f.name+': '+hinweis,9000); return; }
+  /* Automatik merken oder entfernen */
+  if(f.abs){ const heute=new Date().toISOString().slice(0,10), nr=bkNr(b.nr), L0=BKAUTO.liste||[], L2=L0.filter(r=>!(bkAbsGleich(r.abs,f.abs)&&r.obj===o.kz&&(r.nr||'')===nr)&&!(bkAbsGleich(r.abs,f.abs)&&r.obj===o.kz&&!b.autoAn));
+    if(b.autoAn){ if(Z.length===1) L2.push({id:'ba'+Date.now().toString(36),abs:f.abs,obj:o.kz,ka:Z[0].ka,nr,wahl:b.wahl.slice(),einheitenText:eT,ab:bvDatum(f)||heute,am:heute,von:(typeof ICH!=='undefined'&&ICH)||''}); else hinweis=(hinweis?hinweis+' ':'')+'Automatik nur bei einer Kostenart möglich.'; }
+    if(JSON.stringify(L2)!==JSON.stringify(L0)){ BKAUTO=Object.assign({},BKAUTO,{liste:L2}); try{ await saveStamm('belegbkauto',BKAUTO); }catch(e){} } }
+  BV.bk=null; render();
+  toast((b.autoAn&&Z.length===1&&f.abs?'Künftige Rechnungen von '+f.abs+' für '+o.kz+' werden automatisch vorgemerkt. ':'')+(kids.length?(neuAngelegt?'Betriebskostenabrechnung '+jahr+' für '+o.kz+' angelegt und ':'In die Betriebskostenabrechnung '+jahr+' von '+o.kz+' ')+'eingetragen ('+Z.map(z=>z.ka+' '+eur(z.betrag)).join(', ')+(eT?', nur '+eT:'')+').':'Für die Betriebskostenabrechnung '+jahr+' vorgemerkt.')+(hinweis?' '+hinweis:''),hinweis?9000:6000); }
 async function bkEntfernen(){ const b=BV.bk; if(!b) return; const x=BKM.get(b.f.id); if(!x){ BV.bk=null; render(); return; }
   for(const id of [].concat(x.kids||[],x.kid?[x.kid]:[])){ try{ await abSb().from('bk_kosten').delete().eq('id',id); }catch(e){} }
-  const L=[...BKM.values()].filter(y=>y.od!==b.f.id); BKM=new Map(L.map(y=>[y.od,y])); await saveStamm('belegbk',{liste:L}); BV.bk=null; render();
+  const L=[...BKM.values()].filter(y=>y.od!==b.f.id); BKM=new Map(L.map(y=>[y.od,y])); await saveStamm('belegbk',{liste:L});
+  if(!(BKAUTO.nicht||[]).includes(b.f.id)){ BKAUTO=Object.assign({},BKAUTO,{nicht:(BKAUTO.nicht||[]).concat([b.f.id])}); try{ await saveStamm('belegbkauto',BKAUTO); }catch(e){} }
+  BV.bk=null; render();
   toast('Vormerkung entfernt'+'.',6000); }
 document.addEventListener('change',e=>{ const t=e.target; if(!BV.bk||!t) return; const b=BV.bk;
   if(t.id==='bk-obj'){ const o=objekte.find(x=>x.kz.toLowerCase()===String(t.value).trim().toLowerCase()); if(o&&o.kz!==b.obj){ bkMerken(); b.obj=o.kz; b.wahl=[]; render(); bkEinheitenLaden(b); } return; }
   if(t.dataset&&t.dataset.bkein!=null){ bkMerken(); const id=t.dataset.bkein; if(!id) b.wahl=[]; else { b.wahl=b.wahl.filter(x=>x!==id); if(t.checked) b.wahl.push(id); } render(); } });
-function bkMerken(){ const b=BV.bk; if(!b) return; for(const [k,id] of [['jahr','bk-jahr'],['von','bk-von'],['bis','bk-bis']]){ const el=$(id); if(el) b[k]=el.value; } b.zeilen.forEach((z,ix)=>{ const a=$('bk-ka-'+ix), c=$('bk-betrag-'+ix); if(a) z.ka=a.value; if(c) z.betrag=c.value; }); }
+function bkMerken(){ const b=BV.bk; if(!b) return; for(const [k,id] of [['jahr','bk-jahr'],['von','bk-von'],['bis','bk-bis'],['nr','bk-nr']]){ const el=$(id); if(el) b[k]=el.value; } { const el=$('bk-auto'); if(el) b.autoAn=el.checked; } b.zeilen.forEach((z,ix)=>{ const a=$('bk-ka-'+ix), c=$('bk-betrag-'+ix); if(a) z.ka=a.value; if(c) z.betrag=c.value; }); }
 document.addEventListener('click',e=>{ const t=e.target.closest('[data-bvbk],[data-bkzu],button[data-bksave],button[data-bkweg],button[data-bkzneu],button[data-bkzweg]'); if(!t) return; const d=t.dataset;
   if(d.bkzneu&&BV.bk){ bkMerken(); BV.bk.zeilen.push({ka:'',betrag:''}); render(); setTimeout(()=>{ const el=$('bk-ka-'+(BV.bk.zeilen.length-1)); if(el) el.focus(); },30); return; }
   if(d.bkzweg!=null&&BV.bk){ bkMerken(); BV.bk.zeilen.splice(+d.bkzweg,1); render(); return; }
@@ -2750,7 +2782,7 @@ function render(){
   $('ylabel').textContent=year;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   if(!ready){ $('view').innerHTML='<div class="loading">'+(dbState==='none'?'Bitte im Wohntraum OS einloggen.':'Lade Daten …')+'</div>'; return; }
-  kostenPlanen();
+  kostenPlanen(); bkAutoPlanen();
   const f=document.activeElement, fid=f&&f.id, fv=fid?f.value:null, ss=f&&f.selectionStart;
   const keep=f&&f.id==='u-q'?f:null;
   const lsEl=$('list'), lsTop=lsEl?lsEl.scrollTop:0;
@@ -3105,6 +3137,7 @@ render();
   db.doc('stamm/belegoffen').onSnapshot(s=>{ BOFF=(s.exists?clone(s.data()).map:null)||{}; softRender(); },()=>{});
   db.doc('stamm/belegbezahlt').onSnapshot(s=>{ const L=(s.exists?clone(s.data()).liste:null)||[]; MANB=new Map(L.map(x=>[x.od,x])); softRender(); },()=>{});
   db.doc('stamm/belegvorschlagweg').onSnapshot(s=>{ const L=(s.exists?clone(s.data()).liste:null)||[]; VWEG=new Set(L.map(x=>x.od+'#'+x.it)); softRender(); },()=>{});
+  db.doc('stamm/belegbkauto').onSnapshot(s=>{ const d=s.exists?clone(s.data()):{}; BKAUTO={liste:d.liste||[],nicht:d.nicht||[]}; bkAutoPlanen(); },()=>{});
   db.doc('stamm/belegbk').onSnapshot(s=>{ const L=(s.exists?clone(s.data()).liste:null)||[]; BKM=new Map(L.map(x=>[x.od,x])); softRender(); },()=>{});
   db.doc('stamm/bbzuordnung').onSnapshot(s=>{ BB.map=(s.exists?clone(s.data()).map:null)||{}; BB.erg=null; softRender(); },()=>{});
   db.doc('stamm/belegentfernt').onSnapshot(s=>{ const L=(s.exists?clone(s.data()).liste:null)||[]; ENT=new Map(L.map(x=>[x.od,x])); softRender(); },()=>{});
