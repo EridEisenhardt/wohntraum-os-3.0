@@ -316,10 +316,60 @@ async function ebDownload(art){ const P=ebPeriode()||{FA:[],Z:[]}, z=zeitraum(),
   doc.autoTable({startY:27,head:[kopf],body:zeilen.map(r=>r.map(fm)),foot:[fuss.map((v,i)=>zahlSp.includes(i)?{content:fm(v,i),styles:{halign:'right'}}:v)],styles:{fontSize:8,cellPadding:1.5},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:cs,showFoot:'lastPage'});
   doc.save(datei+'.pdf'); }
 const r2x=v=>Math.round(v*100)/100;
+/* ---------- Kachel Offene Posten: Stand aus den Mieterkonten (ohne Kaution); bei Gesellschaften ohne Mieter die offenen Rechnungen ---------- */
+let OPD=null, OPL=false, OPLISTE='';
+async function opLaden(){ if(OPD||OPL) return; OPL=true; const {data,error}=await sb.from('os_docs').select('data').eq('app','ob').eq('pfad','offene-posten/mieterkonten').maybeSingle(); OPL=false;
+  OPD=error?{fehler:error.message,op:[]}:((data&&data.data)||{op:[]}); render(); }
+function opZeilen(){ if(!OPD) return null; const og=Object.fromEntries(OBJ.map(o=>[o.kz,o.gesellschaft]));
+  return (OPD.op||[]).filter(r=>og[r.obj]===F.ges&&(!F.ber||(F.ber!=='__allg'&&r.obj===F.ber))).sort((a,b)=>natur(a.obj,b.obj)||natur(a.einheit,b.einheit)); }
+function opRechnungen(){ const R=ebRechnen(); if(!R) return null; const obj=F.ber&&F.ber!=='__allg'?F.ber:'';
+  return R.FA.filter(f=>f.offen>0.005&&f.d<=HEUTE&&(!obj||f.r.objekt===obj)); }
+const opSeit=d=>{ if(!d) return ''; const t=Math.floor((Date.parse(HEUTE)-Date.parse(d))/864e5); return dmy(d)+(t>0?' ('+t+' Tage)':''); };
+function opKachel(){ const zahl=(v,cls)=>'<div class="z'+(v==null?'':' da')+(cls?' '+cls:'')+'">'+(v==null?'lädt …':eur(v))+'</div>';
+  if(ERL_BUCH[F.ges]){ const L=opRechnungen(); const s=L?L.reduce((a,f)=>a+f.offen,0):null, ue=L?L.filter(f=>Date.parse(f.d)<Date.parse(HEUTE)-14*864e5).reduce((a,f)=>a+f.offen,0):null;
+    let h='<div class="werte"><button class="wert btn'+(OPLISTE?' on':'')+'" data-op="alle"><div class="l">Offene Rechnungen · Liste</div>'+zahl(s,s>0.005?'neg':'')+'</button><div class="wert"><div class="l">davon älter als 14 Tage</div>'+zahl(ue,ue>0.005?'neg':'')+'</div></div>';
+    if(L&&OPLISTE) h+='<div class="liste"><div class="kopfz"><b>Offene Rechnungen</b><span class="quelle">'+L.length+' Rechnungen</span><span class="r"><button class="b" data-opdl="pdf">PDF</button><button class="b" data-opdl="xlsx">Excel</button></span></div>'
+      +'<div class="scroll"><table><thead><tr><th>Fällig</th><th>Kunde</th><th>Objekt</th><th>Rechnung</th><th class="n">Betrag</th><th class="n">offen</th></tr></thead><tbody>'
+      +L.map(f=>'<tr><td>'+esc(opSeit(f.d))+'</td><td>'+esc(f.r.kunde)+'</td><td>'+esc(f.r.objekt||'')+'</td><td>'+esc(f.txt)+'</td><td class="n">'+eur(f.b)+'</td><td class="n neg">'+eur(f.offen)+'</td></tr>').join('')
+      +'<tr class="sum"><td colspan="5">Summe</td><td class="n">'+eur(s)+'</td></tr></tbody></table></div></div>';
+    return h+'<div class="quelle">Quelle: die Rechnungen von '+esc(F.ges)+' (Kachel Erlöse) und die zugeordneten Zahlungen im Jahr '+esc(F.jahr)+'. Stand heute, der Monatsfilter gilt hier nicht.</div>'; }
+  const L=opZeilen(); const sum=f=>L?L.filter(f).reduce((a,r)=>a+r.saldo,0):null; const s=sum(()=>true), lf=sum(r=>r.laufend), au=sum(r=>!r.laufend), ue=L?L.reduce((a,r)=>a+r.ueber,0):null;
+  const knopf=(k,l,v)=>'<button class="wert btn'+(OPLISTE===k?' on':'')+'" data-op="'+k+'"><div class="l">'+l+' · Liste</div>'+zahl(v,v>0.005?'neg':'')+'</button>';
+  let h='<div class="werte">'+knopf('alle','Rückstand',s)+knopf('laufend','davon laufende Mieter',lf)+knopf('aus','davon ausgezogene',au)+'<div class="wert"><div class="l">davon überfällig</div>'+zahl(ue,ue>0.005?'neg':'')+'</div></div>';
+  if(OPD&&OPD.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(OPD.fehler)+'</div>';
+  if(OPD&&!OPD.stand&&!OPD.fehler) h+='<div class="quelle neg">Noch keine Daten: bitte einmal die Seite Mieterkonten öffnen.</div>';
+  if(OPD&&OPD.stand) h+='<div class="quelle" style="margin-bottom:8px">Stand der Mieterkonten: '+esc(new Date(OPD.stand).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))+' Uhr</div>';
+  if(L&&OPLISTE){ const Z=opListe(); h+='<div class="liste"><div class="kopfz"><b>Offene Posten'+(OPLISTE==='laufend'?' – laufende Mieter':OPLISTE==='aus'?' – ausgezogene Mieter':'')+'</b><span class="quelle">'+Z.length+' Mietverhältnisse</span><span class="r"><button class="b" data-opdl="pdf">PDF</button><button class="b" data-opdl="xlsx">Excel</button></span></div>'
+    +'<div class="scroll"><table><thead><tr><th>Objekt</th><th>Einheit</th><th>Mieter</th><th>Mietzeitraum</th><th class="n">Rückstand</th><th class="n">überfällig</th><th>offen seit</th><th>Mahnstand</th></tr></thead><tbody>'
+    +Z.map(r=>'<tr><td>'+esc(r.obj)+'</td><td>'+esc(r.einheit||'')+'</td><td>'+esc(r.mieter||'')+'</td><td>'+esc(mvZeit({mv_von:r.von,mv_bis:r.bis}))+'</td><td class="n neg">'+eur(r.saldo)+'</td><td class="n">'+eur(r.ueber)+'</td><td>'+esc(opSeit(r.seit))+'</td><td>'+esc(opMahn(r))+'</td></tr>').join('')
+    +'<tr class="sum"><td colspan="4">Summe</td><td class="n">'+eur(Z.reduce((a,r)=>a+r.saldo,0))+'</td><td class="n">'+eur(Z.reduce((a,r)=>a+r.ueber,0))+'</td><td colspan="2"></td></tr></tbody></table></div></div>'; }
+  return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS, aktueller Stand ohne Kaution. Rückstand = Saldo des Mieterkontos, überfällig = Posten, die länger als fünf Tage fällig sind. Der Monatsfilter gilt hier nicht.</div>'; }
+function opListe(){ const L=opZeilen()||[]; return L.filter(r=>OPLISTE==='laufend'?r.laufend:OPLISTE==='aus'?!r.laufend:true); }
+const opMahn=r=>[r.mahn?r.mahn.stufe+(r.mahn.d?' vom '+dmy(r.mahn.d):''):'',r.raten?'Ratenzahlung':'',r.sperre?'Mahnsperre':''].filter(Boolean).join(' · ');
+async function opDownload(art){ const z=HEUTE; let titel, kopf, zeilen, fuss, breit, zahlSp;
+  if(ERL_BUCH[F.ges]){ const L=opRechnungen()||[]; titel='Offene Rechnungen '+gesText(F.ges); kopf=['Fällig','Kunde','Objekt','Rechnung','Betrag','offen']; zahlSp=[4,5];
+    zeilen=L.map(f=>[dmy(f.d),f.r.kunde,f.r.objekt||'',f.txt,r2x(f.b),r2x(f.offen)]); fuss=['Summe','','','','',r2x(L.reduce((a,f)=>a+f.offen,0))]; breit=[{wch:11},{wch:28},{wch:8},{wch:40},{wch:12},{wch:12}]; }
+  else { const L=opListe(); titel='Offene Posten '+gesText(F.ges)+(F.ber&&F.ber!=='__allg'?' '+F.ber:'')+(OPLISTE==='laufend'?' – laufende Mieter':OPLISTE==='aus'?' – ausgezogene Mieter':''); kopf=['Objekt','Einheit','Mieter','Mietzeitraum','Rückstand','überfällig','offen seit','Mahnstand']; zahlSp=[4,5];
+    zeilen=L.map(r=>[r.obj,r.einheit||'',r.mieter||'',mvZeit({mv_von:r.von,mv_bis:r.bis}),r2x(r.saldo),r2x(r.ueber),opSeit(r.seit),opMahn(r)]); fuss=['Summe','','','',r2x(L.reduce((a,r)=>a+r.saldo,0)),r2x(L.reduce((a,r)=>a+r.ueber,0)),'',''];
+    breit=[{wch:8},{wch:12},{wch:30},{wch:24},{wch:12},{wch:12},{wch:20},{wch:30}]; }
+  const datei=('Offene_Posten_'+F.ges+(F.ber&&F.ber!=='__allg'?'_'+F.ber:'')+(OPLISTE==='laufend'?'_laufend':OPLISTE==='aus'?'_ausgezogen':'')+'_'+z).replace(/[^\w.\-]+/g,'_');
+  if(art==='xlsx'){ await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    const aoa=[[titel],['Stand '+dmy(z)+' · ohne Kaution'],[],kopf].concat(zeilen).concat([fuss]); const ws=XLSX.utils.aoa_to_sheet(aoa); ws['!cols']=breit;
+    for(let i=4;i<aoa.length;i++) for(const c of zahlSp){ const a=XLSX.utils.encode_cell({r:i,c}); if(ws[a]) ws[a].z='#,##0.00 "€"'; }
+    const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Offene Posten'); XLSX.writeFile(wb,datei+'.xlsx'); return; }
+  await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  const fm=(v,i)=>zahlSp.includes(i)?eur(v):v; const cs={}; zahlSp.forEach(i=>cs[i]={halign:'right'});
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:kopf.length>6?'landscape':'portrait'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text('Stand '+dmy(z)+' · ohne Kaution',14,22);
+  doc.autoTable({startY:27,head:[kopf],body:zeilen.map(r=>r.map(fm)),foot:[fuss.map((v,i)=>zahlSp.includes(i)?{content:fm(v,i),styles:{halign:'right'}}:v)],styles:{fontSize:8,cellPadding:1.5},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:cs,showFoot:'lastPage'});
+  doc.save(datei+'.pdf'); }
+document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t) return;
+  if(t.dataset.op){ OPLISTE=OPLISTE===t.dataset.op?'':t.dataset.op; render(); return; }
+  if(t.dataset.opdl){ const alt=t.textContent; t.disabled=true; t.textContent='Erstellt …'; opDownload(t.dataset.opdl).catch(err=>alert('Download nicht möglich: '+(err.message||err))).finally(()=>{ t.disabled=false; t.textContent=alt; }); } });
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
-  erlLaden(); if(ERL_BUCH[F.ges]) ebLaden();
+  erlLaden(); opLaden(); if(ERL_BUCH[F.ges]) ebLaden();
   $('kacheln').innerHTML=KACHELN.map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); if(ERL_BUCH[F.ges]){ const P=ebPeriode(); return P?eur(P.ist):'–'; } return L?eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
+   :k.id==='op'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ if(ERL_BUCH[F.ges]){ const L=opRechnungen(); return L?eur(L.reduce((a,f)=>a+f.offen,0)):'–'; } const L=opZeilen(); return L?eur(L.reduce((a,r)=>a+r.saldo,0)):'–'; })()+'</span></summary><div class="in">'+opKachel()+'</div></details>'
    :'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill">folgt</span><span class="w">–</span></summary><div class="in">'
     +'<div class="werte">'+k.werte.map(w=>'<div class="wert"><div class="l">'+esc(w)+'</div><div class="z">–</div></div>').join('')+'</div>'
     +'<div class="quelle">Quelle: '+k.quelle+'</div></div></details>').join(''); }
