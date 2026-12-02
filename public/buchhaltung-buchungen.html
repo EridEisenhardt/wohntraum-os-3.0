@@ -2660,11 +2660,26 @@ function zuordText(it){ if(it.split) return 'aufgeteilt in '+it.parts.length;
   let t=kontoLabel(c.kat,c.sub,c.ka,c.obj||''); if(false&&c.obj&&c.obj!=='__ges') t=c.obj+' · '+t; if(c.obj==='__ges') t+=(c.kat==='sonst_ein'||c.kat==='verw'?' · Gesellschaft':' · ohne Objekt'); if(c.kat==='verw'&&!c.obj&&umlageSubs().has(c.sub)) t+=' · Umlage'; return t; }
 
 /* ---------- Render ---------- */
+/* Kosten je Buchung für das Objekt-Controlling (os_docs ob/kosten/<jahr>): Zuordnung wie auf dieser Seite, dazu je Gesellschaft und Monat die Zahl der Buchungen und der ungeklärten Buchungen */
+let KSN={t:null,last:''};
+function kostenPlanen(){ if(!canWrite) return; clearTimeout(KSN.t); KSN.t=setTimeout(()=>{ kostenSnapshot().catch(e=>console.warn('Kosten-Stand',e)); },5000); }
+async function kostenSnapshot(){ const S=window.osSupabase; if(!S) return; const L=items(), og=Object.fromEntries(objekte.map(o=>[o.kz,o.ges])), KAT=new Set(['bk','inst','umbau','obj_sonst','verw','darl']);
+  const z=[], st={}, kn={};
+  for(const it of L){ const kg=(it.k&&it.k.ges)||'', m=String(it.m+1).padStart(2,'0');
+    if(kg){ const o=(st[kg]=st[kg]||{}), x=o[m]=o[m]||[0,0]; x[0]++; if(it.open) x[1]++; }
+    for(const p of it.parts){ const c=p.c||{}; if(!KAT.has(c.kat)) continue; const b=Number(p.tx&&p.tx.b)||0; if(!b) continue;
+      const ges=og[c.obj]||((String(c.obj||'').match(/^(EE|WT|KiBo)-/)||[])[1])||kg;
+      if(it.kkey&&!kn[it.kkey]) kn[it.kkey]=(it.k&&it.k.name)||it.kkey;
+      z.push([it.tx.d,Math.round(b*100)/100,c.kat,c.obj||'',c.ka||'',c.sub||'',String(it.tx.n||'').slice(0,60),String(p.tx.z||it.tx.z||'').replace(/^PMNT · /,'').slice(0,90),it.kkey||'',ges,it.open?1:0]); } }
+  const sig=JSON.stringify([z,st]); if(sig===KSN.last) return;
+  const data={stand:new Date().toISOString(),jahr:year,von:(typeof ICH!=='undefined'&&ICH)||'',felder:['d','b','kat','obj','ka','sub','n','z','konto','ges','offen'],z,st,konten:kn};
+  const {error}=await S.from('os_docs').upsert({app:'ob',pfad:'kosten/'+year,data,updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); if(error) throw error; KSN.last=sig; }
 function render(){
   const ready=loaded.o&&loaded.k&&loaded.r&&loaded.e&&loaded.b;
   $('ylabel').textContent=year;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   if(!ready){ $('view').innerHTML='<div class="loading">'+(dbState==='none'?'Bitte im Wohntraum OS einloggen.':'Lade Daten …')+'</div>'; return; }
+  kostenPlanen();
   const f=document.activeElement, fid=f&&f.id, fv=fid?f.value:null, ss=f&&f.selectionStart;
   const keep=f&&f.id==='u-q'?f:null;
   const lsEl=$('list'), lsTop=lsEl?lsEl.scrollTop:0;

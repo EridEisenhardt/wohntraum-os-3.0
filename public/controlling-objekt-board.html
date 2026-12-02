@@ -395,11 +395,62 @@ function opKachel(){
   return h+'<div class="quelle">Quelle: <b>Mieterkonten</b> im OS, aktueller Stand. Mieten: Saldo des Mieterkontos ohne Kaution. Kautionen: vereinbarte, noch nicht gezahlte Kaution. Überfällig = Posten, die länger als fünf Tage fällig sind. Der Monatsfilter gilt hier nicht.</div>'; }
 document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t) return;
   if(t.dataset.op){ OPLISTE=OPLISTE===t.dataset.op?'':t.dataset.op; render(); return; } });
+/* ---------- Kachel Betriebskosten: Vorschau aus dem Plan (Monatswechsel Fixkosten), verbuchte Monate mit den Buchungen ---------- */
+let BKD={key:'',lade:false,plan:null,mon:null,ist:null,fehler:''}, BKL='';
+const BK_KA={grundsteuer:'Grundsteuer',wasser:'Frischwasser',abwasser:'Schmutzwasser',niederschlag:'Niederschlagswasser',heizung:'Heizung (Gas / Öl / Wärme)',warmwasser:'Warmwasser',aufzug:'Aufzug',strassenreinigung:'Straßenreinigung',muell:'Müllgebühren',reinigung:'Gebäudereinigung',garten:'Gartenpflege',allgstrom:'Allgemeinstrom',schornstein:'Schornsteinfeger',versicherung:'Versicherungen',hauswart:'Hausmeister',kabel:'Kabel / Antenne',internet:'Internet / Telefon',waesche:'Wäschepflege',sonstige_bk:'Sonstige Betriebskosten',bk_nu:'nicht umlagefähig'};
+const MON_K=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
+async function bkLaden(){ const j=F.jahr; if(BKD.key===j||BKD.lade) return; BKD={key:j,lade:true,plan:null,mon:null,ist:null,fehler:''};
+  const [p,m,k]=await Promise.all([sb.from('os_docs').select('data').eq('app','mw').eq('pfad','stamm/plan').maybeSingle(),
+    sb.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+j+'-%'),sb.from('os_docs').select('data').eq('app','ob').eq('pfad','kosten/'+j).maybeSingle()]);
+  if(BKD.key!==j) return; BKD.lade=false; const e=[p,m,k].find(x=>x.error); if(e){ BKD.fehler=e.error.message; BKD.plan=[]; BKD.mon={}; render(); return; }
+  BKD.plan=(p.data&&p.data.data&&p.data.data.rows)||[]; BKD.mon={}; for(const r of m.data||[]) BKD.mon[r.pfad.slice(7)]=r.data||{};
+  BKD.ist=(k.data&&k.data.data)||null; render(); }
+const bkBer=obj=>!F.ber||(F.ber==='__allg'?!OBJ.some(o=>o.kz===obj):obj===F.ber);
+function bkMonate(){ const z=zeitraum(), v=isoVon(z[0]).slice(0,7), b=isoVon(z[1]).slice(0,7), out=[]; for(let i=1;i<=12;i++){ const k=F.jahr+'-'+String(i).padStart(2,'0'); if(k>=v&&k<=b) out.push(k); } return out; }
+/* verbucht = Monat ist vorbei, es gibt Buchungen und keine davon ist ungeklärt */
+function bkVerbucht(k){ if(!BKD.ist||k>=HEUTE.slice(0,7)) return false; const x=((BKD.ist.st||{})[F.ges]||{})[k.slice(5)]; return !!(x&&x[0]>0&&x[1]===0); }
+function bkPlan(){ if(!BKD.plan) return null; const out=[];
+  for(let i=1;i<=12;i++){ const k=F.jahr+'-'+String(i).padStart(2,'0'), md=BKD.mon[k]||{};
+    if(md.abgeschlossen&&Array.isArray(md.snapshot)){ for(const r of md.snapshot) if(r.kat==='Betriebskosten'&&Number(r.betrag)) out.push({k,ges:r.ges,obj:r.obj,pos:r.pos,b:Number(r.betrag),extra:!!r.extra}); continue; }
+    const ov=md.betrag||{};
+    for(const r of BKD.plan){ if(r.kat!=='Betriebskosten') continue; const pv=r.plan&&r.plan[i-1]; if(pv==null||pv===0) continue; const b=ov[r.id]!=null?Number(ov[r.id]):Number(pv); if(b) out.push({k,ges:r.ges,obj:r.obj,pos:r.pos,b,rh:r.rh||''}); }
+    for(const e of md.extra||[]) if(e.kat==='Betriebskosten'&&Number(e.betrag)) out.push({k,ges:e.ges,obj:e.obj,pos:e.pos,b:Number(e.betrag),extra:true}); }
+  return out.filter(x=>x.ges===F.ges&&bkBer(x.obj)); }
+function bkIst(){ if(!BKD.ist) return null; return (BKD.ist.z||[]).map(r=>({d:r[0],b:-Number(r[1]),kat:r[2],obj:r[3],ka:r[4],n:r[6],z:r[7],konto:(BKD.ist.konten||{})[r[8]]||r[8],ges:r[9],k:String(r[0]).slice(0,7)}))
+  .filter(x=>x.kat==='bk'&&x.ka!=='weg'&&x.ges===F.ges&&bkBer(x.obj)); }
+function bkRechnen(){ const P=bkPlan(); if(!P) return null; const I=bkIst()||[], M=bkMonate(), V=M.filter(bkVerbucht), mS=new Set(M), vS=new Set(V);
+  const Pm=P.filter(x=>mS.has(x.k)), Iv=I.filter(x=>vS.has(x.k)), Po=Pm.filter(x=>!vS.has(x.k)), Pv=Pm.filter(x=>vS.has(x.k)), su=L=>L.reduce((a,x)=>a+x.b,0);
+  return {M,V,Pm,Iv,Po,Pv,plan:su(Pm),ist:su(Iv),vor:su(Po),planV:su(Pv),aktuell:su(Iv)+su(Po)}; }
+const bkMonTxt=L=>{ if(!L.length) return 'keine'; const n=L.map(k=>Number(k.slice(5))-1); let out=[], a=n[0], b=n[0]; for(let i=1;i<=n.length;i++){ if(n[i]===b+1){ b=n[i]; continue; } out.push(a===b?MON_K[a]:MON_K[a]+'–'+MON_K[b]); a=b=n[i]; } return out.join(', '); };
+function bkKachel(){ const R=bkRechnen(); const knopf=(k,l,v,cls)=>'<button class="wert btn'+(BKL===k?' on':'')+'" data-bkl="'+k+'"><div class="l">'+l+' · Liste</div>'+opZahl(v,cls)+'</button>';
+  const diff=R?R.ist-R.planV:null;
+  let h='<div class="werte">'+knopf('akt','Aktuell (Ist + Vorschau)',R&&R.aktuell)+knopf('ist','Ist (verbuchte Monate)',R&&R.ist)+knopf('plan','Plan (Vorschau)',R&&R.plan)
+    +'<div class="wert"><div class="l">Abweichung Ist – Plan (verbuchte Monate)</div>'+opZahl(diff,diff>0.005?'neg':diff<-0.005?'pos':'')+'</div></div>';
+  if(BKD.fehler) h+='<div class="quelle neg">Daten konnten nicht geladen werden: '+esc(BKD.fehler)+'</div>';
+  if(R){ const st=(BKD.ist&&(BKD.ist.st||{})[F.ges])||{}, offen=R.M.filter(k=>!R.V.includes(k)), ung=offen.filter(k=>st[k.slice(5)]&&st[k.slice(5)][1]>0);
+    h+='<div class="quelle" style="margin-bottom:8px">Verbucht (Ist aus den Buchungen): <b>'+esc(bkMonTxt(R.V))+'</b> · Vorschau aus dem Plan: <b>'+esc(bkMonTxt(offen))+'</b>'
+      +(ung.length?' · noch ungeklärte Buchungen: '+esc(ung.map(k=>MON_K[Number(k.slice(5))-1]+' '+st[k.slice(5)][1]).join(', ')):'')
+      +(BKD.ist?' · Stand der Buchungen '+esc(new Date(BKD.ist.stand).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))+' Uhr':'')+'</div>';
+    if(!BKD.ist) h+='<div class="quelle neg" style="margin-bottom:8px">Noch keine Buchungsdaten für '+esc(F.jahr)+': bitte einmal die Seite Buchungen öffnen (Jahr '+esc(F.jahr)+'). Bis dahin zeigt die Kachel nur den Plan.</div>'; }
+  const zr=zeitraum(), ber=F.ber&&F.ber!=='__allg'?F.ber:F.ber==='__allg'?'Allgemein':'', unter='Zeitraum '+zr[0]+' bis '+zr[1]+' · Stand '+dmy(HEUTE), dn=F.ges+(ber?'_'+ber:'')+'_'+isoVon(zr[0])+'_bis_'+isoVon(zr[1]), dt=' '+gesText(F.ges)+(ber?' '+ber:'');
+  if(R&&BKL==='plan'){ const G={}; for(const x of R.Pm){ const id=x.obj+'|'+x.pos+'|'+(x.extra?1:0); const g=G[id]=G[id]||{obj:x.obj,pos:x.pos,art:x.extra?'einmalig':(x.rh||'laufend'),ms:[],b:0}; g.ms.push(x.k); g.b+=x.b; }
+    h+=tbHtml({key:'bk-plan',titel:'Plan Betriebskosten je Position',dtitel:'Plan Betriebskosten'+dt,unter:unter+' · Quelle Monatswechsel Fixkosten',datei:'Betriebskosten_Plan_'+dn,blatt:'Plan',einheit:'Positionen',
+      kopf:['Objekt','Position','Art','fällig in','Plan'],zahl:[4],sum:[4],zeilen:Object.values(G).sort((a,b)=>natur(a.obj,b.obj)||natur(a.pos,b.pos)).map(g=>[g.obj,g.pos,g.art,bkMonTxt([...new Set(g.ms)].sort()),r2x(g.b)])}); }
+  if(R&&BKL==='ist') h+=tbHtml({key:'bk-ist',titel:'Gebuchte Betriebskosten',dtitel:'Gebuchte Betriebskosten'+dt,unter:unter+' · nur verbuchte Monate ('+bkMonTxt(R.V)+') · Quelle Buchungen',datei:'Betriebskosten_Ist_'+dn,blatt:'Ist',einheit:'Buchungen',
+      kopf:['Datum','Objekt','Kostenart','Empfänger','Verwendungszweck','Konto','Betrag'],zahl:[6],sum:[6],zeilen:R.Iv.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[{v:x.d,t:dmy(x.d)},x.obj,BK_KA[x.ka]||'ohne Kostenart',x.n,x.z,x.konto,r2x(x.b)])});
+  if(R&&BKL==='akt'){ const G={}, g=o=>G[o]=G[o]||{obj:o,ist:0,vor:0,planV:0};
+    for(const x of R.Iv) g(x.obj).ist+=x.b; for(const x of R.Po) g(x.obj).vor+=x.b; for(const x of R.Pv) g(x.obj).planV+=x.b;
+    h+=tbHtml({key:'bk-akt',titel:'Betriebskosten je Objekt',dtitel:'Betriebskosten aktuell'+dt,unter:unter+' · Ist: '+bkMonTxt(R.V)+' · Vorschau: '+bkMonTxt(R.M.filter(k=>!R.V.includes(k))),datei:'Betriebskosten_aktuell_'+dn,blatt:'Aktuell',einheit:'Objekte',
+      kopf:['Objekt','Ist (verbuchte Monate)','Plan dieser Monate','Abweichung','Vorschau (offene Monate)','Zusammen'],zahl:[1,2,3,4,5],sum:[1,2,3,4,5],neg:[3],
+      zeilen:Object.values(G).sort((a,b)=>natur(a.obj,b.obj)).map(x=>[x.obj,r2x(x.ist),r2x(x.planV),r2x(x.ist-x.planV),r2x(x.vor),r2x(x.ist+x.vor)])}); }
+  return h+'<div class="quelle">Plan: Positionen der Kategorie Betriebskosten aus <b>Monatswechsel Fixkosten</b> mit den Beträgen des jeweiligen Monats, dazu Einmalzahlungen wie Nachzahlungen. Ist: Buchungen mit Kategorie Betriebskosten aus <b>Buchungen</b>, ohne Hausgeld (WEG). Ein Monat zählt als verbucht, wenn er vorbei ist und alle Buchungen der Gesellschaft geklärt sind – dann ersetzen die Buchungen den Plan.</div>'; }
+document.addEventListener('click',e=>{ const t=e.target.closest('button[data-bkl]'); if(!t) return; BKL=BKL===t.dataset.bkl?'':t.dataset.bkl; render(); });
 function render(){ const z=zeitraum(), ber=!F.ber?'alle Objekte und Allgemein':F.ber==='__allg'?'Allgemein':F.ber;
   $('auswahl').textContent=gesText(F.ges)+' · '+ber+' · '+z[0]+' bis '+z[1];
-  erlLaden(); opLaden(); if(ERL_BUCH[F.ges]) ebLaden();
+  erlLaden(); opLaden(); bkLaden(); if(ERL_BUCH[F.ges]) ebLaden();
   $('kacheln').innerHTML=KACHELN.map(k=>k.id==='erloese'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const L=erlZeilen(); if(ERL_BUCH[F.ges]){ const P=ebPeriode(); return P?eur(P.ist):'–'; } return L?eur(L.reduce((a,r)=>a+Number(r.ist),0)):'–'; })()+'</span></summary><div class="in">'+erlKachel(k)+'</div></details>'
    :k.id==='op'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ if(ERL_BUCH[F.ges]){ const L=opRechnungen(); return L?eur(L.reduce((a,f)=>a+f.offen,0)):'–'; } const m=opSumme('miete'), k=opSumme('kaution'); return m==null?'–':'Mieten '+eur(m)+' · Kautionen '+eur(k); })()+'</span></summary><div class="in">'+opKachel()+'</div></details>'
+   :k.id==='bk'?'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill ok">Daten</span><span class="w">'+(()=>{ const R=bkRechnen(); return R?eur(R.aktuell):'–'; })()+'</span></summary><div class="in">'+bkKachel()+'</div></details>'
    :'<details class="kachel"'+(OFFEN[k.id]!==false?' open':'')+' data-k="'+k.id+'"><summary><b>'+esc(k.name)+'</b><span class="pill">folgt</span><span class="w">–</span></summary><div class="in">'
     +'<div class="werte">'+k.werte.map(w=>'<div class="wert"><div class="l">'+esc(w)+'</div><div class="z">–</div></div>').join('')+'</div>'
     +'<div class="quelle">Quelle: '+k.quelle+'</div></div></details>').join(''); }
