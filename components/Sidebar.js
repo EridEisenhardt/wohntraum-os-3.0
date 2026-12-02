@@ -78,6 +78,7 @@ export const NAV = [
     { href: '/hausverwaltung/uebergaben', icon: 'ti-clipboard-check', label: 'Übergabeprotokolle', perm: '/hausverwaltung/objekte' },
     { href: '/hausverwaltung/zaehler', icon: 'ti-gauge', label: 'Zähler', perm: '/hausverwaltung/objekte' },
     { href: '/hausverwaltung/oellieferung', icon: 'ti-droplet', label: 'Öllieferung', perm: '/hausverwaltung/objekte' },
+    { href: '/hausverwaltung/umbau', icon: 'ti-hammer', label: 'Umbau & Sanierung', perm: '/hausverwaltung/objekte' },
   ] },
   { type: 'group', key: 'v-mahnwesen', icon: 'ti-cash-off', label: 'Mahnwesen & Forderungen', mod: 'verwalto', items: [
     { href: '/hausverwaltung/offene-mieten', icon: 'ti-cash-off', label: 'Offene Mieten' },
@@ -134,6 +135,7 @@ export const NAV = [
     { href: '/hausverwaltung/vertraege', icon: 'ti-file-certificate', label: 'Verträge' },
     { href: '/hausverwaltung/mieterkonten', icon: 'ti-users', label: 'Mieterkonten' },
     { href: '/hausverwaltung/leerstand', icon: 'ti-key', label: 'Leerstand' },
+    { href: '/hausverwaltung/umbau', icon: 'ti-hammer', label: 'Umbau & Sanierung', perm: '/hausverwaltung/objekte' },
     { href: '/hausverwaltung/rangliste', icon: 'ti-trophy', label: 'Rangliste Objekte' },
     { href: '/hausverwaltung/offene-mieten', icon: 'ti-cash-off', label: 'Offene Mieten' },
     { href: '/portfolio', icon: 'ti-chart-dots-3', label: 'Portfolio (Faktor · Cashflow)' },
