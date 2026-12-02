@@ -45,6 +45,9 @@ a.lnk{color:var(--accent);text-decoration:none;cursor:pointer}a.lnk:hover{text-d
 .fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px 14px}.fgrid .breit{grid-column:1/-1}.fgrid label.fl{min-width:0}
 .drop2{border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--muted);cursor:pointer;margin-bottom:6px}.drop2:hover{border-color:var(--accent)}
 .leer{color:var(--muted);padding:20px;text-align:center}
+.liste{margin:4px 0 8px;border:1px solid var(--line);border-radius:10px;padding:10px 12px}.liste .kopfz{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}.liste .kopfz b{font-size:14px}.liste .kopfz .r{margin-left:auto;display:flex;gap:6px}.quelle{font-size:12.5px;color:var(--muted)}
+.tbf{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--muted);margin-bottom:6px}.tbf.leer{font-size:11.5px;padding:0;text-align:left}
+table.tb th.s{cursor:pointer;user-select:none}table.tb th.s:hover,table.tb th.an{color:var(--accent)}table.tb td.fz{cursor:pointer}table.tb td.fz:hover{text-decoration:underline;text-decoration-color:var(--accent)}
 @media (max-width:700px){.wrap{padding:12px}label.fl{min-width:100%}.filter .r{margin-left:0}}
 </style></head><body>
 <div class="wrap">
@@ -93,6 +96,49 @@ async function laden(){
   $('f-obj').value=F.obj?objText(OBJ.find(x=>x.kz===F.obj)||{kz:F.obj}):''; $('f-st').value=F.st;
   render(); }
 
+const r2x=v=>Math.round(v*100)/100;
+function ladeSkript(src){ return new Promise((res,rej)=>{ if(document.querySelector('script[src="'+src+'"]')) return res(); const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Bibliothek nicht ladbar')); document.head.appendChild(s); }); }
+/* ---------- Listen: Klick auf eine Spaltenüberschrift sortiert, Klick auf einen Wert filtert die Liste danach ---------- */
+const TB={}, TBDEF={};
+const tbT=(def,c,v)=>v&&typeof v==='object'?(v.t!=null?String(v.t):''):(def.zahl||[]).includes(c)?eur(v):String(v==null?'':v);
+const tbV=v=>v&&typeof v==='object'?(v.v!=null?v.v:v.t):v;
+function tbZeilen(def){ const st=TB[def.key]||{f:{}}; let Z=def.zeilen.filter(r=>Object.keys(st.f).every(c=>tbT(def,+c,r[c])===st.f[c]));
+  if(st.s!=null){ const c=st.s, d=st.dir; Z=Z.slice().sort((a,b)=>{ const x=tbV(a[c]), y=tbV(b[c]); return (typeof x==='number'&&typeof y==='number'?x-y:natur(x,y))*d; }); }
+  return Z; }
+const tbSum=(Z,c)=>Z.reduce((a,r)=>a+(Number(tbV(r[c]))||0),0);
+function tbHtml(def){ TBDEF[def.key]=def; const st=TB[def.key]=TB[def.key]||{f:{}}; const Z=tbZeilen(def), zs=def.zahl||[], su=def.sum||[], ng=def.neg||[], ak=def.akt, fk=Object.keys(st.f);
+  let h='<div class="liste"><div class="kopfz"><b>'+esc(def.titel)+'</b><span class="quelle">'+Z.length+(fk.length?' von '+def.zeilen.length:'')+' '+esc(def.einheit||'Einträge')+'</span><span class="r">'+(def.extra||'')+'<button class="b" data-tbdl="'+def.key+'|pdf">PDF</button><button class="b" data-tbdl="'+def.key+'|xlsx">Excel</button></span></div>';
+  h+=fk.length?'<div class="tbf">Gefiltert nach: '+fk.map(c=>'<button class="b" data-tbx="'+def.key+'|'+c+'">'+esc(def.kopf[c])+' = '+esc(st.f[c]||'leer')+' · aufheben</button>').join('')+(fk.length>1?'<button class="b" data-tbx="'+def.key+'|*">alle Filter aufheben</button>':'')+'</div>'
+    :'<div class="tbf leer">Spaltenüberschrift anklicken = sortieren, Wert anklicken = Liste danach filtern.</div>';
+  h+='<div class="scroll"><table class="tb"><thead><tr>'+def.kopf.map((k,c)=>c===ak?'<th></th>':'<th class="s'+(zs.includes(c)?' n':'')+(st.s===c?' an':'')+'" data-tbs="'+def.key+'|'+c+'">'+esc(k)+(st.s===c?(st.dir>0?' auf':' ab'):'')+'</th>').join('')+'</tr></thead><tbody>';
+  h+=Z.map(r=>'<tr>'+r.map((v,c)=>{ if(c===ak) return '<td class="n">'+((v&&v.h)||'')+'</td>'; const cl=(zs.includes(c)?'n ':'')+(ng.includes(c)&&Number(tbV(v))>0.005?'neg ':'');
+    return '<td class="'+cl+'fz" data-tbf="'+def.key+'|'+c+'">'+esc(tbT(def,c,v))+'</td>'; }).join('')+'</tr>').join('');
+  if(!Z.length) h+='<tr><td colspan="'+def.kopf.length+'" class="quelle">Keine Einträge'+(fk.length?' für diesen Filter':'')+'.</td></tr>';
+  if(su.length){ const a=Math.min(...su); h+='<tr class="sum"><td colspan="'+a+'">Summe</td>'+def.kopf.slice(a).map((k,i)=>su.includes(a+i)?'<td class="n">'+eur(tbSum(Z,a+i))+'</td>':'<td></td>').join('')+'</tr>'; }
+  return h+'</tbody></table></div></div>'; }
+async function tbDownload(key,art){ const def=TBDEF[key]; if(!def) return; const st=TB[key]||{f:{}}, fk=Object.keys(st.f), zs=def.zahl||[], su=def.sum||[];
+  const cols=def.kopf.map((k,c)=>c).filter(c=>c!==def.akt), Z=tbZeilen(def), kopf=cols.map(c=>def.kopf[c]);
+  const zeilen=Z.map(r=>cols.map(c=>zs.includes(c)?r2x(Number(tbV(r[c]))||0):tbT(def,c,r[c])));
+  const fuss=su.length?cols.map((c,i)=>su.includes(c)?r2x(tbSum(Z,c)):i===0?'Summe':''):null, zi=cols.map((c,i)=>zs.includes(c)?i:-1).filter(i=>i>=0);
+  const unter=[def.unter||'',fk.length?'Filter: '+fk.map(c=>def.kopf[c]+' = '+(st.f[c]||'leer')).join(', '):''].filter(Boolean).join(' · ');
+  const titel=def.dtitel||def.titel, datei=(def.datei+(fk.length?'_gefiltert':'')+'_Stand_'+HEUTE).replace(/[^\w.\-]+/g,'_');
+  if(art==='xlsx'){ await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    const aoa=[[titel],[unter],[],kopf].concat(zeilen).concat(fuss?[fuss]:[]); const ws=XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols']=kopf.map((k,i)=>({wch:Math.min(45,Math.max(8,k.length+2,...zeilen.map(r=>String(r[i]).length+(zi.includes(i)?5:1))))}));
+    for(let i=4;i<aoa.length;i++) for(const c of zi){ const a=XLSX.utils.encode_cell({r:i,c}); if(ws[a]) ws[a].z='#,##0.00 "€"'; }
+    const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,String(def.blatt||'Liste').slice(0,31)); XLSX.writeFile(wb,datei+'.xlsx'); return; }
+  await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await ladeSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  const fm=(v,i)=>zi.includes(i)?eur(v):v; const cs={}; zi.forEach(i=>cs[i]={halign:'right'});
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:kopf.length>6?'landscape':'portrait'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text(unter,14,22);
+  doc.autoTable({startY:27,head:[kopf],body:zeilen.map(r=>r.map(fm)),foot:fuss?[fuss.map((v,i)=>zi.includes(i)?{content:fm(v,i),styles:{halign:'right'}}:v)]:undefined,styles:{fontSize:8,cellPadding:1.5},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:cs,showFoot:'lastPage'});
+  doc.save(datei+'.pdf'); }
+document.addEventListener('click',e=>{
+  const th=e.target.closest('th[data-tbs]'); if(th){ const [k,c]=th.dataset.tbs.split('|'), st=TB[k], n=+c; if(st.s===n){ if(st.dir>0) st.dir=-1; else st.s=null; } else { st.s=n; st.dir=1; } render(); return; }
+  const td=e.target.closest('td[data-tbf]'); if(td){ const [k,c]=td.dataset.tbf.split('|'), st=TB[k], v=td.textContent; if(st.f[c]===v) delete st.f[c]; else st.f[c]=v; render(); return; }
+  const b=e.target.closest('button'); if(!b) return;
+  if(b.dataset.tbx){ const [k,c]=b.dataset.tbx.split('|'); if(c==='*') TB[k].f={}; else delete TB[k].f[c]; render(); return; }
+  if(b.dataset.tbdl){ const [k,a]=b.dataset.tbdl.split('|'), alt=b.textContent; b.disabled=true; b.textContent='Erstellt …'; tbDownload(k,a).catch(err=>alert('Download nicht möglich: '+(err.message||err))).finally(()=>{ b.disabled=false; b.textContent=alt; }); } });
+
 /* Zuordnung der Zahlungen: von Hand gewählt, sonst über Objekt (und Einheit) zum laufenden Umbau */
 function zuordnen(){ const Z={}, unklar=[], ohne=[];
   for(const p of KO){ const fest=U.zu[p.key]; if(fest){ if(fest!=='__keiner') (Z[fest]=Z[fest]||[]).push(p); continue; }
@@ -126,13 +172,15 @@ function render(){
     k+='<div class="werte"><div class="wert"><div class="l">Geplante Kosten</div><div class="z">'+eur(R.plan)+'</div></div><div class="wert"><div class="l">Rechnungen gesamt</div><div class="z">'+eur(R.rg)+'</div></div><div class="wert"><div class="l">Rechnungen bezahlt</div><div class="z">'+eur(R.bez)+'</div></div><div class="wert"><div class="l">Rechnungen offen</div><div class="z'+(R.of>0.005?' neg':'')+'">'+eur(R.of)+'</div></div><div class="wert"><div class="l">Rest Budget</div><div class="z'+(R.rest<0?' neg':' pos')+'">'+eur(R.rest)+'</div></div></div>';
     k+='<div class="bar" title="bezahlt und offen im Verhältnis zu den geplanten Kosten"><i class="bz" style="width:'+pB.toFixed(1)+'%"></i><i class="of" style="width:'+pO.toFixed(1)+'%"></i></div>';
     k+='<div class="sub" style="margin-bottom:8px">Kostenstelle '+esc(u.nr)+' · Beginn '+esc(dmy(u.beginn))+(u.ende?' · abgeschlossen '+esc(dmy(u.ende)):'')+(u.notiz?' · '+esc(u.notiz):'')+'</div>';
-    const Z2=[].concat(R.P.map(p=>({d:p.d,art:'Zahlung (Buchung)',wer:p.n,txt:p.z,konto:p.konto,rg:null,za:p.b,od:''})),
-      R.R.map(r=>({d:r.datum||r.faellig,art:r.bez?'Rechnung · bezahlt'+(r.zahl?' am '+dmy(r.bez):r.wie&&/anderem/.test(r.wie)?' von anderem Konto':''):'Rechnung · offen'+(r.faellig?' (fällig '+dmy(r.faellig)+')':''),offen:!r.bez,wer:r.abs,txt:r.n+(r.extern?' · '+r.extern:''),konto:'',rg:Number(r.betrag)||0,za:null,od:r.od}))).sort((a,b)=>String(a.d).localeCompare(String(b.d)));
-    k+=Z2.length?'<div class="scroll"><table><thead><tr><th>Datum</th><th>Art</th><th>Empfänger</th><th>Text / Beleg</th><th>Konto</th><th class="n">Rechnung</th><th class="n">Zahlung</th></tr></thead><tbody>'
-      +Z2.map(x=>'<tr><td>'+dmy(x.d)+'</td><td'+(x.offen?' class="neg"':'')+'>'+esc(x.art)+'</td><td>'+esc(x.wer||'')+'</td><td>'+(x.od?'<a class="lnk" data-beleg="'+esc(x.od)+'">'+esc(x.txt)+'</a>':esc(x.txt||''))+'</td><td>'+esc(x.konto||'')+'</td><td class="n">'+(x.rg!=null?eur(x.rg):'')+'</td><td class="n">'+(x.za!=null?eur(x.za):'')+'</td></tr>').join('')
-      +'<tr class="sum"><td colspan="5">Summe Rechnungen · Summe Zahlungen aus den Buchungen</td><td class="n">'+eur(R.rg)+'</td><td class="n">'+eur(R.bank)+'</td></tr>'
-      +'<tr class="sum"><td colspan="5">davon Rechnungen offen</td><td class="n'+(R.of>0.005?' neg':'')+'">'+eur(R.of)+'</td><td></td></tr></tbody></table></div>'
-      +'<div class="sub" style="margin-top:4px">Die Zahlungen aus den Buchungen stehen zum Vergleich daneben und werden nicht zusätzlich gezählt. Rechnungen, die über ein anderes Konto oder bar bezahlt wurden, haben keine Buchung.'+(R.bank>R.rg+0.005?' Es wurde mehr gezahlt, als Rechnungen vorliegen ('+eur(R.bank-R.rg)+') – vermutlich fehlen noch Rechnungen.':'')+'</div>':'<div class="sub">Noch keine Zahlungen oder Rechnungen.</div>';
+    const bezAm=r=>!r.bez?'offen':r.zahl?dmy(r.zahl.d||r.bez):/anderem/.test(r.wie||'')?dmy(r.bez)+' (anderes Konto)':/laut Ramona/.test(r.wie||'')?'bezahlt':dmy(r.bez);
+    const unt='Kostenstelle '+u.nr+' · '+u.obj+(u.einheit?' '+u.einheit:'')+' · '+u.titel+' · Stand '+dmy(HEUTE);
+    k+=R.R.length?tbHtml({key:'rg-'+u.id,titel:'Rechnungen',dtitel:'Rechnungen '+u.nr+' '+u.titel,unter:unt,datei:'Umbau_'+u.nr+'_Rechnungen',blatt:'Rechnungen',einheit:'Rechnungen',
+      kopf:['Datum','Empfänger','Rechnungsnummer','Betrag','bezahlt am'],zahl:[3],sum:[3],
+      zeilen:R.R.slice().sort((a,b)=>String(a.datum||'').localeCompare(String(b.datum||''))).map(r=>[{v:r.datum||'',t:dmy(r.datum)},r.abs||'',r.rnr||'',r2x(Number(r.betrag)||0),{v:r.bez?(r.zahl&&r.zahl.d)||r.bez:'~',t:bezAm(r)}])})
+      :'<div class="sub">Noch keine Rechnungen.</div>';
+    if(R.P.length) k+='<details style="margin-top:6px"><summary class="sub" style="cursor:pointer">Zahlungen aus den Buchungen zum Vergleich ('+R.P.length+', zusammen '+eur(R.bank)+')</summary>'+tbHtml({key:'za-'+u.id,titel:'Zahlungen aus den Buchungen',dtitel:'Zahlungen '+u.nr+' '+u.titel,unter:unt,datei:'Umbau_'+u.nr+'_Zahlungen',blatt:'Zahlungen',einheit:'Zahlungen',
+      kopf:['Datum','Empfänger','Verwendungszweck','Konto','Betrag'],zahl:[4],sum:[4],zeilen:R.P.map(p=>[{v:p.d,t:dmy(p.d)},p.n||'',p.z||'',p.konto||'',r2x(p.b)])})+'</details>';
+    if(R.bank>R.rg+0.005) k+='<div class="sub" style="margin-top:4px">Laut Buchungen wurde mehr gezahlt, als Rechnungen vorliegen ('+eur(R.bank-R.rg)+') – vermutlich fehlen noch Rechnungen.</div>';
     k+='<div class="acts"><button class="b p" data-hoch="'+esc(u.id)+'">Rechnung hochladen</button><span class="rechts"><button class="b" data-bearb="'+esc(u.id)+'">Bearbeiten</button>'+(zu?'<button class="b" data-auf="'+esc(u.id)+'">Wieder öffnen</button>':'<button class="b" data-abschl="'+esc(u.id)+'">Abschließen</button>')+'</span></div>';
     return k+'</div></details>'; }).join('')+'</div>';
   $('inhalt').innerHTML=h; }
@@ -170,7 +218,7 @@ function rDialog(id){ const u=U.liste.find(x=>x.id===id); if(!u) return; DLG={ar
   const f=(k,l,v,o)=>'<label class="fl'+(o&&o.breit?' breit':'')+'">'+esc(l)+'<input id="r-'+k+'" value="'+esc(v||'')+'"'+(o&&o.typ?' type="'+o.typ+'"':'')+(o&&o.list?' list="'+o.list+'" data-wahl="1" autocomplete="off"':'')+(o&&o.ph?' placeholder="'+esc(o.ph)+'"':'')+'></label>';
   $('ovl').innerHTML='<div class="ovl"><div class="dlg"><h3>Rechnung hochladen · '+esc(u.nr)+' · '+esc(u.titel)+'</h3>'
     +'<div class="drop2" id="r-drop"><b>Rechnung als PDF hierher ziehen</b> oder klicken – die KI liest Absender, Datum und Betrag aus<input type="file" id="r-file" accept="application/pdf,image/*" hidden></div><div class="sub" id="r-info" style="margin-bottom:10px"></div><div class="fgrid">'
-    +f('abs','Absender / Handwerker','')+f('datum','Rechnungsdatum','',{typ:'date'})+f('betrag','Betrag brutto (€)','')
+    +f('abs','Absender / Handwerker','')+f('rnr','Rechnungsnummer','')+f('datum','Rechnungsdatum','',{typ:'date'})+f('betrag','Betrag brutto (€)','')
     +f('st','Status','offen',{list:'dl-rst'})+'<div id="r-woff">'+f('faellig','Fällig am','',{typ:'date'})+'</div><div id="r-wbez" style="display:none">'+f('bez','Bezahlt am','',{typ:'date'})+'</div>'
     +'<div id="r-wext" class="breit" style="display:none">'+f('ext','Bezahlt von (Konto / Person)','',{ph:'z. B. Privatkonto Eric, Konto ohne Zugriff'})+'</div></div>'
     +'<datalist id="dl-rst"><option value="offen"></option><option value="bezahlt von anderem Konto"></option></datalist>'
@@ -181,11 +229,11 @@ const b64=f=>new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res
 async function rDatei(file){ if(!file||!DLG) return; DLG.file=file; $('r-drop').innerHTML='Datei: <b>'+esc(file.name)+'</b> – KI liest …<input type="file" id="r-file" accept="application/pdf,image/*" hidden>';
   try{ if(file.size>3*1024*1024) throw new Error('Datei über 3 MB – bitte die Felder selbst ausfüllen.');
     const {data}=await sb.auth.getSession(); const tok=data&&data.session?data.session.access_token:'';
-    const prompt='Lies diese Rechnung. Antworte nur als JSON: {"absender":"Firma, die die Rechnung stellt, kurz","rechnungsdatum":"JJJJ-MM-TT","faellig":"JJJJ-MM-TT oder leer","betrag_brutto":0}.';
+    const prompt='Lies diese Rechnung. Antworte nur als JSON: {"absender":"Firma, die die Rechnung stellt, kurz","rechnungsnr":"","rechnungsdatum":"JJJJ-MM-TT","faellig":"JJJJ-MM-TT oder leer","betrag_brutto":0}.';
     const pay={aufgabe:'beleg_json',text:prompt}; if(/pdf/i.test(file.type)||/\.pdf$/i.test(file.name)) pay.pdf={daten:await b64(file)}; else pay.bild={daten:await b64(file),typ:file.type};
     const r=await fetch('/api/ki',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(pay)}); const j=await r.json().catch(()=>({})); if(!r.ok||j.error) throw new Error(j.error||('Fehler '+r.status));
     const J=j.json||{}, setz=(id,v)=>{ const el=$('r-'+id); if(el&&v&&!el.value) el.value=v; };
-    setz('abs',J.absender); setz('datum',J.rechnungsdatum); setz('faellig',J.faellig||(J.rechnungsdatum?addTage(J.rechnungsdatum,14):'')); if(J.betrag_brutto) setz('betrag',Number(J.betrag_brutto).toLocaleString('de-DE',{minimumFractionDigits:2}));
+    setz('abs',J.absender); setz('rnr',J.rechnungsnr); setz('datum',J.rechnungsdatum); setz('faellig',J.faellig||(J.rechnungsdatum?addTage(J.rechnungsdatum,14):'')); if(J.betrag_brutto) setz('betrag',Number(J.betrag_brutto).toLocaleString('de-DE',{minimumFractionDigits:2}));
     $('r-drop').innerHTML='Datei: <b>'+esc(file.name)+'</b> – gelesen, bitte prüfen<input type="file" id="r-file" accept="application/pdf,image/*" hidden>'; }
   catch(e){ $('r-drop').innerHTML='Datei: <b>'+esc(file.name)+'</b><input type="file" id="r-file" accept="application/pdf,image/*" hidden>'; $('r-info').textContent='KI konnte die Rechnung nicht lesen: '+(e.message||e); } }
 async function rSpeichern(btn){ const u=U.liste.find(x=>x.id===DLG.id), v=id=>String(($('r-'+id)||{}).value||'').trim(), fehler=m=>{ const i=$('r-info'); i.textContent=m; i.classList.add('neg'); };
@@ -199,7 +247,7 @@ async function rSpeichern(btn){ const u=U.liste.find(x=>x.id===DLG.id), v=id=>St
     const up=await sb.storage.from('belege').upload(p,DLG.file,{contentType:DLG.file.type||'application/octet-stream',upsert:false}); if(up.error) throw new Error('Datei: '+up.error.message);
     const od='os:'+p, heute=HEUTE;
     const bos=(await doc('oc','stamm/belegeos'))||{liste:[]}; await docSchreiben('oc','stamm/belegeos',Object.assign({},bos,{liste:(bos.liste||[]).concat([{id:od,p,name,am:heute,von:ICH,size:DLG.file.size,typ:DLG.file.type||''}])}));
-    const eintrag={od,n:name,art:'umbau',ks:u.id,ges:u.ges||objGes(u.obj),obj:u.obj,abs:v('abs'),datum,betrag:r2(betrag),faellig:faellig||datum,notiz:u.nr+' · '+u.titel,am:heute,von:ICH};
+    const eintrag={od,n:name,art:'umbau',ks:u.id,ges:u.ges||objGes(u.obj),obj:u.obj,abs:v('abs'),rnr:v('rnr'),datum,betrag:r2(betrag),faellig:faellig||datum,notiz:u.nr+' · '+u.titel,am:heute,von:ICH};
     if(bez) Object.assign(eintrag,{bez:v('bez'),wie:'bezahlt von anderem Konto',extern:v('ext')});
     const bo=(await doc('oc','stamm/belegoffen'))||{map:{}}; const map=Object.assign({},bo.map||{},{[od]:eintrag}); await docSchreiben('oc','stamm/belegoffen',Object.assign({},bo,{map}));
     if(bez){ const mb=(await doc('oc','stamm/belegbezahlt'))||{liste:[]}; await docSchreiben('oc','stamm/belegbezahlt',Object.assign({},mb,{liste:(mb.liste||[]).filter(x=>x.od!==od).concat([{od,n:name,am:v('bez'),von:ICH,extern:v('ext')||'anderes Konto'}])})); }
