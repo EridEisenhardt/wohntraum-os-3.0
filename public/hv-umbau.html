@@ -104,9 +104,11 @@ const addTage=(d,n)=>{ const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()+n)
 function rechnungen(id){ const st=Object.fromEntries(RS.map(r=>[r.od,r]));
   return Object.values(BOFF).filter(r=>r.art==='umbau'&&r.ks===id).map(r=>{ const s=st[r.od]||{}; return Object.assign({},r,{bez:r.bez||s.bez||'',wie:r.wie||s.wie||'',zahl:s.zahl||null}); }); }
 function rechne(u,Z){ const P=(Z[u.id]||[]).slice().sort((a,b)=>a.d.localeCompare(b.d)), R=rechnungen(u.id);
-  const extern=R.filter(r=>r.bez&&!r.zahl), offen=R.filter(r=>!r.bez);
-  const bez=P.reduce((a,p)=>a+p.b,0)+extern.reduce((a,r)=>a+Number(r.betrag||0),0), of=offen.reduce((a,r)=>a+Number(r.betrag||0),0), plan=Number(u.plan)||0;
-  return {P,R,extern,offen,bez,of,plan,rest:plan-bez-of}; }
+  /* Kosten = Rechnungen; bezahlt = Zahlungen aus den Buchungen + von anderem Konto bezahlte Rechnungen; offen = Rechnungen minus bezahlt.
+     Zahlungen ohne Rechnung erhöhen die Kosten, damit nichts fehlt und nichts doppelt zählt. */
+  const extern=R.filter(r=>r.bez&&!r.zahl), sum=L=>L.reduce((a,x)=>a+Number(x.b!=null?x.b:x.betrag||0),0);
+  const rg=sum(R), bank=sum(P), bez=bank+sum(extern), kosten=Math.max(rg,bez), of=Math.max(0,rg-bez), plan=Number(u.plan)||0;
+  return {P,R,extern,rg,bank,bez,of,kosten,plan,rest:plan-kosten}; }
 
 function render(){
   const {Z,unklar,ohne}=zuordnen();
@@ -120,17 +122,17 @@ function render(){
   h+='<div class="kacheln">'+L.map(u=>{ const R=rechne(u,Z), zu=u.status==='abgeschlossen';
     const pB=R.plan>0?Math.min(100,R.bez/R.plan*100):0, pO=R.plan>0?Math.min(100-pB,R.of/R.plan*100):0;
     let k='<details class="kachel"'+(OFFEN[u.id]?' open':'')+' data-id="'+esc(u.id)+'"><summary><b>'+esc(u.obj)+(u.einheit?' '+esc(u.einheit):'')+' · '+esc(u.titel)+'</b><span class="pill'+(zu?' zu':'')+'">'+esc(u.nr)+(zu?' · abgeschlossen':'')+'</span>'
-      +'<span class="w">geplant '+eur(R.plan)+' · bezahlt '+eur(R.bez)+(R.of?' · offen '+eur(R.of):'')+' · Rest <span class="'+(R.rest<0?'neg':'')+'">'+eur(R.rest)+'</span></span></summary><div class="in">';
-    k+='<div class="werte"><div class="wert"><div class="l">Geplante Kosten</div><div class="z">'+eur(R.plan)+'</div></div><div class="wert"><div class="l">Bezahlt</div><div class="z">'+eur(R.bez)+'</div></div><div class="wert"><div class="l">Rechnungen offen</div><div class="z'+(R.of>0.005?' neg':'')+'">'+eur(R.of)+'</div></div><div class="wert"><div class="l">Rest Budget</div><div class="z'+(R.rest<0?' neg':' pos')+'">'+eur(R.rest)+'</div></div></div>';
+      +'<span class="w">geplant '+eur(R.plan)+' · Rechnungen '+eur(R.rg)+' · bezahlt '+eur(R.bez)+(R.of?' · offen '+eur(R.of):'')+' · Rest <span class="'+(R.rest<0?'neg':'')+'">'+eur(R.rest)+'</span></span></summary><div class="in">';
+    k+='<div class="werte"><div class="wert"><div class="l">Geplante Kosten</div><div class="z">'+eur(R.plan)+'</div></div><div class="wert"><div class="l">Rechnungen gesamt</div><div class="z">'+eur(R.rg)+'</div></div><div class="wert"><div class="l">Bezahlt</div><div class="z">'+eur(R.bez)+'</div></div><div class="wert"><div class="l">Offen</div><div class="z'+(R.of>0.005?' neg':'')+'">'+eur(R.of)+'</div></div><div class="wert"><div class="l">Rest Budget</div><div class="z'+(R.rest<0?' neg':' pos')+'">'+eur(R.rest)+'</div></div></div>';
     k+='<div class="bar" title="bezahlt und offen im Verhältnis zu den geplanten Kosten"><i class="bz" style="width:'+pB.toFixed(1)+'%"></i><i class="of" style="width:'+pO.toFixed(1)+'%"></i></div>';
     k+='<div class="sub" style="margin-bottom:8px">Kostenstelle '+esc(u.nr)+' · Beginn '+esc(dmy(u.beginn))+(u.ende?' · abgeschlossen '+esc(dmy(u.ende)):'')+(u.notiz?' · '+esc(u.notiz):'')+'</div>';
-    const Z2=[].concat(R.P.map(p=>({d:p.d,art:'Zahlung',wer:p.n,txt:p.z,konto:p.konto,b:p.b,od:''})),
-      R.extern.map(r=>({d:r.bez,art:'bezahlt von anderem Konto',wer:r.abs,txt:r.n+(r.extern?' · '+r.extern:''),konto:'',b:Number(r.betrag)||0,od:r.od})),
-      R.offen.map(r=>({d:r.faellig,art:'Rechnung offen'+(r.faellig&&r.faellig<HEUTE?' (überfällig)':''),wer:r.abs,txt:r.n,konto:'',b:Number(r.betrag)||0,od:r.od,offen:1})),
-      R.R.filter(r=>r.bez&&r.zahl).map(r=>({d:r.datum||r.bez,art:'Rechnung (bezahlt am '+dmy(r.bez)+')',wer:r.abs,txt:r.n,konto:'',b:Number(r.betrag)||0,od:r.od,info:1}))).sort((a,b)=>String(a.d).localeCompare(String(b.d)));
-    k+=Z2.length?'<div class="scroll"><table><thead><tr><th>Datum</th><th>Art</th><th>Empfänger</th><th>Text / Beleg</th><th>Konto</th><th class="n">Betrag</th></tr></thead><tbody>'
-      +Z2.map(x=>'<tr'+(x.info?' style="color:var(--muted)"':'')+'><td>'+dmy(x.d)+'</td><td>'+esc(x.art)+'</td><td>'+esc(x.wer||'')+'</td><td>'+(x.od?'<a class="lnk" data-beleg="'+esc(x.od)+'">'+esc(x.txt)+'</a>':esc(x.txt||''))+'</td><td>'+esc(x.konto||'')+'</td><td class="n'+(x.offen?' neg':'')+'">'+(x.info?'('+eur(x.b)+')':eur(x.b))+'</td></tr>').join('')
-      +'<tr class="sum"><td colspan="5">Bezahlt + offen</td><td class="n">'+eur(R.bez+R.of)+'</td></tr></tbody></table></div>'+(Z2.some(x=>x.info)?'<div class="sub" style="margin-top:4px">Rechnungen in Klammern sind über eine Zahlung schon enthalten.</div>':''):'<div class="sub">Noch keine Zahlungen oder Rechnungen.</div>';
+    const Z2=[].concat(R.P.map(p=>({d:p.d,art:'Zahlung',wer:p.n,txt:p.z,konto:p.konto,rg:null,za:p.b,od:''})),
+      R.R.map(r=>{ const ext=r.bez&&!r.zahl; return {d:r.datum||r.faellig,art:ext?'Rechnung, bezahlt von anderem Konto am '+dmy(r.bez):r.bez?'Rechnung, bezahlt am '+dmy(r.bez):'Rechnung',wer:r.abs,txt:r.n+(r.extern?' · '+r.extern:''),konto:'',rg:Number(r.betrag)||0,za:ext?Number(r.betrag)||0:null,od:r.od}; })).sort((a,b)=>String(a.d).localeCompare(String(b.d)));
+    k+=Z2.length?'<div class="scroll"><table><thead><tr><th>Datum</th><th>Art</th><th>Empfänger</th><th>Text / Beleg</th><th>Konto</th><th class="n">Rechnung</th><th class="n">Zahlung</th></tr></thead><tbody>'
+      +Z2.map(x=>'<tr><td>'+dmy(x.d)+'</td><td>'+esc(x.art)+'</td><td>'+esc(x.wer||'')+'</td><td>'+(x.od?'<a class="lnk" data-beleg="'+esc(x.od)+'">'+esc(x.txt)+'</a>':esc(x.txt||''))+'</td><td>'+esc(x.konto||'')+'</td><td class="n">'+(x.rg!=null?eur(x.rg):'')+'</td><td class="n">'+(x.za!=null?eur(x.za):'')+'</td></tr>').join('')
+      +'<tr class="sum"><td colspan="5">Summe</td><td class="n">'+eur(R.rg)+'</td><td class="n">'+eur(R.bez)+'</td></tr>'
+      +'<tr class="sum"><td colspan="5">offen (Rechnungen minus Zahlungen)</td><td class="n" colspan="2">'+eur(R.of)+'</td></tr></tbody></table></div>'
+      +(R.bez>R.rg+0.005?'<div class="sub" style="margin-top:4px">Es wurde mehr gezahlt, als Rechnungen vorliegen ('+eur(R.bez-R.rg)+') – vermutlich fehlen noch Rechnungen.</div>':''):'<div class="sub">Noch keine Zahlungen oder Rechnungen.</div>';
     k+='<div class="acts"><button class="b p" data-hoch="'+esc(u.id)+'">Rechnung hochladen</button><span class="rechts"><button class="b" data-bearb="'+esc(u.id)+'">Bearbeiten</button>'+(zu?'<button class="b" data-auf="'+esc(u.id)+'">Wieder öffnen</button>':'<button class="b" data-abschl="'+esc(u.id)+'">Abschließen</button>')+'</span></div>';
     return k+'</div></details>'; }).join('')+'</div>';
   $('inhalt').innerHTML=h; }
