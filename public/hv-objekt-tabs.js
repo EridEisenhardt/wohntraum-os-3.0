@@ -58,7 +58,7 @@ document.head.appendChild(st);
 })();
 
 const ZTYPEN=['Stromzähler allgemein','Stromzähler WE','Stromzähler Zwischenzähler','Gaszähler','Heizölstand','Wasserzähler allgemein','Wasserzähler WE Kaltwasser','Wasserzähler WE Warmwasser','Heizungsablesung'];
-const ANLAESSE=['Jahresanfang','Jahresende','Einzug','Auszug','Zwischenablesung'];
+const ANLAESSE=['Jahresanfang','Jahresende','Einzug','Auszug','Zwischenablesung','Eigentumsübergang'];
 const GT=[
  {name:'Außen & Umgebung',punkte:['Fassade / Gebäudeansicht','Eingang / Zuwegung','Stellplatz / Parken / Zufahrt','Mülltonnen']},
  {name:'Haus',punkte:['Briefkasten / Klingelschild','Haustür / Klingel / Code','Treppenhaus','Keller / Abstellräume','Waschküche / Trockenraum','Hausmeister / Verwaltung']},
@@ -146,7 +146,7 @@ function zRender(){
         </tr>`;
       if(zOffen[z.id]){
         const v=zStaende(z.id);
-        html+=`<tr><td colspan="7"><div class="zverl">${v.length?v.map(x=>`<div class="vz"><b style="min-width:90px">${dfmt(x.datum)}</b><span style="min-width:150px">${zStandTxt(x)}</span><span style="min-width:130px">${esc(x.anlass||'')}</span>${x.notiz?`<span>${esc(x.notiz)}</span>`:''}${x.bild_pfad?`<button class="lnk" onclick="event.stopPropagation();zFoto('${esc(x.bild_pfad)}')">Foto ansehen</button>`:''}<span style="margin-left:auto;color:var(--muted);font-size:11.5px">${esc(x.erfasst_von||'')}</span></div>`).join(''):'<div style="color:var(--muted);font-size:13px">Noch keine Ablesungen.</div>'}</div></td></tr>`;
+        html+=`<tr><td colspan="7"><div class="zverl">${v.length?v.map(x=>`<div class="vz"><b style="min-width:90px">${dfmt(x.datum)}</b><span style="min-width:150px">${zStandTxt(x)}</span><span style="min-width:130px">${esc(x.anlass||'')}</span>${x.notiz?`<span>${esc(x.notiz)}</span>`:''}${x.bild_pfad?`<button class="lnk" onclick="event.stopPropagation();zFoto('${esc(x.bild_pfad)}')">Foto ansehen</button>`:'<span style="color:var(--red,#c0392b);font-size:11.5px">kein Foto</span>'}<button class="lnk" onclick="event.stopPropagation();zStandEdit('${x.id}')" title="Ablesung korrigieren / Foto nachtragen">✎ Korrigieren</button><span style="margin-left:auto;color:var(--muted);font-size:11.5px">${esc(x.erfasst_von||'')}</span></div>`).join(''):'<div style="color:var(--muted);font-size:13px">Noch keine Ablesungen.</div>'}</div></td></tr>`;
       }
     });
     html+='</tbody></table></div>';
@@ -205,6 +205,43 @@ function zAblesung(zid){
     try{const pfad=f?await zFotoHoch(zid,f):null;
       const {error}=await sb.from('objekt_zaehlerstaende').insert({zaehler_id:zid,datum:document.getElementById('aD').value||heute(),wert:w,wert_nt:dt?wn:null,anlass:document.getElementById('aA').value.trim()||null,notiz:document.getElementById('aN').value.trim()||null,bild_pfad:pfad,erfasst_von:await wer()});
       if(error)throw error;zu();zLaden(true);}catch(e){info.textContent='Fehler: '+e.message;this.disabled=false;}
+  };
+}
+function zStandEdit(sid){
+  const s=ZS.find(x=>x.id===sid);if(!s){alert('Ablesung nicht gefunden.');return;}
+  const z=Z.find(x=>x.id===s.zaehler_id)||{};const dt=!!z.doppeltarif;
+  dialog(`<h3>Ablesung korrigieren</h3>
+   <div style="font-size:12.5px;color:var(--muted);margin-bottom:8px">Jede Änderung wird mit Datum und Bearbeiter in der Notiz protokolliert (für spätere Rückfragen).</div>
+   <div class="fg">
+    <label>Datum<input class="inp" type="date" id="eD" value="${esc(s.datum||'')}"></label>
+    <label>Anlass<input class="inp" id="eA" list="dlZAe" value="${esc(s.anlass||'')}"></label>
+    ${dt?`<label>Stand HT<input class="inp" id="eW" inputmode="decimal" value="${s.wert!=null?esc(String(s.wert)):''}"></label><label>Stand NT<input class="inp" id="eWn" inputmode="decimal" value="${s.wert_nt!=null?esc(String(s.wert_nt)):''}"></label>`:`<label>Zählerstand<input class="inp" id="eW" inputmode="decimal" value="${s.wert!=null?esc(String(s.wert)):''}"></label>`}
+    <label>${s.bild_pfad?'Foto ersetzen (optional)':'Foto nachtragen (optional)'}<input class="inp" type="file" id="eF" accept="image/*" capture="environment"></label>
+    <label class="voll">Notiz<input class="inp" id="eN" value="${esc(s.notiz||'')}"></label>
+   </div>${dl('dlZAe',ANLAESSE)}
+   <div class="hinw" id="eInfo"></div>
+   <div class="akt"><button class="btn zw" onclick="zu()">Abbrechen</button><button class="btn" id="eOk">Speichern</button></div>`);
+  document.getElementById('eOk').onclick=async function(){
+    const nw=zahl(document.getElementById('eW').value);const nwn=dt?zahl((document.getElementById('eWn')||{}).value):null;
+    const nd=document.getElementById('eD').value||s.datum;const na=document.getElementById('eA').value.trim()||null;
+    const f=document.getElementById('eF').files[0];
+    const info=document.getElementById('eInfo');info.textContent='Wird gespeichert …';this.disabled=true;
+    try{
+      let pfad=s.bild_pfad||null,fotoNeu=false;
+      if(f){pfad=await zFotoHoch(s.zaehler_id,f);fotoNeu=true;}
+      const fn=v=>(v==null||v==='')?'—':zfmt(v);
+      const chg=[];
+      if((s.datum||'')!==(nd||''))chg.push('Datum '+dfmt(s.datum)+'→'+dfmt(nd));
+      if(String(s.wert??'')!==String(nw??''))chg.push((dt?'HT ':'Wert ')+fn(s.wert)+'→'+fn(nw));
+      if(dt&&String(s.wert_nt??'')!==String(nwn??''))chg.push('NT '+fn(s.wert_nt)+'→'+fn(nwn));
+      if((s.anlass||'')!==(na||''))chg.push('Anlass '+(s.anlass||'—')+'→'+(na||'—'));
+      if(fotoNeu)chg.push('Foto '+(s.bild_pfad?'ersetzt':'nachgetragen'));
+      const userNotiz=document.getElementById('eN').value.trim();
+      let notiz=userNotiz;
+      if(chg.length){const log='[Korrektur '+dfmt(heute())+' · '+(await wer())+': '+chg.join(', ')+']';notiz=(userNotiz?userNotiz+' ':'')+log;}
+      const {error}=await sb.from('objekt_zaehlerstaende').update({datum:nd,wert:nw,wert_nt:dt?nwn:null,anlass:na,notiz:notiz||null,bild_pfad:pfad}).eq('id',sid);
+      if(error)throw error;zu();zLaden(true);
+    }catch(e){info.textContent='Fehler: '+e.message;this.disabled=false;}
   };
 }
 function zWechsel(zid){
