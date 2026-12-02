@@ -1716,15 +1716,21 @@ function bvUpHtml(){ const U2=BV.up; if(!U2||BV.ab||BV.ir) return '';
     return h+'</div><div class="bv-df"><button class="primary" data-bvupzu="1">Nein, fertig</button></div></section>'; }
   let h='<div class="kdrw-bg" data-bvupzu="1"></div><section class="bv-dlg" role="dialog" aria-label="Belege hochladen"><div class="bv-dh"><b>Belege hochladen</b><button class="bb-lnk" data-bvupzu="1">Schließen</button></div><div class="bv-db">';
   h+='<label class="bdrop" id="bvdrop" for="bv-file">Dateien hierher ziehen oder klicken (bis 20 MB je Datei)<input type="file" id="bv-file" multiple hidden></label>';
-  h+='<div class="sub" style="margin:6px 0 10px">Dateiname nach Schema Kürzel_Absender_JJJJ-MM-TT_Betrag, z. B. WT_Telekom_2026-10-28_56,89€.pdf – dann werden Datum, Betrag und Kostenträger erkannt.</div>';
   U2.files.forEach((x,j)=>{ const gross=x.file.size>20*1024*1024;
-    h+='<div class="bv-uf"><input type="text" data-bvun="'+j+'" value="'+esc(x.name)+'" autocomplete="off"><span class="sub">'+Math.max(1,Math.round(x.file.size/1024))+' KB'+(gross?' · zu groß':'')+(x.status?' · '+esc(x.status):'')+'</span><button class="ghost small" data-bvux="'+j+'">Entfernen</button></div>'; });
+    h+='<div class="bv-uf"><input type="text" data-bvun="'+j+'" value="'+esc(x.name)+'" autocomplete="off"><span class="sub">'+Math.max(1,Math.round(x.file.size/1024))+' KB'+(gross?' · zu groß':'')+(x.status?' · '+esc(x.status):'')+'</span><button class="ghost small" data-bvux="'+j+'">Entfernen</button></div>'
+      +(gross?'':'<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px"><button class="ghost small" data-bvupeins="'+j+'|ab"'+(U2.busy?' disabled':'')+'>Abschlag / Jahresabrechnung</button><button class="ghost small" data-bvupeins="'+j+'|fix"'+(U2.busy?' disabled':'')+'>Fixkosten</button><button class="ghost small" data-bvupeins="'+j+'|ir"'+(U2.busy?' disabled':'')+'>Instandhaltung / Umbau</button></div>'); });
   h+='</div><div class="bv-df"><button class="primary" data-bvupgo="1"'+(U2.busy||!U2.files.length?' disabled':'')+'>'+(U2.busy?esc(U2.busy):'Im OS speichern')+'</button><button class="ghost" data-bvupzu="1">Abbrechen</button></div></section>';
   return h; }
 function bvUpOeffnen(files){ if(!canWrite){ toast('Nur Lesezugriff.'); return; } if(!BV.up) BV.up={files:[],busy:''}; if(files) bvUpDazu(files); render(); }
 function bvUpDazu(files){ for(const f of files) BV.up.files.push({file:f,name:f.name,status:''}); }
 const bvB64=f=>new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=()=>rej(r.error); r.readAsDataURL(f); });
-async function bvUpLos(){ const U2=BV.up; if(!U2||U2.busy) return; const S=window.osSupabase; if(!S){ toast('Keine Verbindung zum OS.'); return; }
+async function bvUpEins(j,art){ const U2=BV.up; if(!U2||U2.busy) return; const x=U2.files[j]; if(!x) return;
+  if(x.status!=='gespeichert'){ const rest=U2.files.filter((y,i)=>i!==j&&y.status!=='gespeichert'); U2.files.forEach((y,i)=>{ if(i!==j&&y.status!=='gespeichert') y.warte=1; });
+    const alle=U2.files; U2.files=[x]; try{ await bvUpLos(true); } finally { U2.files=alle; alle.forEach(y=>delete y.warte); } if(x.status!=='gespeichert') { render(); return; } }
+  const u=(U2.fertig||[]).find(y=>y.name===((x.name||'').trim()||x.file.name)); const f=u?bvFindeDatei(u.id):null; if(!f){ toast('Beleg gespeichert, aber nicht gefunden – bitte in der Liste öffnen.'); return; }
+  if(U2.files.every(y=>y.status==='gespeichert')) U2.fertig=U2.fertig||[];
+  if(art==='ir') irOeffnen(f); else abOeffnen(f,art==='fix'?'fix':'abschlag'); }
+async function bvUpLos(einzeln){ const U2=BV.up; if(!U2||U2.busy) return; const S=window.osSupabase; if(!S){ toast('Keine Verbindung zum OS.'); return; }
   const neu=[]; let ok=0;
   for(let j=0;j<U2.files.length;j++){ const x=U2.files[j]; if(x.status==='gespeichert') continue;
     if(x.file.size>20*1024*1024){ x.status='zu groß (max. 20 MB)'; continue; }
@@ -1736,6 +1742,7 @@ async function bvUpLos(){ const U2=BV.up; if(!U2||U2.busy) return; const S=windo
     catch(e){ x.status='Fehler: '+(e.message||e); } }
   U2.busy='';
   if(neu.length){ BOS=BOS.concat(neu); bvOsNeu(); try{ await saveStamm('belegeos',{liste:BOS}); }catch(e){ toast('Fehler beim Speichern der Belegliste.'); } }
+  if(einzeln){ U2.fertig=(U2.fertig||[]).concat(neu.map(x=>({id:x.id,name:x.name}))); return; }
   if(U2.files.every(x=>x.status==='gespeichert')){ toast(ok+' Beleg'+(ok===1?'':'e')+' im OS gespeichert.'); U2.fertig=(U2.fertig||[]).concat(neu.map(x=>({id:x.id,name:x.name}))); if(!U2.fertig.length) BV.up=null; }
   else if(neu.length) U2.fertig=(U2.fertig||[]).concat(neu.map(x=>({id:x.id,name:x.name})));
   render(); }
@@ -2115,7 +2122,7 @@ function renderBelegeTab(){ const h=BV.view==='liste'?bvListeHtml():bvStart(); c
 function bvOeffnen(root,sub){ BV.view='liste'; BV.root=root; BV.sub=sub||(root==='ges'||root==='bar'?String(year):''); BV.menu=''; BV.mehr=100; render(); window.scrollTo(0,0); }
 document.addEventListener('click',async e=>{ if(tab!=='belege') return;
   if(BV.menu&&!e.target.closest('.bv-menu,[data-bvmen]')){ BV.menu=''; render(); }
-  const t=e.target.closest('button[data-bvvx],[data-bvent],[data-bvman],[data-bvmanweg],button[data-bvmanalle],[data-bvlos],button[data-bvsepa],button[data-bvign],[data-bvzw],[data-bvzalle],button[data-bvzzu],button[data-bvzz],[data-bvauf],[data-bvka],[data-bvgo],button[data-bvzur],button[data-bvmen],button[data-bvk],button[data-bvzu],button[data-bvsuch],button[data-bvreset],button[data-bvneu],button[data-bvup],[data-bvupzu],button[data-bvupgo],button[data-bvupab],button[data-bvupfix],button[data-bvux],button[data-bvsort],button[data-bvmehr]'); if(!t) return;
+  const t=e.target.closest('button[data-bvvx],[data-bvent],[data-bvman],[data-bvmanweg],button[data-bvmanalle],[data-bvlos],button[data-bvsepa],button[data-bvign],[data-bvzw],[data-bvzalle],button[data-bvzzu],button[data-bvzz],[data-bvauf],[data-bvka],[data-bvgo],button[data-bvzur],button[data-bvmen],button[data-bvk],button[data-bvzu],button[data-bvsuch],button[data-bvreset],button[data-bvneu],button[data-bvup],[data-bvupzu],button[data-bvupgo],button[data-bvupeins],button[data-bvupab],button[data-bvupfix],button[data-bvux],button[data-bvsort],button[data-bvmehr]'); if(!t) return;
   const d=t.dataset;
   const finde=id=>{ for(const x of bvListe().L) if(x.f.id===id) return x; return null; };
   if(d.bvauf){ e.stopPropagation(); BV.auf.has(d.bvauf)?BV.auf.delete(d.bvauf):BV.auf.add(d.bvauf); render(); return; }
@@ -2128,6 +2135,7 @@ document.addEventListener('click',async e=>{ if(tab!=='belege') return;
   if(d.bvup){ bvUpOeffnen(); return; }
   if(d.bvupzu!==undefined&&d.bvupzu){ if(BV.up&&BV.up.busy) return; BV.up=null; render(); return; }
   if(d.bvupgo){ bvUpLos(); return; }
+  if(d.bvupeins){ const [j,a]=d.bvupeins.split('|'); bvUpEins(Number(j),a); return; }
   if(d.bvupab||d.bvupfix){ const id=d.bvupab||d.bvupfix, f=bvFindeDatei(id); if(!f){ toast('Beleg nicht gefunden – bitte in der Liste über „Abschlag“ öffnen.'); return; } const x=BV.up&&(BV.up.fertig||[]).find(y=>y.id===id); if(x) x.erl='geöffnet'; abOeffnen(f,d.bvupab?'abschlag':'fix'); return; }
   if(d.bvux){ if(BV.up) BV.up.files.splice(Number(d.bvux),1); render(); return; }
   if(d.bvsort){ if(BV.sort===d.bvsort) BV.dir=-BV.dir; else { BV.sort=d.bvsort; BV.dir=d.bvsort==='g'?1:-1; } render(); return; }
