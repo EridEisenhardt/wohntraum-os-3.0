@@ -88,6 +88,7 @@
   .kpi-ankauf  { background: var(--cat-ankauf-bg); border-color: var(--cat-ankauf-border); color: var(--cat-ankauf-text); }
   .kpi-verkauf { background: var(--cat-verkauf-bg); border-color: var(--cat-verkauf-border); color: var(--cat-verkauf-text); }
   .kpi-einzug  { background: var(--cat-einzug-bg); border-color: var(--cat-einzug-border); color: var(--cat-einzug-text); }
+  .kpi-vermietung { background: var(--cat-vermietung-bg); border-color: var(--cat-vermietung-border); color: var(--cat-vermietung-text); }
   /* FILTERS */
   .filter-section { margin-bottom: 14px; }
   .filter-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
@@ -409,6 +410,11 @@
         <div class="kpi-label">Einzüge / Auszüge</div>
         <div class="kpi-value" id="kpi-uebergabe">–</div>
         <div class="kpi-sub">Übergabeprotokolle · klicken</div>
+      </div>
+      <div class="kpi-card kpi-vermietung" onclick="toggleKpi('vermietung')" style="cursor:pointer">
+        <div class="kpi-label">Vermietungen</div>
+        <div class="kpi-value" id="kpi-vermietung">–</div>
+        <div class="kpi-sub">laufend · klicken</div>
       </div>
     </div>
     <div id="kpi-detail" class="kpi-detail"></div>
@@ -772,19 +778,24 @@ async function loadOsProjekte(){
 let KPIDATA={}, kpiOpen=null;
 function setTxt(id,v){const el=document.getElementById(id); if(el)el.textContent=v;}
 function eurShort(v){v=Number(v);return isFinite(v)&&v?Math.round(v).toLocaleString('de-DE')+' €':'';}
+const vkFertig=s=>/^\s*8\b|nutzen.?lasten|abgeschlossen|verkauft|vollzogen/i.test(s||'');
+const vmAktiv=s=>/^\s*[1-7]\b/.test(s||''); // laufender Vermietungsprozess (Stufe 1–7)
 async function loadKpis(){
-  const [ak,vk,ue]=await Promise.all([
+  const [ak,vk,ue,vm]=await Promise.all([
     sb.from('akquise_objekte').select('nummer,bezeichnung,strasse,ort,stufe,kaufpreis,verantwortlich'),
-    sb.from('immo_verkauf').select('objekt,kaeufer_name,status,kaufpreis_angebot,kaufpreis_final,verantwortlich,pos').order('pos'),
-    sb.from('uebergabeprotokolle').select('typ,status,mieter_name,datum').order('datum',{ascending:false})
+    sb.from('immo_verkauf').select('objekt,kaeufer_name,status,kaufpreis_angebot,kaufpreis_final,verantwortlich,projekt,pos').order('pos'),
+    sb.from('uebergabeprotokolle').select('typ,status,mieter_name,datum').order('datum',{ascending:false}),
+    sb.from('wohnungsvermietung').select('gebaeude,einheit,status,grund,einzug,warmmiete,reserviert,sanierung,mieter_text').order('updated_at',{ascending:false})
   ]);
   KPIDATA.ankauf   = ak.error?null:(ak.data||[]);
-  KPIDATA.verkauf  = vk.error?null:(vk.data||[]);
+  KPIDATA.verkauf  = vk.error?null:(vk.data||[]).filter(x=>!vkFertig(x.status)); // abgeschlossene (z.B. Nutzen-Lasten-Wechsel) raus
   KPIDATA.uebergabe= ue.error?null:(ue.data||[]);
+  KPIDATA.vermietung= vm.error?null:(vm.data||[]).filter(x=>vmAktiv(x.status)); // nur aktive (Stufe 1–7)
   const akAktiv=(KPIDATA.ankauf||[]).filter(x=>!/^\s*X/.test(x.stufe||''));
   setTxt('kpi-ankauf',   KPIDATA.ankauf==null   ? '?' : akAktiv.length);
   setTxt('kpi-verkauf',  KPIDATA.verkauf==null  ? '?' : KPIDATA.verkauf.length);
   setTxt('kpi-uebergabe',KPIDATA.uebergabe==null? '?' : KPIDATA.uebergabe.length);
+  setTxt('kpi-vermietung',KPIDATA.vermietung==null? '?' : KPIDATA.vermietung.length);
   if(kpiOpen) renderKpiDetail(kpiOpen);
 }
 function kpiTable(titel,heads,rows,n,src){
@@ -812,8 +823,11 @@ function renderKpiDetail(key){
     const rows=d.map(x=>'<tr><td>'+ospEsc(x.bezeichnung||x.nummer||'')+'</td><td>'+ospEsc([x.strasse,x.ort].filter(Boolean).join(', '))+'</td><td>'+ospEsc(x.stufe||'')+'</td><td class="r">'+eurShort(x.kaufpreis)+'</td><td>'+ospEsc(x.verantwortlich||'')+'</td></tr>').join('');
     box.innerHTML=kpiTable('Ankäufe – Deal-Pipeline',['Objekt','Lage','Stufe','Kaufpreis','Verantw.'],rows,d.length,'Tabelle <code>akquise_objekte</code> — Deal-Pipeline (Akquise). Kachelzahl = aktive Deals (ohne Stufe „X · Abgesagt").');
   } else if(key==='verkauf'){
-    const rows=d.map(x=>'<tr><td>'+ospEsc(x.objekt||'')+'</td><td>'+ospEsc(x.kaeufer_name||'')+'</td><td>'+ospEsc(x.status||'')+'</td><td class="r">'+eurShort(x.kaufpreis_final||x.kaufpreis_angebot)+'</td><td>'+ospEsc(x.verantwortlich||'')+'</td></tr>').join('');
-    box.innerHTML=kpiTable('Verkäufe – Exit-Pipeline',['Objekt','Käufer','Status','Kaufpreis','Verantw.'],rows,d.length,'Tabelle <code>immo_verkauf</code> — Verkaufs-/Exit-Pipeline.');
+    const rows=d.map(x=>'<tr><td>'+ospEsc(x.objekt||'')+'</td><td>'+ospEsc(x.kaeufer_name||'')+'</td><td>'+ospEsc(x.status||'')+'</td><td class="r">'+eurShort(x.kaufpreis_final||x.kaufpreis_angebot)+'</td><td>'+(x.projekt?'<a href="/gf-testboard.html" title="Projekt im GF-Testboard">📁 '+ospEsc(x.projekt)+'</a>':'<span style="color:var(--text-dim)">—</span>')+'</td><td>'+ospEsc(x.verantwortlich||'')+'</td></tr>').join('');
+    box.innerHTML=kpiTable('Verkäufe – Exit-Pipeline',['Objekt','Käufer','Status','Kaufpreis','Projekt','Verantw.'],rows,d.length,'Tabelle <code>immo_verkauf</code> — nur laufende Verkäufe (abgeschlossene wie „Nutzen-Lasten-Wechsel" ausgeblendet). Projekt-Verknüpfung über das Feld <code>projekt</code>.');
+  } else if(key==='vermietung'){
+    const rows=d.map(x=>'<tr><td>'+ospEsc(x.gebaeude||'')+'</td><td>'+ospEsc(x.einheit||'')+'</td><td>'+ospEsc(x.status||'')+'</td><td>'+ospEsc(x.mieter_text||x.grund||'')+'</td><td class="r">'+eurShort(x.warmmiete)+'</td><td>'+(x.einzug?new Date(x.einzug).toLocaleDateString('de-DE'):'')+'</td></tr>').join('');
+    box.innerHTML=kpiTable('Vermietungen – laufender Prozess',['Gebäude','Einheit','Status','Mieter / Grund','Warmmiete','Einzug'],rows,d.length,'Tabelle <code>wohnungsvermietung</code> — nur aktive Vorgänge (Prozess-Stufen 1–7; „8 · Erledigt" und Park-Stati wie Leerstand ausgeblendet).');
   } else {
     const rows=d.map(x=>'<tr><td>'+ospEsc(x.typ||'')+'</td><td>'+ospEsc(x.mieter_name||'')+'</td><td>'+(x.datum?new Date(x.datum).toLocaleDateString('de-DE'):'')+'</td><td>'+ospEsc(x.status||'')+'</td></tr>').join('');
     box.innerHTML=kpiTable('Ein-/Auszüge – Übergabeprotokolle',['Typ','Mieter','Datum','Status'],rows,d.length,'Tabelle <code>uebergabeprotokolle</code> — Übergaben Typ Einzug/Auszug.');
