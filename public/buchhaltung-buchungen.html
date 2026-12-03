@@ -1634,7 +1634,7 @@ function bvInfo(f,Z,byId,idx){ const z=Z[f.id], it=z?byId.get(z.id):null, dd=DAU
   const man=!it&&MANB.get(f.id)||null, n=dd?dbAnzahl(dd):0, bez=!!it||n>0||!!man, ent=bvEnt(f.id), ign=!bez&&!ent&&IGN.has(f.id), sepa=bvSepa(f);
   const obj=(it&&it.c&&it.c.obj&&it.c.obj!=='__ges'?it.c.obj:'')||(f.bereich==='obj'?bvObjKz(f):'')||(objekte.some(o=>o.kz===f.pre)?f.pre:'');
   const v=(!it&&!dd&&!ign&&!ent&&!man&&f.betrag!=null)?spVorschlag(f,idx):null;
-  return {it,dd,n,bez,obj,v,ign,sepa,man,ent,erf:ERF.has(f.id)}; }
+  return {it,dd,n,bez,obj,v,ign,sepa,man,ent,erf:bvErf(f)}; }
 const bvDatum=f=>f.datum||String(f.geaendert||'').slice(0,10);
 const bvDmy=d=>!d?'–':d.length===7?d.slice(5)+'.'+d.slice(0,4):dmy(d);
 function bvListe(){ const D=bvDateien(); const Z=spZugeordnet(), idx=spIndex(), byId=new Map(items().map(it=>[it.id,it]));
@@ -1830,7 +1830,7 @@ function bvZeile(x){ const f=x.f, i=x.i, it=i.it, dd=i.dd, th=BV.th[f.id], typ=(
   else if(BV.dop&&BV.dop.has(f.id)){ const A=BV.dop.get(f.id); h+='<div class="bv-hw bv-dop">Möglicherweise doppelt: '+A.map(g=>'<a href="#" data-kaopen="'+esc(g.id)+'" title="'+esc(g.pfad||'')+'">'+esc(bvKurz(g.pfad||g.name))+'</a>').join(', ')+'.'+(canWrite&&!it&&!dd?' <a href="#" data-bvent="'+esc(f.id)+'">Diesen Beleg im OS entfernen</a>':'')+(it?' <span class="sub">Dieser Beleg ist einer Zahlung zugeordnet, besser den anderen entfernen.</span>':'')+'</div>'; }
   if(BV.zw===f.id) h+=bvZw(f,i);
   h+='</div><div class="bv-m"><button class="bb-kebab" data-bvmen="'+esc(f.id)+'" title="Aktionen"><i></i><i></i><i></i></button>'+(BV.menu===f.id?bvMenu(f,i):'')+'</div>';
-  h+='<div class="bv-s"><button class="bv-k'+(i.erf?' on':'')+'" data-bvk="'+esc(f.id)+'" title="'+(i.erf?'Erfasst'+(ERF.get(f.id)&&ERF.get(f.id).am?' am '+dmy(ERF.get(f.id).am):'')+' – Klick nimmt den Haken weg':'Noch nicht erfasst – Klick hakt ab')+'"></button></div></div>';
+  h+='<div class="bv-s"><button class="bv-k'+(i.erf?' on':'')+'" data-bvk="'+esc(f.id)+'" title="'+(i.erf?'Erfasst'+(ERF.get(f.id)&&ERF.get(f.id).am?' am '+dmy(ERF.get(f.id).am):ERF.has(f.id)?'':' (Eingang bis '+dmy(ERFBIS)+')')+' – Klick nimmt den Haken weg':'Noch nicht erfasst – Klick hakt ab')+'"></button></div></div>';
   return h; }
 /* Zahlung zuweisen direkt in der Belegliste (wie BB): Suchfeld, passende Zahlungen, Zuweisen */
 function bvZwTreffer(f,i){ const q=(BV.zq||'').trim(); const alle=items().filter(it=>it.tx.b<0||it.split);
@@ -1930,9 +1930,12 @@ async function bvUpLos(einzeln){ const U2=BV.up; if(!U2||U2.busy) return; const 
    Empfänger merkt sich das OS in stamm/kreditoren {map:{schluessel:{name,iban,bic}}}, vorbereitete Überweisungen in stamm/belegqr {map:{od:{am,von,betrag}}} */
 var KRED={}, QRM={}, BBETR={};
 /* Erfasst-Haken je Beleg (Kreis rechts): unabhängig von bezahlt. stamm/belegerfasst {map:{od:{am,von}}} */
-var ERF=new Map();
-async function bvErfSetzen(f,an){ const m={}; for(const [k,v] of ERF) m[k]=v; if(an) m[f.id]={am:new Date().toISOString().slice(0,10),von:(typeof ICH!=='undefined'&&ICH)||''}; else delete m[f.id];
-  ERF=new Map(Object.entries(m)); render(); try{ await saveStamm('belegerfasst',{map:m}); }catch(e){ toast('Nicht gespeichert: '+(e.message||e)); } }
+var ERF=new Map(), ERFBIS='', ERFNEIN=new Set();
+/* Belege mit Eingang bis zum Stichtag gelten als erfasst, außer der Haken wurde dort bewusst weggenommen */
+const bvErf=f=>ERF.has(f.id)||(!!ERFBIS&&(bvDatum(f)||'')<=ERFBIS&&!!bvDatum(f)&&!ERFNEIN.has(f.id));
+async function bvErfSetzen(f,an){ const m={}; for(const [k,v] of ERF) m[k]=v; const nein=new Set(ERFNEIN);
+  if(an){ m[f.id]={am:new Date().toISOString().slice(0,10),von:(typeof ICH!=='undefined'&&ICH)||''}; nein.delete(f.id); } else { delete m[f.id]; if(ERFBIS&&(bvDatum(f)||'')<=ERFBIS) nein.add(f.id); }
+  ERF=new Map(Object.entries(m)); ERFNEIN=nein; render(); try{ await saveStamm('belegerfasst',{map:m,bis:ERFBIS,nein:[...nein]}); }catch(e){ toast('Nicht gespeichert: '+(e.message||e)); } }
 /* Von Hand eingetragene Beträge für Belege ohne Betrag im Dateinamen: stamm/belegbetrag {map:{od:{betrag,am,von,n}}} */
 function bvBetragAnwenden(){ const S=[].concat(SP.dateien||[],...Object.values(BV.FL||{}).map(F=>F.dateien||[]));
   for(const f of S){ if(f.bName===undefined||f.bName!=null) continue; const m=BBETR[f.id]; f.betrag=m?m.betrag:null; f.bMan=!!m; } }
@@ -3303,7 +3306,7 @@ render();
   db.doc('stamm/belegbetrag').onSnapshot(s=>{ BBETR=(s.exists?clone(s.data()).map:null)||{}; bvBetragAnwenden(); softRender(); },()=>{});
   db.doc('stamm/umbauten').onSnapshot(s=>{ UMB=(s.exists?clone(s.data()).liste:null)||[]; softRender(); },()=>{});
   db.doc('stamm/belegoffen').onSnapshot(s=>{ BOFF=(s.exists?clone(s.data()).map:null)||{}; softRender(); },()=>{});
-  db.doc('stamm/belegerfasst').onSnapshot(s=>{ const m=(s.exists?clone(s.data()).map:null)||{}; ERF=new Map(Object.entries(m)); softRender(); },()=>{});
+  db.doc('stamm/belegerfasst').onSnapshot(s=>{ const d=s.exists?clone(s.data()):{}; ERF=new Map(Object.entries(d.map||{})); ERFBIS=d.bis||''; ERFNEIN=new Set(d.nein||[]); softRender(); },()=>{});
   db.doc('stamm/belegbezahlt').onSnapshot(s=>{ const L=(s.exists?clone(s.data()).liste:null)||[]; MANB=new Map(L.map(x=>[x.od,x])); softRender(); },()=>{});
   db.doc('stamm/belegvorschlagweg').onSnapshot(s=>{ const L=(s.exists?clone(s.data()).liste:null)||[]; VWEG=new Set(L.map(x=>x.od+'#'+x.it)); softRender(); },()=>{});
   db.doc('stamm/belegbkauto').onSnapshot(s=>{ const d=s.exists?clone(s.data()):{}; BKAUTO={liste:d.liste||[],nicht:d.nicht||[]}; bkAutoPlanen(); },()=>{});
