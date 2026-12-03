@@ -514,6 +514,10 @@ let nhMap={}, nhStand='', vsMap={}; let unitCostOpen=store('oc_ucost')==='1', ob
 let vors={items:[]}, vFilter='offen', objekte=[], konten=[], regeln=[], einst={}, buch={}, plan=[], loaded={o:0,k:0,r:0,e:0,b:0};
 let year=new Date().getFullYear(), month=null; // null = ganzes Jahr
 let tab=store('oc_tab')||'uebersicht', selObj=store('oc_obj')||'', bFilter={status:'alle',konto:'',q:'',sub:'',obj:'',sort:''};
+/* Belege als eigener Bereich (Buchhaltung › Belege): dieselbe Seite mit ?bereich=belege, ohne die anderen Reiter; unter Buchungen gibt es den Reiter Belege nicht mehr */
+const BEREICH=(new URLSearchParams(location.search).get('bereich')||'')==='belege'?'belege':'';
+if(BEREICH){ tab='belege'; document.title='Belege'; const h=document.querySelector('header h1'); if(h) h.textContent='Belege'; const sb2=document.querySelector('header .sub'); if(sb2) sb2.textContent='Rechnungen und Belege hochladen, zuordnen und ablegen'; const tb=document.getElementById('tabs'); if(tb) tb.style.display='none'; const ab=document.querySelector('[data-nhsync]'); if(ab) ab.style.display='none'; }
+else { if(tab==='belege') tab='liste'; const b=document.querySelector('#tabs button[data-tab="belege"]'); if(b) b.remove(); }
 let pending=[]; // geparste, noch nicht importierte Dateien
 let ruleOpen=null; const touched=new Set();
 let kFilter={m:'',konto:'',ges:'',dir:'',ab:'',q:''}; try{ const kf=JSON.parse(store('oc_kf')||'null'); if(kf&&typeof kf==='object') kFilter=Object.assign(kFilter,kf); }catch(e){}
@@ -2703,9 +2707,13 @@ var BOFF={}, UMB=[];
 const umbLab=u=>u.nr+' – '+u.titel+(u.einheit?' ('+u.einheit+')':'');
 const umbLaufend=obj=>UMB.filter(u=>u.obj===obj&&u.status!=='abgeschlossen');
 const IR_ART=[['inst','Instandhaltung'],['umbau','Umbau / Sanierung'],['fortbildung','Fortbildung']];
+/* Objekte für offene Rechnungen: aktive Objekte und zusätzlich verkaufte aus Verwalto › Objekte (für Rechnungen, die nach dem Verkauf noch kommen) */
+var OBJV=null;
+function irObjLaden(){ if(OBJV) return; OBJV=[]; const S=window.osSupabase; if(!S) return; S.from('obj_objekte').select('kz,gesellschaft,status').then(({data})=>{ OBJV=(data||[]).filter(o=>o.kz&&!objekte.some(x=>x.kz===o.kz)&&/verkauft/i.test(o.status||'')).map(o=>({kz:o.kz,ges:o.gesellschaft||'',verkauft:true})); const a=BV.ir; if(a){ const o=OBJV.find(x=>x.kz===a.f.pre); if(o&&!a.objEdit&&!BOFF[a.f.id]){ a.obj=o.kz; a.ges=o.ges||a.ges; } irNeu(); } }).catch(()=>{ OBJV=null; }); }
+const irObjListe=()=>objekte.map(o=>({kz:o.kz,ges:o.ges})).concat(OBJV||[]).sort((a,b)=>a.kz.localeCompare(b.kz,'de',{numeric:true}));
 const irPlus=(d,n)=>{ const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()+n); return x.toISOString().slice(0,10); };
-function irOeffnen(f,art0){ const alt=BOFF[f.id]||{}; const obj=alt.obj!=null?alt.obj:(f.bereich==='obj'?bvObjKz(f):(objekte.some(o=>o.kz===f.pre)?f.pre:''));
-  const ges=alt.ges||((objekte.find(o=>o.kz===obj)||{}).ges)||['EE','WT','KiBo'].find(g=>g.toLowerCase()===String(f.pre||'').toLowerCase())||'', d=alt.datum||bvDatum(f)||'';
+function irOeffnen(f,art0){ irObjLaden(); const OL=irObjListe(); const alt=BOFF[f.id]||{}; const obj=alt.obj!=null?alt.obj:(OL.some(o=>o.kz===f.pre)?f.pre:(f.bereich==='obj'?bvObjKz(f):''));
+  const ges=alt.ges||((OL.find(o=>o.kz===obj)||{}).ges)||['EE','WT','KiBo'].find(g=>g.toLowerCase()===String(f.pre||'').toLowerCase())||'', d=alt.datum||bvDatum(f)||'';
   BV.ir={f,ks:alt.ks||'',art:art0||alt.art||'inst',ges,obj:obj||'',abs:alt.abs||f.abs||'',datum:d,betrag:alt.betrag!=null?fnum.format(alt.betrag):(f.betrag!=null?fnum.format(f.betrag):''),faellig:alt.faellig||(d?irPlus(d,14):''),notiz:alt.notiz||'',neu:!BOFF[f.id],lese:BOFF[f.id]?'':'Lese die Rechnung …'};
   BV.menu=''; render();
   if(!BOFF[f.id]) belText(f).then(t=>{ const a=BV.ir; if(!a||a.f!==f) return;
@@ -2721,7 +2729,7 @@ function irHtmlDlg(){ const a=BV.ir; if(!a) return ''; const fld=(l,inner,cls)=>
   h+='<div class="ab-k"><a href="#" data-kaopen="'+esc(a.f.id)+'">'+esc(a.f.name)+'</a><span class="sub">'+esc(a.lese||'')+'</span></div>';
   h+='<div class="sub" style="margin-bottom:10px">Die Rechnung erscheint im FinanzBlick unter <b>offen</b> im Monat der Fälligkeit. Sobald der Beleg einer Zahlung zugeordnet oder als bezahlt markiert ist, zählt sie als bezahlt.</div><div class="ab-g">';
   h+=fld('Art','<input type="text" id="ir-art" list="ir-art-l" value="'+esc((IR_ART.find(x=>x[0]===a.art)||IR_ART[0])[1])+'" autocomplete="off"><datalist id="ir-art-l">'+IR_ART.map(x=>'<option value="'+esc(x[1])+'"></option>').join('')+'</datalist>');
-  h+=fld('Objekt (leer = Allgemein)','<input type="text" id="ir-obj" list="ir-obj-l" value="'+esc(a.obj)+'" autocomplete="off"><datalist id="ir-obj-l">'+objekte.map(o=>'<option value="'+esc(o.kz)+'"></option>').join('')+'</datalist>');
+  h+=fld('Objekt (leer = Allgemein)','<input type="text" id="ir-obj" list="ir-obj-l" value="'+esc(a.obj)+'" autocomplete="off"><datalist id="ir-obj-l"><option value="Allgemein"></option>'+irObjListe().map(o=>'<option value="'+esc(o.kz)+'">'+(o.verkauft?'verkauft':'')+'</option>').join('')+'</datalist>');
   h+=fld('Gesellschaft','<input type="text" id="ir-ges" list="ir-ges-l" value="'+esc(a.ges)+'" autocomplete="off"><datalist id="ir-ges-l"><option value="EE"></option><option value="WT"></option><option value="KiBo"></option></datalist>');
   if(a.art==='umbau'){ const K=umbLaufend(a.obj); if(!a.ks&&K.length===1) a.ks=K[0].id; const ku=UMB.find(u=>u.id===a.ks);
     h+=fld('Kostenstelle (Umbau)',K.length||ku?'<input type="text" id="ir-ks" list="ir-ks-l" value="'+esc(ku?umbLab(ku):'')+'" autocomplete="off"><datalist id="ir-ks-l">'+K.map(u=>'<option value="'+esc(umbLab(u))+'"></option>').join('')+'</datalist>':'<span class="sub" style="text-transform:none;font-weight:400;letter-spacing:0">'+(a.obj?'Für '+esc(a.obj)+' ist noch kein Umbau angelegt (Hausverwaltung › Umbau &amp; Sanierung).':'Bitte zuerst das Objekt wählen.')+'</span>'); }
@@ -2735,8 +2743,8 @@ function irHtmlDlg(){ const a=BV.ir; if(!a) return ''; const fld=(l,inner,cls)=>
 function irHtml(){ return BV.ir?'<div class="kdrw-bg" data-irzu="1"></div>'+irHtmlDlg():''; }
 async function irSpeichern(){ const a=BV.ir; if(!a||a.busy) return; const b=abBetragNum(a.betrag);
   if(!b){ toast('Bitte den Betrag eintragen.'); return; } if(!/^\d{4}-\d{2}-\d{2}$/.test(a.faellig||'')){ toast('Bitte das Fälligkeitsdatum eintragen.'); return; }
-  if(a.obj&&!objekte.some(o=>o.kz===a.obj)){ toast('Bitte ein Objekt aus der Liste wählen oder leer lassen.'); return; }
-  const ges=a.obj?((objekte.find(o=>o.kz===a.obj)||{}).ges||a.ges):a.ges; if(!['EE','WT','KiBo'].includes(ges)){ toast('Bitte die Gesellschaft wählen (EE, WT oder KiBo).'); return; }
+  const OL=irObjListe(); if(a.obj&&!OL.some(o=>o.kz===a.obj)){ toast('Bitte ein Objekt aus der Liste wählen oder leer lassen.'); return; }
+  const ges=a.obj?((OL.find(o=>o.kz===a.obj)||{}).ges||a.ges):a.ges; if(!['EE','WT','KiBo'].includes(ges)){ toast('Bitte die Gesellschaft wählen (EE, WT oder KiBo).'); return; }
   if(a.art==='umbau'&&umbLaufend(a.obj).length&&!a.ks){ toast('Bitte die Kostenstelle des Umbaus wählen.'); return; }
   a.busy=true; irNeu();
   const map=Object.assign({},BOFF,{[a.f.id]:{od:a.f.id,n:a.f.name,art:a.art,ks:a.art==='umbau'?(a.ks||''):'',ges,obj:a.obj||'',abs:String(a.abs||'').trim(),datum:a.datum||'',betrag:b,faellig:a.faellig,notiz:String(a.notiz||'').trim(),am:new Date().toISOString().slice(0,10),von:(typeof ICH!=='undefined'&&ICH)||''}});
@@ -2755,8 +2763,10 @@ async function rechnungenSnapshot(){ const S=window.osSupabase; if(!S||!canWrite
   const sig=JSON.stringify(L); if(sig===RSN) return;
   const {error}=await S.from('os_docs').upsert({app:'ob',pfad:'rechnungen',data:{stand:new Date().toISOString(),L},updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); if(error) throw error; RSN=sig; }
 document.addEventListener('change',e=>{ const t=e.target, a=BV.ir; if(!a||!t.id||!t.id.startsWith('ir-')) return; const k=t.id.slice(3), v=t.value.trim();
+  /* Auswahlfeld nur angeklickt und wieder verlassen: alten Wert zurück, nichts ändern */
+  if(!v&&t.dataset.alt!=null&&['art','obj','ges','ks'].includes(k)){ t.value=t.dataset.alt; return; }
   if(k==='art'){ const x=IR_ART.find(y=>y[1].toLowerCase()===v.toLowerCase())||IR_ART.find(y=>v&&norm(y[1]).includes(norm(v))); if(!x){ toast('Bitte Instandhaltung, Umbau / Sanierung oder Fortbildung wählen.'); return; } a.art=x[0]; }
-  else if(k==='obj'){ if(!v) a.obj=''; else { const o=objekte.find(y=>y.kz.toLowerCase()===v.toLowerCase()); if(!o){ toast('Bitte ein Objekt aus der Liste wählen oder leer lassen.'); return; } a.obj=o.kz; a.ges=o.ges||a.ges; } a.ks=''; }
+  else if(k==='obj'){ a.objEdit=true; if(!v||/^allgemein$/i.test(v)) a.obj=''; else { const o=irObjListe().find(y=>y.kz.toLowerCase()===v.toLowerCase()); if(!o){ toast('Bitte ein Objekt aus der Liste wählen oder leer lassen.'); return; } a.obj=o.kz; a.ges=o.ges||a.ges; } a.ks=''; }
   else if(k==='ks'){ const u=UMB.find(x=>umbLab(x)===v)||UMB.find(x=>v&&x.obj===a.obj&&norm(umbLab(x)).includes(norm(v))); if(!u&&v){ toast('Bitte eine Kostenstelle aus der Liste wählen.'); return; } a.ks=u?u.id:''; }
   else if(k==='ges'){ const x=['EE','WT','KiBo'].find(y=>y.toLowerCase()===v.toLowerCase()); if(!x){ toast('Bitte EE, WT oder KiBo wählen.'); return; } a.ges=x; }
   else if(k==='datum'){ a.datum=v; if(!a.faelligEdit&&v) a.faellig=irPlus(v,14); }
@@ -2993,7 +3003,7 @@ function opBox(it){ const key=(it.tx.h||'')+'|'+it.tx.b, c=it.c, betrag=it.tx.b;
   if(!opCache[key]) opCache[key]=compute({ex:key});
   const x=opCache[key].res[pid]; if(!x) return h+'<div class="sub">Für dieses Mietverhältnis gibt es kein Mieterkonto (Objekt nicht aktiv).</div></div>';
   const L=x.op.concat(x.opK||[],x.opF||[]);
-  let A; if(D&&D.a) A=D.a; else if(saved&&saved.pid===pid) A=saved.a||[]; else { A=[]; let r=betrag; const zm=zielMonat(it.tx), LL=x.op.concat(x.opF||[]), hit=o=>zm.includes(o.d.slice(0,7))&&/^Miete/.test(o.t); for(const o of LL.filter(hit).concat(LL.filter(o=>!hit(o)))){ if(r<=0.005) break; if(o.k) continue; const b=r2(Math.min(o.b,r)); A.push({id:o.id,b}); r=r2(r-b); } }
+  let A; if(D&&D.a) A=D.a; else if(saved&&saved.pid===pid) A=saved.a||[]; else { A=[]; let r=betrag; const zm=zielMonat(it.tx), LL=x.op.concat(x.opF||[]), hit=o=>zm.includes(o.d.slice(0,7))&&/^Miete/.test(o.t), vz=String(it.tx.z||''), bkz=/\bBK\b|BKA|betriebskost|nebenkost/i.test(vz), prio=o=>Math.abs(o.b-betrag)<0.005?0:(bkz&&/Betriebskostenabrechnung/.test(o.t))?1:hit(o)?2:3; /* Vorschlag: genau passender Posten zuerst, dann Betriebskostenabrechnung laut Verwendungszweck, dann Miete des Monats, dann der Rest */ for(const o of LL.slice().sort((p,q)=>prio(p)-prio(q))){ if(r<=0.005) break; if(o.k) continue; const b=r2(Math.min(o.b,r)); A.push({id:o.id,b}); r=r2(r-b); } }
   const am=id=>{ const a=A.find(y=>y.id===id); return a?Number(a.b)||0:0; };
   const sum=r2(A.reduce((s2,a)=>s2+(Number(a.b)||0),0)), rest=r2(betrag-sum);
   if(!L.length) h+='<div class="sub">Keine offenen Posten – die Zahlung wird als Guthaben / Vorauszahlung geführt.</div>';
@@ -3128,7 +3138,7 @@ render();
   if(ZV_AUTO) zvLaden().then(ok=>{ if(ok){ invalidate(); softRender(); zvSyncBald(); } });
   const done=(k)=>{loaded[k]=1; invalidate(); softRender(); nhAutoPruefen();};
   db.doc('stamm/nahaussync').onSnapshot(s=>{ NHS.stand=s.exists?clone(s.data()):{}; nhAutoPruefen(); softRender(); },()=>{ NHS.stand={}; nhAutoPruefen(); });
-  db.doc('stamm/objekte').onSnapshot(s=>{ const d=s.exists?clone(s.data()):{}; objekte=d.objekte||[]; bvOsNeu(); done('o'); },()=>done('o'));
+  db.doc('stamm/objekte').onSnapshot(s=>{ const d=s.exists?clone(s.data()):{}; objekte=d.objekte||[]; bvOsNeu(); done('o'); setTimeout(()=>{ try{ irObjLaden(); }catch(e){} },1500); },()=>done('o'));
   db.doc('stamm/konten').onSnapshot(s=>{ konten=(s.exists?clone(s.data()).konten:null)||[]; done('k'); },()=>done('k'));
   db.doc('stamm/regeln').onSnapshot(s=>{ regeln=(s.exists?clone(s.data()).regeln:null)||[]; done('r'); },()=>done('r'));
   db.doc('stamm/fixkosten').onSnapshot(s=>{ plan=(s.exists?clone(s.data()).plan:null)||[]; invalidate(); softRender(); },()=>{});
