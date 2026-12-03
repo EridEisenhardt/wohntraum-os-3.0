@@ -84,9 +84,6 @@ h2 .dot{width:9px;height:9px;border-radius:3px;display:inline-block}
 <div class="main" id="main">
   <div class="loading" id="loading">Lädt aktuellen Statusbericht…</div>
   <div id="content" style="display:none">
-    <h2><span class="dot" style="background:var(--accent)"></span>Überblick</h2>
-    <div class="kpis" id="kpis"></div>
-
     <h2><span class="dot" style="background:var(--danger)"></span>Offene Posten (Mieterkonten)</h2>
     <div class="note">Summe aller offenen Mieterkonto-Salden — laufende &amp; beendete Mietverhältnisse, inkl. Ratenzahlungen. Bankabgeglichen, Tagesstand des letzten Mieterkonten-Abgleichs. Vollständige Auflistung am Ende des Berichts.</div>
     <div class="kpis" id="opKpis"></div>
@@ -148,13 +145,16 @@ async function load(){
   GPM = g.error ? [] : (g.data||[]);
   const ot = await sb.from('os_tasks').select('faellig,status');
   const ti = ymd(TODAY);
-  GFTB = (ot.error?[]:(ot.data||[])).filter(t=>t.faellig && t.faellig<=ti && t.status!=='erledigt').length;
+  const otOffen = (ot.error?[]:(ot.data||[])).filter(t=>t.faellig && t.status!=='erledigt');
+  GFTB = otOffen.filter(t=>t.faellig<=ti).length;
+  OS_OVERDUE = otOffen.filter(t=>t.faellig<ti).length;
+  OS_HEUTE   = otOffen.filter(t=>t.faellig===ti).length;
   const gt = await sb.from('gf_testboard_tageswerte').select('datum,faellig_ueberfaellig').order('datum',{ascending:true});
   GFTB_SERIES = gt.error ? [] : (gt.data||[]);
   render(data[0].payload, data[0].generated_at);
 }
 
-let MCHART=null, TCHART=null, GCHART=null, ZCHART=null, GPMCHART=null, QCHART=null, GFTB=0, GFTB_SERIES=[];
+let MCHART=null, TCHART=null, GCHART=null, ZCHART=null, GPMCHART=null, QCHART=null, GFTB=0, GFTB_SERIES=[], OS_OVERDUE=0, OS_HEUTE=0;
 function renderMetrics(p){
   const cur = METRICS.length ? METRICS[METRICS.length-1] : null;
   const k=p.kpis||{};
@@ -264,13 +264,6 @@ function benchChg(){ var v=parseFloat($('gpmBench').value); if(isNaN(v)||v<0)v=0
 
 function render(p, gen){
   const k=p.kpis||{};
-  document.getElementById('kpis').innerHTML=[
-    ['danger', k.overdue_asana!=null?k.overdue_asana:'—', 'Überfällige Aufgaben', 'Asana'],
-    ['warn', k.heute_asana!=null?k.heute_asana:(k.due_week!=null?k.due_week:'—'), 'Fällig heute', 'Asana'],
-    ['accent', k.mail_open!=null?k.mail_open:'—', 'Offene Mail-Vorgänge', 'Postfach'],
-    ['', k.todoist!=null?k.todoist:'n/v', 'Todoist', k.todoist!=null?'Aufgaben':'nicht verbunden'],
-  ].map(a=>`<div class="kpi ${a[0]}"><div class="l">${a[2]}</div><div class="v">${a[1]}</div><div class="h">${a[3]}</div></div>`).join('');
-
   renderMetrics(p);
 
   const mails=p.mails||[];
