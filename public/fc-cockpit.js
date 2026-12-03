@@ -30,7 +30,23 @@
   const IVM = { 'monatlich': 1, 'zweimonatlich': 2, 'quartalsweise': 3, 'halbjährlich': 6, 'jährlich': 12 };
 
   /* ---------- Daten ---------- */
-  let MA = [], MAG = 0, LOHN = [], ZS = [], KS = [], FI = [], GES = [], OBJ = [], IST = null, GELADEN = false;
+  let MA = [], MAG = 0, LOHN = [], ZS = [], KS = [], FI = [], GES = [], OBJ = [], IST = null, GELADEN = false, PLANOBJ = [];
+
+  /* Plan-Cashflow je Objekt (Logik wie Cashflow-Übersicht, alles p.a.) */
+  const TF = { monatlich: 12, zweimonatlich: 6, vierteljaehrlich: 4, halbjaehrlich: 2, jaehrlich: 1 };
+  const nrm = s => (s || '').toLowerCase().replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
+  function planAufbauen(ap, wz) {
+    const isLoan = z => /darlehen|kredit|annuit|tilgung|bankrate/i.test(z.zweck || '');
+    const betrieb = {};
+    (wz || []).filter(z => z.aktiv !== false && !isLoan(z)).forEach(z => {
+      const a = (Number(z.betrag) || 0) * (TF[(z.turnus || '').toLowerCase()] || 1); if (!a) return;
+      const oc = nrm(z.objekt); if (!oc) return; betrieb[oc] = (betrieb[oc] || 0) + a;
+    });
+    PLANOBJ = (ap || []).map(o => {
+      const miete = Number(o.kaltmiete_ist) || 0, bank = Number(o.kapitaldienst_eur) || 0, bk = betrieb[nrm(o.kennung)] || 0;
+      return { kennung: o.kennung, gesName: o.eigentuemer || '(ohne Gesellschaft)', ges: gesAusName(o.eigentuemer || ''), miete: miete, betrieb: bk, bank: bank, ergebnis: miete - bk - bank };
+    });
+  }
 
   const gesName = k => { const g = GES.find(x => x.kuerzel === k); return g ? g.name : k || ''; };
   const gesText = k => k ? k + ' – ' + gesName(k) : '';
@@ -40,19 +56,22 @@
   async function load() {
     if (GELADEN) return true;
     const J = Number(HEUTE.slice(0, 4));
-    const [z, k, f, g, o, l, ma] = await Promise.all([
+    const [z, k, f, g, o, l, ma, ap, wz] = await Promise.all([
       SB.from('fc_zahlungsstroeme').select('*'),
       SB.from('fc_kontostaende').select('*'),
       SB.from('fc_finanzierungen').select('*'),
       SB.from('ges_gesellschaften').select('kuerzel,name,art'),
       SB.from('obj_objekte').select('kz,strasse,gesellschaft,status').order('kz'),
       SB.from('personal_matrix').select('*').in('jahr', [J - 1, J]),
-      SB.rpc('fc_mietausfall_vj')
+      SB.rpc('fc_mietausfall_vj'),
+      SB.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur'),
+      SB.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv')
     ]);
     if (z.error || k.error || f.error) { return { error: (z.error || k.error || f.error).message }; }
     LOHN = (l && l.data) || []; MA = (ma && !ma.error && ma.data) || [];
     { const so = MA.reduce((a, x) => a + Number(x.soll), 0), is = MA.reduce((a, x) => a + Number(x.ist), 0); MAG = so > 0 ? Math.max(0, 1 - is / so) : 0; }
     ZS = z.data || []; KS = k.data || []; FI = f.data || [];
+    planAufbauen(ap.error ? [] : (ap.data || []), wz.error ? [] : (wz.data || []));
     GES = (g.data || []).sort((a, b) => a.kuerzel.localeCompare(b.kuerzel, 'de'));
     OBJ = (o.data || []).filter(x => x.kz !== 'TEST').sort((a, b) => a.kz.localeCompare(b.kz, 'de', { numeric: true }));
     GELADEN = true;
@@ -108,6 +127,7 @@
   function lohnZahlungen() { const out = []; for (const p of lohnPlan()) { let d = addM(p.letzt + '-01', 1, 28); while (d <= ENDE) { if (d >= HEUTE) out.push({ d, b: -p.monat, e: -p.monat, ges: p.ges, obj: '', kat: 'Personal', st: 'fix', w: 1, intern: false, proj: '', bez: 'Personalkosten laut Lohnkosten', typ: 'Ausgabe', src: 'lohn' }); d = addM(d, 1, 28); } } return out; }
 
   let SZ = 'geplant', SICHT = { art: 'gesamt', wert: '' };
+  let ISTMETRIC = 'saldo', PLANMETRIC = 'ergebnis', LASTEL = null, LASTOPTS = null;
   const faktor = x => x.st === 'fix' ? 1 : x.st === 'geplant' ? (SZ === 'fix' ? 0 : 1) : (SZ === 'alle' ? x.w : 0);
   const inSicht = x => SICHT.art === 'gesamt' ? !x.intern : SICHT.art === 'ges' ? x.ges === SICHT.wert : x.obj === SICHT.wert;
   function alleZahlungen() { return ZS.flatMap(zsZahlungen).concat(FI.flatMap(fiZahlungen)).concat(lohnZahlungen()); }
@@ -166,9 +186,87 @@
   const sichtLabel = () => SICHT.art === 'ges' ? gesText(SICHT.wert) : 'Gesamt (konsolidiert, ohne konzerninterne Zahlungen)';
   const szLabel = () => SZ === 'fix' ? 'Nur fix' : SZ === 'geplant' ? 'Fix und geplant' : 'Fix, geplant und Pipeline (gewichtet)';
 
+  /* ---------- Soll/Ist Einnahmen + Ist je Immobilie/Gesellschaft ---------- */
+  function planMonatSicht() {
+    return ZS.filter(z => z.typ === 'Einnahme' && !z.erledigt && z.intervall !== 'einmalig' && z.status === 'fix' && inSicht({ ges: z.gesellschaft, obj: z.objekt || '', intern: z.konzernintern }))
+      .reduce((a, z) => a + (Number(z.betrag_netto) || 0) * (z.intervall === 'wöchentlich' ? 52 / 12 : 1 / (IVM[z.intervall] || 1)), 0);
+  }
+  function sollIstEinnahmen() {
+    const j = HEUTE.slice(0, 4), mH = Number(HEUTE.slice(5, 7)), soll = planMonatSicht();
+    let h = '<div class="fc-card"><div class="fc-ch">Einnahmen Soll / Ist ' + j + ' (Miete & wiederkehrende Einnahmen)</div>';
+    if (!IST) return h + '<div class="fc-leer">Ist-Zahlen aus den Kontoumsätzen werden geladen …</div></div>';
+    const I = IST.filter(x => SICHT.art === 'gesamt' || (SICHT.art === 'ges' ? x.ges === SICHT.wert : x.obj === SICHT.wert));
+    const istM = mk => I.filter(x => x.m === mk && x.b > 0).reduce((a, x) => a + x.b, 0);
+    let sJ = 0, iJ = 0; for (let m = 1; m <= mH; m++) { sJ += soll; iJ += istM(j + '-' + String(m).padStart(2, '0')); }
+    const istNow = istM(j + '-' + String(mH).padStart(2, '0'));
+    h += '<div class="fc-kpis">'
+      + kpi('Soll lfd. Jahr (bis ' + MON[mH - 1] + ')', eur(sJ), 'wiederkehrende Einnahmen (fix), netto')
+      + kpi('Ist lfd. Jahr', eur(iJ), 'Kontoeingänge ' + j, vz(iJ))
+      + kpi('Abweichung lfd. Jahr', eur(iJ - sJ), pz(sJ ? (iJ - sJ) / sJ : null), vz(iJ - sJ), true)
+      + kpi('Akt. Monat Soll / Ist', eur(soll) + ' / ' + eur(istNow), 'Abweichung ' + eur(istNow - soll) + ' (' + pz(soll ? (istNow - soll) / soll : null) + ')', vz(istNow - soll)) + '</div>';
+    h += '<div class="fc-scroll"><table class="fc-tab"><thead><tr><th>Monat</th><th class="n">Soll</th><th class="n">Ist</th><th class="n">Abw. €</th><th class="n">Abw. %</th></tr></thead><tbody>';
+    for (let m = 1; m <= 12; m++) { const mk = j + '-' + String(m).padStart(2, '0'); const past = m <= mH; const i = past ? istM(mk) : null; const a = past ? i - soll : null;
+      h += '<tr><td>' + MON[m - 1] + '</td><td class="n">' + eur(soll) + '</td><td class="n">' + (past ? eur(i) : '') + '</td><td class="n ' + (past ? vz(a) : '') + '">' + (past ? eur(a) : '') + '</td><td class="n ' + (past ? vz(a) : '') + '">' + (past ? pz(soll ? a / soll : null) : '') + '</td></tr>'; }
+    h += '<tr class="fc-sum"><td>Bis ' + MON[mH - 1] + '</td><td class="n">' + eur(sJ) + '</td><td class="n">' + eur(iJ) + '</td><td class="n ' + vz(iJ - sJ) + '">' + eur(iJ - sJ) + '</td><td class="n ' + vz(iJ - sJ) + '">' + pz(sJ ? (iJ - sJ) / sJ : null) + '</td></tr>';
+    return h + '</tbody></table></div><div class="fc-sub">Soll = heutige wiederkehrende Fix-Einnahmen je Monat (netto). Ist = Kontoeingänge laut Buchungen, ohne Umbuchungen zwischen eigenen Konten. Laufender Monat unvollständig.</div></div>';
+  }
+  const eurc = v => (Math.round(Number(v) || 0)).toLocaleString('de-DE');
+  function istEinAus() {
+    const j = HEUTE.slice(0, 4), mH = Number(HEUTE.slice(5, 7));
+    const mlbl = ISTMETRIC === 'ein' ? 'Einnahmen' : ISTMETRIC === 'aus' ? 'Ausgaben' : 'Saldo';
+    const seg = m => '<button onclick="window.FC.setIstMetric(\'' + m + '\')" class="fc-segbtn' + (ISTMETRIC === m ? ' on' : '') + '">' + (m === 'ein' ? 'Einnahmen' : m === 'aus' ? 'Ausgaben' : 'Saldo') + '</button>';
+    let h = '<div class="fc-card"><div class="fc-ch">Ist je Immobilie & Gesellschaft – monatlich ' + j
+      + '<span class="fc-seg">' + seg('ein') + seg('aus') + seg('saldo') + '</span></div>';
+    if (!IST) return h + '<div class="fc-leer">Ist-Zahlen aus den Kontoumsätzen werden geladen …</div></div>';
+    const I = IST.filter(x => SICHT.art === 'gesamt' || (SICHT.art === 'ges' ? x.ges === SICHT.wert : x.obj === SICHT.wert));
+    if (!I.length) return h + '<div class="fc-leer">Keine Kontoumsätze für diese Sicht.</div></div>';
+    const months = []; for (let m = 1; m <= mH; m++) months.push(j + '-' + String(m).padStart(2, '0'));
+    const val = b => ISTMETRIC === 'ein' ? (b > 0 ? b : 0) : ISTMETRIC === 'aus' ? (b < 0 ? b : 0) : b;
+    function matrix(titel, head, dim, labelFn) {
+      const M = {};
+      I.forEach(x => { const k = dim === 'ges' ? (x.ges || '(ohne)') : x.obj; if (dim === 'obj' && !k) return; (M[k] = M[k] || {}); M[k][x.m] = (M[k][x.m] || 0) + val(x.b); });
+      const keys = Object.keys(M); if (!keys.length) return '';
+      const tot = k => months.reduce((a, mk) => a + (M[k][mk] || 0), 0);
+      keys.sort((a, b) => Math.abs(tot(b)) - Math.abs(tot(a)));
+      let s = '<div class="fc-ch" style="font-size:13px;margin-top:8px">' + titel + ' · ' + mlbl + '</div><div class="fc-scroll"><table class="fc-tab"><thead><tr><th>' + head + '</th>'
+        + months.map(mk => '<th class="n">' + MON[Number(mk.slice(5)) - 1].slice(0, 3) + '</th>').join('') + '<th class="n">Jahr</th></tr></thead><tbody>';
+      const colSum = {}; let jahrSum = 0;
+      keys.forEach(k => { const t = tot(k); jahrSum += t;
+        s += '<tr><td>' + esc(labelFn(k)) + '</td>' + months.map(mk => { const v = M[k][mk] || 0; colSum[mk] = (colSum[mk] || 0) + v; return '<td class="n ' + vz(v) + '">' + (v ? eurc(v) : '·') + '</td>'; }).join('') + '<td class="n ' + vz(t) + '"><b>' + eurc(t) + '</b></td></tr>'; });
+      s += '<tr class="fc-sum"><td>Gesamt</td>' + months.map(mk => '<td class="n ' + vz(colSum[mk] || 0) + '">' + eurc(colSum[mk] || 0) + '</td>').join('') + '<td class="n ' + vz(jahrSum) + '">' + eurc(jahrSum) + '</td></tr>';
+      return s + '</tbody></table></div>';
+    }
+    h += matrix('Je Gesellschaft', 'Gesellschaft', 'ges', k => k === '(ohne)' ? '(ohne Zuordnung)' : gesText(k));
+    h += matrix('Je Immobilie', 'Immobilie', 'obj', k => objText(k));
+    return h + '<div class="fc-sub">Werte in €. Kontoumsätze je Monat, Umbuchungen zwischen eigenen Konten ausgenommen; „·" = kein Umsatz. Ausgaben negativ. Immobilien-Zuordnung über das jeweilige Objektkonto; firmenweite Konten erscheinen nur unter „Je Gesellschaft".</div></div>';
+  }
+
+  function planCashflowMonat() {
+    const j = HEUTE.slice(0, 4);
+    const L = { ergebnis: 'Cashflow-Ergebnis', miete: 'Miete (kalt)', betrieb: 'Betriebskosten', bank: 'Bankrate (Zins+Tilgung)' };
+    const seg = m => '<button onclick="window.FC.setPlanMetric(\'' + m + '\')" class="fc-segbtn' + (PLANMETRIC === m ? ' on' : '') + '">' + (m === 'ergebnis' ? 'Ergebnis' : m === 'miete' ? 'Miete' : m === 'betrieb' ? 'Betriebsk.' : 'Bankrate') + '</button>';
+    let h = '<div class="fc-card"><div class="fc-ch">Plan-Cashflow je Immobilie – monatlich (' + L[PLANMETRIC] + ')'
+      + '<span class="fc-seg">' + seg('ergebnis') + seg('miete') + seg('betrieb') + seg('bank') + '</span></div>';
+    if (!PLANOBJ.length) return h + '<div class="fc-leer">Keine Portfolio-Daten – ggf. im OS anmelden.</div></div>';
+    const P = PLANOBJ.filter(o => SICHT.art === 'gesamt' || (SICHT.art === 'ges' ? o.ges === SICHT.wert : nrm(o.kennung) === nrm(SICHT.wert)));
+    if (!P.length) return h + '<div class="fc-leer">Keine Immobilien für diese Sicht.</div></div>';
+    const pval = o => PLANMETRIC === 'miete' ? o.miete : PLANMETRIC === 'betrieb' ? -o.betrieb : PLANMETRIC === 'bank' ? -o.bank : o.ergebnis;
+    P.sort((a, b) => (a.ges || '').localeCompare(b.ges || '', 'de') || a.kennung.localeCompare(b.kennung, 'de', { numeric: true }));
+    h += '<div class="fc-scroll"><table class="fc-tab"><thead><tr><th>Immobilie</th>'
+      + MON.map(m => '<th class="n">' + m.slice(0, 3) + '</th>').join('') + '<th class="n">Jahr</th></tr></thead><tbody>';
+    const colSum = new Array(12).fill(0); let jahrSum = 0;
+    P.forEach(o => { const pa = pval(o), mo = pa / 12; jahrSum += pa;
+      h += '<tr><td>' + esc(o.kennung) + ' <span style="color:var(--text-muted);font-size:11px">' + esc(o.ges || '') + '</span></td>'
+        + MON.map((m, i) => { colSum[i] += mo; return '<td class="n ' + vz(mo) + '">' + eurc(mo) + '</td>'; }).join('')
+        + '<td class="n ' + vz(pa) + '"><b>' + eurc(pa) + '</b></td></tr>'; });
+    h += '<tr class="fc-sum"><td>Gesamt</td>' + colSum.map(v => '<td class="n ' + vz(v) + '">' + eurc(v) + '</td>').join('') + '<td class="n ' + vz(jahrSum) + '">' + eurc(jahrSum) + '</td></tr>';
+    return h + '</tbody></table></div><div class="fc-sub">Werte in € pro Monat (p.a. ÷ 12, daher über die Monate konstant – Planbasis). Miete = Kaltmiete p.a. (Portfolio); Betriebskosten = aktive wiederkehrende Zahlungen je Objekt (ohne Darlehen); Bankrate = Kapitaldienst p.a. (Zins + Tilgung); Ergebnis = Miete − Betriebskosten − Bankrate. Gleiche Logik wie die Cashflow-Übersicht.</div></div>';
+  }
+
   /* ---------- Render ---------- */
   function render(el, opts) {
     opts = opts || {};
+    LASTEL = el; LASTOPTS = opts;
     if (opts.sicht) SICHT = opts.sicht;
     if (opts.sz) SZ = opts.sz;
     if (!GELADEN) { el.innerHTML = '<div class="fc-leer">Wird geladen …</div>'; return; }
@@ -201,12 +299,16 @@
     for (const m of R.M) { const tief = R.min12.d.slice(0, 7) === m.m; h += '<tr' + (tief ? ' class="fc-tief"' : '') + '><td>' + MON[Number(m.m.slice(5)) - 1] + ' ' + m.m.slice(0, 4) + '</td><td class="n pos">' + eur(m.ein) + '</td><td class="n neg">' + eur(m.aus) + '</td><td class="n ' + vz(m.erg) + '">' + eur(m.erg) + '</td><td class="n ' + vz(m.saldo) + '"><b>' + eur(m.saldo) + '</b></td></tr>'; }
     h += '</tbody></table></div><div class="fc-sub">Markiert: Monat mit dem tiefsten Kontostand. Mieteinnahmen nach erwartetem Mietausfall; Ergebnis netto ohne Tilgung und Steuern.</div></div>';
 
-    /* Plan/Ist + Projekte + Darlehen */
-    h += planIst(R);
+    /* Soll/Ist Einnahmen + Ist je Immobilie/Gesellschaft + Projekte + Darlehen */
+    h += sollIstEinnahmen();
+    h += istEinAus();
+    h += planCashflowMonat();
     h += projekte();
     h += darlehen(R);
     el.innerHTML = h;
   }
 
-  window.FC = { load, render, get GES() { return GES; }, get geladen() { return GELADEN; } };
+  function setIstMetric(m) { ISTMETRIC = (m === 'ein' || m === 'aus') ? m : 'saldo'; if (LASTEL) render(LASTEL, LASTOPTS); }
+  function setPlanMetric(m) { PLANMETRIC = ['miete', 'betrieb', 'bank'].includes(m) ? m : 'ergebnis'; if (LASTEL) render(LASTEL, LASTOPTS); }
+  window.FC = { load, render, setIstMetric, setPlanMetric, get GES() { return GES; }, get geladen() { return GELADEN; } };
 })();
