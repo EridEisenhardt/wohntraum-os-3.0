@@ -320,7 +320,8 @@ table th{background:var(--bb-grau);color:var(--bb-text2);text-transform:uppercas
 .zs-s{border-top:1px solid var(--bb-rand);margin-top:6px;padding-top:7px}.zs-z.neg span,.zs-z.neg b,.zs .neg{color:var(--bb-rot)}.zs .pos{color:#1f8a4c}
 .zs-l{margin-top:16px;background:var(--card);border:1px solid var(--bb-rand);border-radius:4px;padding:12px 16px}.zs-lk{display:flex;align-items:baseline;gap:12px;margin-bottom:8px}.zs-lk .bb-lnk{margin-left:auto}
 .zs-t{width:100%;border-collapse:collapse;font-size:14px}.zs-t th{text-align:left;font-size:12px;color:var(--bb-text2);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--bb-rand)}.zs-t td{padding:7px 8px;border-bottom:1px solid var(--bb-rand);vertical-align:top}.zs-t .n{text-align:right}.zs-t .nw{white-space:nowrap}.zs-t .kz-olb{margin:0 0 4px 6px}
-.zs-ueb td:first-child{color:var(--bb-rot)}.zs-ue{font-size:12px;color:var(--bb-rot)}.zs-kt{margin-top:12px;max-width:640px}
+.zs-ueb td:first-child{color:var(--bb-rot)}.ztl{margin-top:14px}.ztk{display:flex;gap:10px;align-items:baseline;margin-bottom:4px;flex-wrap:wrap}.ztk b{font-size:15px}.ztr{margin-left:auto;display:flex;gap:6px}.ztf{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12.5px;margin-bottom:6px}.zts{overflow-x:auto}
+.zth{cursor:pointer;user-select:none}.zth:hover,.zth.an{color:var(--bb-blau-d)}td.ztz{cursor:pointer}td.ztz:hover{text-decoration:underline}.zt-sum td{font-weight:700;background:var(--bb-grau2)}.zs-zw{width:150px;font:inherit;font-size:13px;padding:3px 6px;border:1px solid var(--bb-rand);border-radius:2px;background:var(--card);color:var(--bb-text)}.zs-ue{font-size:12px;color:var(--bb-rot)}.zs-kt{margin-top:12px;max-width:640px}
 .bv-kopf{display:flex;align-items:center;gap:14px;padding:6px 24px 18px;flex-wrap:wrap}
 .bv-t{font-size:34px;font-weight:400;margin:0;color:var(--bb-text)}
 .bv-hoch{margin-left:auto;background:var(--bb-knopf);color:var(--bb-text);border:0;border-radius:2px;font-weight:700;height:44px;padding:0 22px;cursor:pointer;font-size:15px}
@@ -1652,6 +1653,14 @@ function bvListe(){ const D=bvDateien(); const Z=spZugeordnet(), idx=spIndex(), 
   return Object.assign({},D,{L}); }
 const bvAnz=L=>L==null?'':L.length+' Beleg'+(L.length===1?'':'e');
 /* ---------- Startseite Belege: offene Zahlungen je Gesellschaft (Fixkosten aus dem Monatswechsel, offene Belege, Kontostand) ---------- */
+var ZW={fix:{},abs:{}}; const ZW_T={ueb:'Überweisung',sepa:'SEPA-Lastschrift',da:'Dauerauftrag'};
+async function zwSetzen(key,val,el){ const zw=Object.keys(ZW_T).find(k=>ZW_T[k].toLowerCase()===String(val).trim().toLowerCase())||Object.keys(ZW_T).find(k=>val&&ZW_T[k].toLowerCase().startsWith(String(val).trim().toLowerCase()));
+  if(!zw){ toast('Bitte Überweisung, SEPA-Lastschrift oder Dauerauftrag wählen.'); if(el&&el.dataset.alt!=null) el.value=el.dataset.alt; return; }
+  const [art,id]=[key.slice(0,key.indexOf(':')),key.slice(key.indexOf(':')+1)]; const neu={fix:Object.assign({},ZW.fix),abs:Object.assign({},ZW.abs)}; neu[art][id]=zw; ZW=neu;
+  if(art==='abs'){ const f=bvAlle0().find(x=>qrKey(x)===id); if(f&&!!bvSepa(f)!==(zw==='sepa')) await bvSepaSetzen(f,zw==='sepa'); }
+  render(); try{ await saveStamm('zahlweg',ZW); toast('Zahlweg gespeichert: '+ZW_T[zw]+(art==='abs'?' (gilt für alle Rechnungen dieses Absenders)':'')+'.'); }catch(e){ toast('Nicht gespeichert: '+(e.message||e)); } }
+document.addEventListener('focusin',e=>{ const t=e.target; if(t&&t.classList&&t.classList.contains('zs-zw')){ t.dataset.alt=t.value; t.value=''; } });
+document.addEventListener('change',e=>{ const t=e.target; if(!t||!t.classList||!t.classList.contains('zs-zw')) return; if(!t.value.trim()){ t.value=t.dataset.alt||''; return; } zwSetzen(t.dataset.zszw,t.value,t); });
 var ZS={lade:false,plan:null,mon:null,bank:null,am:0,fehler:'',g:''};
 const ZS_G=[['EE','Eric Eisenhardt (EE)'],['WT','Wohn(T)raum Rheinhessen (WT)'],['KiBo','Wohntraum KiBo (KiBo)']];
 const zsHeute=()=>new Date().toISOString().slice(0,10);
@@ -1671,15 +1680,16 @@ function zsFix(){ if(!ZS.plan) return null; const jetzt=zsHeute().slice(0,7), ke
     for(const e of (md.extra||[])) rows.push({id:e.id,ges:e.ges,obj:e.obj,pos:e.pos,kat:e.kat||'Einmalig',b:Number(e.betrag)||0,doc:null,extra:true});
     for(const r of rows){ if(paid[r.id]||nein[r.id]||!(r.b>0)) continue; const doc=r.doc&&typeof r.doc==='object'?r.doc:{};
       const fl=Array.isArray(doc.faellig)?doc.faellig.find(x=>String(x).slice(0,7)===k):'';
-      const sepa=/sepa|lastschrift|einzug/i.test(String(doc.info||''))||r.kat==='Darlehen';
-      out.push({typ:'fix',ges:r.ges,obj:r.obj&&!/-Allgemein$/.test(r.obj)?r.obj:'',art:'Fixkosten'+(r.kat?' · '+r.kat:''),n:r.pos||'',b:r.b,faellig:fl||k+'-01',sepa,monat:k,datei:doc.datei||''}); } }
+      const zw=ZW.fix[r.id]||(/sepa|lastschrift|einzug/i.test(String(doc.info||''))||r.kat==='Darlehen'?'sepa':'ueb');
+      out.push({typ:'fix',id:r.id,kat:r.kat||'',zw,sepa:zw==='sepa',ges:r.ges,obj:r.obj&&!/-Allgemein$/.test(r.obj)?r.obj:'',art:'Fixkosten',n:r.pos||'',b:r.b,faellig:fl||k+'-01',monat:k,datei:doc.datei||''}); } }
   return out; }
 /* Offene Belege: weder einer Zahlung zugeordnet noch als bezahlt markiert, nicht ignoriert, kein Dauerbeleg. Ohne Erfassung als offene Rechnung erst ab November 2026 (seitdem werden Belege mit den Zahlungen verknüpft) */
 function zsGes(f,i){ const g=bvGes(f,i); if(['EE','WT','KiBo'].includes(g)) return g; const o=(OBJV||[]).find(x=>x.kz===f.pre||x.kz===(i&&i.obj)); return o?o.ges:''; }
 function zsBelege(){ if(!spBereit()||SP.fehler) return null; const Z=spZugeordnet(), idx=spIndex(), byId=new Map(items().map(it=>[it.id,it])), out=[];
   for(const f of bvAlle()){ const i=bvInfo(f,Z,byId,idx); if(i.bez||i.ign||i.ent||i.dd) continue; const o=BOFF[f.id], d=bvDatum(f)||'';
     if(!o&&(d<'2026-11-01'||f.betrag==null)) continue;
-    out.push({typ:'beleg',f,ges:o&&o.ges?o.ges:zsGes(f,i),obj:o?o.obj||'':i.obj||'',art:o?(IR_ART.find(a=>a[0]===o.art)||['','Rechnung'])[1]:'Rechnung',n:(o&&o.abs)||f.abs||f.name,b:o?Number(o.betrag)||0:Math.abs(Number(f.betrag)||0),faellig:o&&o.faellig?o.faellig:(d?irPlus(d,14):''),geschaetzt:!(o&&o.faellig),sepa:!!i.sepa,d,rnr:o&&o.rnr||''}); }
+    const akey=qrKey(f), zw=ZW.abs[akey]||(i.sepa?'sepa':'ueb');
+    out.push({typ:'beleg',f,akey,zw,ges:o&&o.ges?o.ges:zsGes(f,i),obj:o?o.obj||'':i.obj||'',art:o?(IR_ART.find(a=>a[0]===o.art)||['','Rechnung'])[1]:'Rechnung',n:(o&&o.abs)||f.abs||f.name,b:o?Number(o.betrag)||0:Math.abs(Number(f.betrag)||0),faellig:o&&o.faellig?o.faellig:(d?irPlus(d,14):''),geschaetzt:!(o&&o.faellig),sepa:zw==='sepa',d,rnr:o&&o.rnr||''}); }
   return out; }
 function zsKonten(){ const K=(ZS.bank&&ZS.bank.konten)||[]; const kn=new Map((konten||[]).map(k=>[String(k.iban||'').replace(/\s/g,'').toUpperCase(),k]));
   return K.filter(k=>!k.fehler&&typeof k.saldo==='number').map(k=>{ const s=kn.get(String(k.iban||'').replace(/\s/g,'').toUpperCase())||{};
@@ -1698,19 +1708,22 @@ function zsHtml(){ zsLaden(); irObjLaden(); const F=zsFix(), B=zsBelege(), K=zsK
       +(ueb?'<div class="zs-z neg"><span>davon überfällig</span><b>'+ueb+' Posten</b></div>':'')
       +'<div class="zs-z zs-s"><span>nach Zahlung</span><b class="'+(nach<0?'neg':'pos')+'">'+(ZS.bank&&f&&b?eur(nach):'–')+'</b></div></button>'; }
   h+='</div>';
-  if(ZS.g){ const g=ZS.g, L=(F||[]).filter(x=>x.ges===g).concat((B||[]).filter(x=>x.ges===g)).sort((a,b)=>String(a.faellig||'9').localeCompare(String(b.faellig||'9'))||a.n.localeCompare(b.n,'de')), k=K.filter(x=>x.ges===g).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
-    h+='<div class="zs-l"><div class="zs-lk"><b>'+esc((ZS_G.find(x=>x[0]===g)||['',g])[1])+'</b><span class="sub">'+L.length+' offene Posten · '+eur(su(L))+'</span><button class="bb-lnk" data-zsg="'+g+'">Schließen</button></div>';
-    h+='<table class="zs-t"><thead><tr><th>Fällig</th><th>Art</th><th>Objekt</th><th>Empfänger / Posten</th><th class="n">Betrag</th><th>Zahlweg</th><th></th></tr></thead><tbody>';
-    if(!L.length) h+='<tr><td colspan="7" class="sub">Keine offenen Posten.</td></tr>';
-    for(const x of L){ const ueb=x.faellig&&x.faellig<heute;
-      h+='<tr class="'+(ueb?'zs-ueb':'')+'"><td class="nw">'+esc(x.faellig?dmy(x.faellig):'–')+(x.geschaetzt&&x.faellig?' <span class="sub" title="Kein Fälligkeitsdatum erfasst – Rechnungsdatum plus 14 Tage">ca.</span>':'')+(ueb?'<div class="zs-ue">überfällig</div>':'')+'</td>'
-        +'<td>'+esc(x.art)+(x.typ==='fix'&&x.monat?'<div class="sub">'+esc(bvDmy(x.monat))+'</div>':'')+'</td><td>'+esc(x.obj||'Allgemein')+'</td>'
-        +'<td>'+(x.typ==='beleg'?'<a href="#" data-kaopen="'+esc(x.f.id)+'">'+esc(x.n)+'</a>'+(x.rnr?'<div class="sub">'+esc(x.rnr)+'</div>':'<div class="sub">'+esc(x.f.name)+'</div>'):esc(x.n)+(x.datei?'<div class="sub">'+esc(x.datei)+'</div>':''))+'</td>'
-        +'<td class="n nw">'+eur(x.b)+'</td><td>'+(x.sepa?'<span class="pill ok">SEPA-Lastschrift</span>':'<span class="pill mid">Überweisung</span>')+'</td>'
-        +'<td class="nw">'+(x.typ==='beleg'&&!x.sepa?'<button class="kz-olb" data-zsqr="'+esc(x.f.id)+'">Überweisen</button>':'')+'<button class="kz-olb" data-zskop="'+esc(String(x.b.toFixed(2)).replace('.',','))+'" title="Betrag kopieren">Betrag kopieren</button></td></tr>'; }
-    h+='</tbody></table>';
-    if(k.length) h+='<div class="zs-kt"><div class="lab">Kontostände</div>'+k.map(x=>'<div class="zs-z"><span>'+esc(x.name)+' <span class="sub">'+esc(x.iban)+'</span> <button class="kz-olb" data-zskop="'+esc(x.iban)+'" title="IBAN kopieren">IBAN kopieren</button></span><b>'+eur(x.saldo)+'</b></div>').join('')+'<div class="zs-z zs-s"><span>Summe</span><b>'+eur(k.reduce((a,x)=>a+x.saldo,0))+'</b></div></div>';
-    h+='<div class="sub" style="margin-top:8px">Fixkosten: nicht abgehakte Posten des laufenden Monats und noch nicht abgeschlossener Vormonate aus dem Monatswechsel. Rechnungen: Belege ohne Zahlung und nicht als bezahlt markiert (ab November 2026), dazu alle als offene Rechnung erfassten (Instandhaltung, Umbau, Fortbildung). Zahlweg SEPA, wenn der Absender als SEPA-Lastschrift markiert ist bzw. der Abschlag per Lastschrift läuft.</div></div>'; }
+  if(ZS.g){ const g=ZS.g, nm=(ZS_G.find(x=>x[0]===g)||['',g])[1], sortF=(a,b)=>String(a.faellig||'9').localeCompare(String(b.faellig||'9'))||String(a.n).localeCompare(String(b.n),'de');
+    const LF=(F||[]).filter(x=>x.ges===g).sort(sortF), LB=(B||[]).filter(x=>x.ges===g).sort(sortF), k=K.filter(x=>x.ges===g).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
+    const fz=x=>{ const u=x.faellig&&x.faellig<heute; return {v:x.faellig||'9999',t:(x.faellig?dmy(x.faellig):'–')+(x.geschaetzt&&x.faellig?' (ca.)':'')+(u?' · überfällig':'')}; };
+    const zwFeld=(key,zw)=>'<input class="zs-zw" list="zs-zw-l" data-zszw="'+esc(key)+'" value="'+esc(ZW_T[zw]||'')+'" autocomplete="off" title="Zahlweg eintragen">';
+    const unter='Stand '+dmy(heute)+' · '+nm, dn=g+'_Stand_';
+    h+='<div class="zs-l"><div class="zs-lk"><b>'+esc(nm)+'</b><span class="sub">'+(LF.length+LB.length)+' offene Posten · '+eur(su(LF)+su(LB))+'</span><button class="bb-lnk" data-zsg="'+g+'">Schließen</button></div>'
+      +'<datalist id="zs-zw-l">'+Object.values(ZW_T).map(t=>'<option value="'+esc(t)+'"></option>').join('')+'</datalist>';
+    h+=ztHtml({key:'zs-fix-'+g,titel:'Fixkosten offen',dtitel:'Offene Fixkosten '+nm,unter:unter+' · Quelle Monatswechsel Fixkosten',datei:'Offene_Fixkosten_'+g,blatt:'Fixkosten',einheit:'Posten',
+      kopf:['Fällig','Monat','Kategorie','Objekt','Posten','Betrag','Zahlweg',''],zahl:[5],sum:[5],akt:7,
+      zeilen:LF.map(x=>[fz(x),{v:x.monat,t:bvDmy(x.monat)},x.kat||'',x.obj||'Allgemein',x.n,x.b,ZW_T[x.zw],{h:zwFeld('fix:'+x.id,x.zw)+'<button class="kz-olb" data-zskop="'+esc(x.b.toFixed(2).replace('.',','))+'">Betrag kopieren</button>'}])});
+    h+=ztHtml({key:'zs-re-'+g,titel:'Rechnungen offen',dtitel:'Offene Rechnungen '+nm,unter:unter+' · Quelle Belege',datei:'Offene_Rechnungen_'+g,blatt:'Rechnungen',einheit:'Rechnungen',
+      kopf:['Fällig','Art','Objekt','Empfänger','Rechnung / Datei','Betrag','Zahlweg',''],zahl:[5],sum:[5],akt:7,
+      zeilen:LB.map(x=>[fz(x),x.art,x.obj||'Allgemein',x.n,x.rnr||x.f.name,x.b,ZW_T[x.zw],{h:zwFeld('abs:'+x.akey,x.zw)+(x.zw==='ueb'?'<button class="kz-olb" data-zsqr="'+esc(x.f.id)+'">Überweisen</button>':'')+'<button class="kz-olb" data-kaopen="'+esc(x.f.id)+'">Öffnen</button><button class="kz-olb" data-zskop="'+esc(x.b.toFixed(2).replace('.',','))+'">Betrag kopieren</button>'}])});
+    if(k.length) h+=ztHtml({key:'zs-k-'+g,titel:'Kontostände',dtitel:'Kontostände '+nm,unter:unter+' · Quelle Bankkonten',datei:'Kontostaende_'+g,blatt:'Konten',einheit:'Konten',
+      kopf:['Konto','IBAN','Stand','Kontostand',''],zahl:[3],sum:[3],akt:4,zeilen:k.map(x=>[x.name,x.iban,{v:x.am,t:dmy(x.am)},x.saldo,{h:'<button class="kz-olb" data-zskop="'+esc(x.iban)+'">IBAN kopieren</button>'}])});
+    h+='<div class="sub" style="margin-top:8px">Fixkosten: nicht abgehakte Posten des laufenden Monats und noch nicht abgeschlossener Vormonate aus dem Monatswechsel. Rechnungen: Belege ohne Zahlung und nicht als bezahlt markiert (ab November 2026), dazu alle als offene Rechnung erfassten (Instandhaltung, Umbau, Fortbildung). Den Zahlweg trägst du in der letzten Spalte ein; bei Rechnungen gilt er für alle Rechnungen desselben Absenders.</div></div>'; }
   return h+'</div>'; }
 async function zsKopieren(t){ try{ await navigator.clipboard.writeText(t); return true; }catch(e){ const a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); let ok=false; try{ ok=document.execCommand('copy'); }catch(e2){} a.remove(); return ok; } }
 document.addEventListener('click',async e=>{ const t=e.target.closest('[data-zsg],[data-zsqr],[data-zskop],[data-qrkop]'); if(!t) return; const d=t.dataset;
@@ -1719,6 +1732,47 @@ document.addEventListener('click',async e=>{ const t=e.target.closest('[data-zsg
   if(d.zskop||d.qrkop){ e.preventDefault(); let v=d.zskop; if(d.qrkop){ const el=$(d.qrkop); v=el?el.value.trim():''; if(d.qrkop==='qr-iban') v=v.replace(/\s/g,'').toUpperCase(); }
     if(!v){ toast('Feld ist leer.'); return; } const ok=await zsKopieren(v); toast(ok?'Kopiert: '+v:'Kopieren nicht möglich – bitte markieren und mit Cmd+C kopieren.'); return; } });
 window.addEventListener('focus',()=>{ if(tab==='belege'&&ZS.plan&&Date.now()-ZS.am>60000){ zsLaden(); } });
+/* ---------- Listen wie im FinanzBlick: Klick auf Spaltenüberschrift sortiert, Klick auf Wert filtert, PDF und Excel ---------- */
+const ZT={}, ZTDEF={};
+const ztNatur=(a,b)=>String(a||'').localeCompare(String(b||''),'de',{numeric:true});
+const ztT=(def,c,v)=>v&&typeof v==='object'?(v.t!=null?String(v.t):''):(def.zahl||[]).includes(c)?eur(v):String(v==null?'':v);
+const ztV=v=>v&&typeof v==='object'?(v.v!=null?v.v:v.t):v;
+function ztZeilen(def){ const st=ZT[def.key]||{f:{}}; let Z=def.zeilen.filter(r=>Object.keys(st.f).every(c=>ztT(def,+c,r[c])===st.f[c]));
+  if(st.s!=null){ const c=st.s, d=st.dir; Z=Z.slice().sort((a,b)=>{ const x=ztV(a[c]), y=ztV(b[c]); return (typeof x==='number'&&typeof y==='number'?x-y:ztNatur(x,y))*d; }); }
+  return Z; }
+const ztSum=(Z,c)=>Z.reduce((a,r)=>a+(Number(ztV(r[c]))||0),0);
+function ztHtml(def){ ZTDEF[def.key]=def; const st=ZT[def.key]=ZT[def.key]||{f:{}}; const Z=ztZeilen(def), zs=def.zahl||[], su=def.sum||[], ak=def.akt, fk=Object.keys(st.f);
+  let h='<div class="ztl"><div class="ztk"><b>'+esc(def.titel)+'</b><span class="sub">'+Z.length+(fk.length?' von '+def.zeilen.length:'')+' '+esc(def.einheit||'Einträge')+'</span><span class="ztr"><button class="kz-olb" data-ztdl="'+def.key+'|pdf">PDF</button><button class="kz-olb" data-ztdl="'+def.key+'|xlsx">Excel</button></span></div>';
+  h+=fk.length?'<div class="ztf">Gefiltert nach: '+fk.map(c=>'<button class="kz-olb" data-ztx="'+def.key+'|'+c+'">'+esc(def.kopf[c])+' = '+esc(st.f[c]||'leer')+' · aufheben</button>').join('')+(fk.length>1?'<button class="kz-olb" data-ztx="'+def.key+'|*">alle Filter aufheben</button>':'')+'</div>'
+    :'<div class="ztf sub">Spaltenüberschrift anklicken = sortieren, Wert anklicken = Liste danach filtern.</div>';
+  h+='<div class="zts"><table class="zs-t"><thead><tr>'+def.kopf.map((k,c)=>c===ak?'<th></th>':'<th class="zth'+(zs.includes(c)?' n':'')+(st.s===c?' an':'')+'" data-zts="'+def.key+'|'+c+'">'+esc(k)+(st.s===c?(st.dir>0?' auf':' ab'):'')+'</th>').join('')+'</tr></thead><tbody>';
+  h+=Z.map(r=>{ const ue=/überfällig/.test(ztT(def,0,r[0])); return '<tr'+(ue?' class="zs-ueb"':'')+'>'+r.map((v,c)=>{ if(c===ak) return '<td class="nw">'+((v&&v.h)||'')+'</td>'; return '<td class="'+(zs.includes(c)?'n nw ':'')+'ztz" data-ztf="'+def.key+'|'+c+'">'+esc(ztT(def,c,v))+'</td>'; }).join('')+'</tr>'; }).join('');
+  if(!Z.length) h+='<tr><td colspan="'+def.kopf.length+'" class="sub">Keine Einträge'+(fk.length?' für diesen Filter':'')+'.</td></tr>';
+  if(su.length){ const a=Math.min(...su); h+='<tr class="zt-sum"><td colspan="'+a+'">Summe</td>'+def.kopf.slice(a).map((k,i)=>su.includes(a+i)?'<td class="n nw">'+eur(ztSum(Z,a+i))+'</td>':'<td></td>').join('')+'</tr>'; }
+  return h+'</tbody></table></div></div>'; }
+function ztSkript(src){ return new Promise((res,rej)=>{ if(document.querySelector('script[src="'+src+'"]')) return res(); const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('Bibliothek nicht geladen')); document.head.appendChild(s); }); }
+async function ztDownload(key,art){ const def=ZTDEF[key]; if(!def) return; const st=ZT[key]||{f:{}}, fk=Object.keys(st.f), zs=def.zahl||[], su=def.sum||[], heute=new Date().toISOString().slice(0,10);
+  const cols=def.kopf.map((k,c)=>c).filter(c=>c!==def.akt), Z=ztZeilen(def), kopf=cols.map(c=>def.kopf[c]);
+  const zeilen=Z.map(r=>cols.map(c=>zs.includes(c)?r2(Number(ztV(r[c]))||0):ztT(def,c,r[c])));
+  const fuss=su.length?cols.map((c,i)=>su.includes(c)?r2(ztSum(Z,c)):i===0?'Summe':''):null, zi=cols.map((c,i)=>zs.includes(c)?i:-1).filter(i=>i>=0);
+  const unter=[def.unter||'',fk.length?'Filter: '+fk.map(c=>def.kopf[c]+' = '+(st.f[c]||'leer')).join(', '):''].filter(Boolean).join(' · ');
+  const titel=def.dtitel||def.titel, datei=(def.datei+(fk.length?'_gefiltert':'')+'_Stand_'+heute).replace(/[^\w.\-]+/g,'_');
+  if(art==='xlsx'){ await ztSkript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    const aoa=[[titel],[unter],[],kopf].concat(zeilen).concat(fuss?[fuss]:[]); const ws=XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols']=kopf.map((k,i)=>({wch:Math.min(45,Math.max(8,k.length+2,...zeilen.map(r=>String(r[i]).length+(zi.includes(i)?5:1))))}));
+    for(let i=4;i<aoa.length;i++) for(const c of zi){ const a=XLSX.utils.encode_cell({r:i,c}); if(ws[a]) ws[a].z='#,##0.00 "€"'; }
+    const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,String(def.blatt||'Liste').slice(0,31)); XLSX.writeFile(wb,datei+'.xlsx'); return; }
+  await ztSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'); await ztSkript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  const fm=(v,i)=>zi.includes(i)?eur(v):v; const cs={}; zi.forEach(i=>cs[i]={halign:'right'});
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:kopf.length>6?'landscape':'portrait'}); doc.setFontSize(13); doc.text(titel,14,16); doc.setFontSize(9); doc.text(unter,14,22);
+  doc.autoTable({startY:27,head:[kopf],body:zeilen.map(r=>r.map(fm)),foot:fuss?[fuss.map((v,i)=>zi.includes(i)?{content:fm(v,i),styles:{halign:'right'}}:v)]:undefined,styles:{fontSize:8,cellPadding:1.5},headStyles:{fillColor:[47,93,138]},footStyles:{fillColor:[238,241,245],textColor:20},columnStyles:cs,showFoot:'lastPage'});
+  doc.save(datei+'.pdf'); }
+document.addEventListener('click',e=>{
+  const th=e.target.closest('th[data-zts]'); if(th){ const [k,c]=th.dataset.zts.split('|'), st=ZT[k], n=+c; if(st.s===n){ if(st.dir>0) st.dir=-1; else st.s=null; } else { st.s=n; st.dir=1; } render(); return; }
+  const td=e.target.closest('td[data-ztf]'); if(td){ const [k,c]=td.dataset.ztf.split('|'), st=ZT[k], v=td.textContent; if(st.f[c]===v) delete st.f[c]; else st.f[c]=v; render(); return; }
+  const b=e.target.closest('button'); if(!b) return;
+  if(b.dataset.ztx){ const [k,c]=b.dataset.ztx.split('|'); if(c==='*') ZT[k].f={}; else delete ZT[k].f[c]; render(); return; }
+  if(b.dataset.ztdl){ const [k,a]=b.dataset.ztdl.split('|'), alt=b.textContent; b.disabled=true; b.textContent='Erstellt …'; ztDownload(k,a).catch(err=>toast('Download nicht möglich: '+(err.message||err))).finally(()=>{ b.disabled=false; b.textContent=alt; }); } });
 function bvStart(){ const S=spBereit()&&!SP.fehler?bvAlle():null;
   let h=zsHtml()+'<div class="bv-kopf"><h2 class="bv-t">Belegverwaltung</h2>'+(canWrite?'<button class="bv-hoch" data-bvup="1">Hochladen</button>':'')+'</div>';
   if(SP.fehler) h+='<div class="note warnbox">'+esc(SP.fehler)+'</div>';
@@ -3216,6 +3270,7 @@ render();
   const done=(k)=>{loaded[k]=1; invalidate(); softRender(); nhAutoPruefen();};
   db.doc('stamm/nahaussync').onSnapshot(s=>{ NHS.stand=s.exists?clone(s.data()):{}; nhAutoPruefen(); softRender(); },()=>{ NHS.stand={}; nhAutoPruefen(); });
   db.doc('stamm/objekte').onSnapshot(s=>{ const d=s.exists?clone(s.data()):{}; objekte=d.objekte||[]; bvOsNeu(); done('o'); setTimeout(()=>{ try{ irObjLaden(); }catch(e){} },1500); },()=>done('o'));
+  db.doc('stamm/zahlweg').onSnapshot(s=>{ const d=s.exists?clone(s.data()):{}; ZW={fix:d.fix||{},abs:d.abs||{}}; if(tab==='belege') softRender(); },()=>{});
   db.doc('stamm/konten').onSnapshot(s=>{ konten=(s.exists?clone(s.data()).konten:null)||[]; done('k'); },()=>done('k'));
   db.doc('stamm/regeln').onSnapshot(s=>{ regeln=(s.exists?clone(s.data()).regeln:null)||[]; done('r'); },()=>done('r'));
   db.doc('stamm/fixkosten').onSnapshot(s=>{ plan=(s.exists?clone(s.data()).plan:null)||[]; invalidate(); softRender(); },()=>{});
