@@ -50,6 +50,7 @@ export const NAV = [
   { type: 'group', key: 'v-buchhaltung', icon: 'ti-calculator', label: 'Buchhaltung', mod: 'verwalto', items: [
     { href: '/buchhaltung/bankkonten', icon: 'ti-building-bank', label: 'Bankkonten' },
     { href: '/buchhaltung/abschluesse', icon: 'ti-report-analytics', label: 'Abschlüsse' },
+    { href: '/buchhaltung/belege', icon: 'ti-file-invoice', label: 'Belege', perm: '/buchhaltung/buchungen' },
     { href: '/buchhaltung/buchungen', icon: 'ti-arrows-exchange', label: 'Buchungen' },
     { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Monatswechsel Fixkosten' },
     { href: '/betriebskosten', icon: 'ti-receipt-2', label: 'Betriebskostenabrechnung' },
@@ -117,6 +118,7 @@ export const NAV = [
     { href: '/backoffice-kosten', icon: 'ti-cash-banknote', label: 'Backoffice-Kosten & Umlage je Wohneinheit' },
   ] },
   { type: 'group', key: 'buchhaltung', icon: 'ti-calculator', label: 'Buchhaltung', area: ['hv', 'backoffice'], mod: 'controlling', items: [
+    { href: '/buchhaltung/belege', icon: 'ti-file-invoice', label: 'Belege', perm: '/buchhaltung/buchungen' },
     { href: '/buchhaltung/buchungen', icon: 'ti-arrows-exchange', label: 'Buchungen' },
     { href: '/buchhaltung/abschluesse', icon: 'ti-report-analytics', label: 'Abschlüsse' },
     { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Monatswechsel Fixkosten' },
