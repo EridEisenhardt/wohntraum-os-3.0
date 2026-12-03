@@ -312,6 +312,15 @@ table th{background:var(--bb-grau);color:var(--bb-text2);text-transform:uppercas
 @media (max-width:1100px){.kz{grid-template-columns:32px 1fr 110px;min-height:0}.kz>.kz-z2{grid-column:2/-1;grid-row:2;padding-left:0}.kz>.kz-z2:before{display:none}.kz>.kz-m{grid-column:3;grid-row:3;padding-top:0}.kz>.kz-r{grid-column:1/-1;grid-row:4;flex-direction:row;padding:8px}}
 /* Belegverwaltung wie BuchhaltungsButler */
 .bv-pad{padding:14px 0 30px}
+.zs{padding:6px 24px 18px}.zs-kopf{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.zs-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.zs-k{text-align:left;background:var(--card);border:1px solid var(--bb-rand);border-radius:4px;padding:14px 16px;cursor:pointer;font:inherit;color:var(--bb-text)}
+.zs-k:hover,.zs-k.on{border-color:var(--bb-orange)}.zs-k.on{box-shadow:inset 0 0 0 1px var(--bb-orange)}
+.zs-n{font-weight:700;font-size:16px;margin-bottom:8px}.zs-z{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:14px}.zs-z b{white-space:nowrap}
+.zs-s{border-top:1px solid var(--bb-rand);margin-top:6px;padding-top:7px}.zs-z.neg span,.zs-z.neg b,.zs .neg{color:var(--bb-rot)}.zs .pos{color:#1f8a4c}
+.zs-l{margin-top:16px;background:var(--card);border:1px solid var(--bb-rand);border-radius:4px;padding:12px 16px}.zs-lk{display:flex;align-items:baseline;gap:12px;margin-bottom:8px}.zs-lk .bb-lnk{margin-left:auto}
+.zs-t{width:100%;border-collapse:collapse;font-size:14px}.zs-t th{text-align:left;font-size:12px;color:var(--bb-text2);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--bb-rand)}.zs-t td{padding:7px 8px;border-bottom:1px solid var(--bb-rand);vertical-align:top}.zs-t .n{text-align:right}.zs-t .nw{white-space:nowrap}.zs-t .kz-olb{margin:0 0 4px 6px}
+.zs-ueb td:first-child{color:var(--bb-rot)}.zs-ue{font-size:12px;color:var(--bb-rot)}.zs-kt{margin-top:12px;max-width:640px}
 .bv-kopf{display:flex;align-items:center;gap:14px;padding:6px 24px 18px;flex-wrap:wrap}
 .bv-t{font-size:34px;font-weight:400;margin:0;color:var(--bb-text)}
 .bv-hoch{margin-left:auto;background:var(--bb-knopf);color:var(--bb-text);border:0;border-radius:2px;font-weight:700;height:44px;padding:0 22px;cursor:pointer;font-size:15px}
@@ -1642,8 +1651,76 @@ function bvListe(){ const D=bvDateien(); const Z=spZugeordnet(), idx=spIndex(), 
   L.sort((a,b)=>{ const x=key(a),y=key(b); return (x<y?-1:x>y?1:0)*BV.dir||a.f.name.localeCompare(b.f.name,'de'); });
   return Object.assign({},D,{L}); }
 const bvAnz=L=>L==null?'':L.length+' Beleg'+(L.length===1?'':'e');
+/* ---------- Startseite Belege: offene Zahlungen je Gesellschaft (Fixkosten aus dem Monatswechsel, offene Belege, Kontostand) ---------- */
+var ZS={lade:false,plan:null,mon:null,bank:null,am:0,fehler:'',g:''};
+const ZS_G=[['EE','Eric Eisenhardt (EE)'],['WT','Wohn(T)raum Rheinhessen (WT)'],['KiBo','Wohntraum KiBo (KiBo)']];
+const zsHeute=()=>new Date().toISOString().slice(0,10);
+async function zsLaden(){ if(ZS.lade||(ZS.plan&&Date.now()-ZS.am<60000)) return; const S=abSb(); if(!S) return; ZS.lade=true; const j=zsHeute().slice(0,4);
+  try{ const [p,m,b]=await Promise.all([S.from('os_docs').select('data').eq('app','mw').eq('pfad','stamm/plan').maybeSingle(),
+      S.from('os_docs').select('pfad,data').eq('app','mw').like('pfad','monate/'+j+'-%'),
+      S.from('os_docs').select('data').eq('app','oc').eq('pfad','bank/stand').maybeSingle()]);
+    const e=[p,m,b].find(x=>x&&x.error); if(e) throw e.error;
+    ZS.plan=(p.data&&p.data.data&&p.data.data.rows)||[]; ZS.mon={}; for(const r of (m.data||[])) ZS.mon[r.pfad.slice(7)]=r.data||{}; ZS.bank=(b.data&&b.data.data)||null; ZS.fehler=''; }
+  catch(err){ ZS.fehler=(err&&err.message)||String(err); ZS.plan=ZS.plan||[]; ZS.mon=ZS.mon||{}; }
+  ZS.lade=false; ZS.am=Date.now(); if(tab==='belege') softRender(); }
+/* Fixkosten: laufender Monat und frühere, noch nicht abgeschlossene Monate des Jahres – nicht abgehakt, nicht ausgesetzt */
+function zsFix(){ if(!ZS.plan) return null; const jetzt=zsHeute().slice(0,7), keys=new Set([jetzt]), out=[];
+  for(const [k,md] of Object.entries(ZS.mon||{})) if(k<jetzt&&!md.abgeschlossen) keys.add(k);
+  for(const k of [...keys].sort()){ const md=ZS.mon[k]||{}; if(md.abgeschlossen) continue; const i=Number(k.slice(5))-1, ov=md.betrag||{}, paid=md.paid||{}, nein=md.nein||{};
+    const rows=[]; for(const r of ZS.plan){ const pv=r.plan&&r.plan[i]; if(pv==null||pv===0) continue; rows.push({id:r.id,ges:r.ges,obj:r.obj,pos:r.pos,kat:r.kat||'',b:ov[r.id]!=null?Number(ov[r.id]):Number(pv),doc:r.doc||null}); }
+    for(const e of (md.extra||[])) rows.push({id:e.id,ges:e.ges,obj:e.obj,pos:e.pos,kat:e.kat||'Einmalig',b:Number(e.betrag)||0,doc:null,extra:true});
+    for(const r of rows){ if(paid[r.id]||nein[r.id]||!(r.b>0)) continue; const doc=r.doc&&typeof r.doc==='object'?r.doc:{};
+      const fl=Array.isArray(doc.faellig)?doc.faellig.find(x=>String(x).slice(0,7)===k):'';
+      const sepa=/sepa|lastschrift|einzug/i.test(String(doc.info||''))||r.kat==='Darlehen';
+      out.push({typ:'fix',ges:r.ges,obj:r.obj&&!/-Allgemein$/.test(r.obj)?r.obj:'',art:'Fixkosten'+(r.kat?' · '+r.kat:''),n:r.pos||'',b:r.b,faellig:fl||k+'-01',sepa,monat:k,datei:doc.datei||''}); } }
+  return out; }
+/* Offene Belege: weder einer Zahlung zugeordnet noch als bezahlt markiert, nicht ignoriert, kein Dauerbeleg. Ohne Erfassung als offene Rechnung erst ab November 2026 (seitdem werden Belege mit den Zahlungen verknüpft) */
+function zsGes(f,i){ const g=bvGes(f,i); if(['EE','WT','KiBo'].includes(g)) return g; const o=(OBJV||[]).find(x=>x.kz===f.pre||x.kz===(i&&i.obj)); return o?o.ges:''; }
+function zsBelege(){ if(!spBereit()||SP.fehler) return null; const Z=spZugeordnet(), idx=spIndex(), byId=new Map(items().map(it=>[it.id,it])), out=[];
+  for(const f of bvAlle()){ const i=bvInfo(f,Z,byId,idx); if(i.bez||i.ign||i.ent||i.dd) continue; const o=BOFF[f.id], d=bvDatum(f)||'';
+    if(!o&&(d<'2026-11-01'||f.betrag==null)) continue;
+    out.push({typ:'beleg',f,ges:o&&o.ges?o.ges:zsGes(f,i),obj:o?o.obj||'':i.obj||'',art:o?(IR_ART.find(a=>a[0]===o.art)||['','Rechnung'])[1]:'Rechnung',n:(o&&o.abs)||f.abs||f.name,b:o?Number(o.betrag)||0:Math.abs(Number(f.betrag)||0),faellig:o&&o.faellig?o.faellig:(d?irPlus(d,14):''),geschaetzt:!(o&&o.faellig),sepa:!!i.sepa,d,rnr:o&&o.rnr||''}); }
+  return out; }
+function zsKonten(){ const K=(ZS.bank&&ZS.bank.konten)||[]; const kn=new Map((konten||[]).map(k=>[String(k.iban||'').replace(/\s/g,'').toUpperCase(),k]));
+  return K.filter(k=>!k.fehler&&typeof k.saldo==='number').map(k=>{ const s=kn.get(String(k.iban||'').replace(/\s/g,'').toUpperCase())||{};
+    const g=s.ges?(/kibo/i.test(s.ges)?'KiBo':s.ges):/kibo/i.test(k.inhaber||'')?'KiBo':/wohn/i.test(k.inhaber||'')?'WT':/eisenhardt/i.test(k.inhaber||'')?'EE':'';
+    return {ges:g,name:s.name||k.iban,iban:k.iban,saldo:k.saldo,am:k.saldoAm||''}; }); }
+function zsHtml(){ zsLaden(); irObjLaden(); const F=zsFix(), B=zsBelege(), K=zsKonten(), heute=zsHeute(), su=L=>L.reduce((a,x)=>a+x.b,0);
+  let h='<div class="zs"><div class="zs-kopf"><h2 class="bv-t">Offene Zahlungen</h2><span class="sub">Fixkosten aus dem Monatswechsel, offene Rechnungen aus den Belegen und der aktuelle Kontostand je Gesellschaft'+(ZS.bank&&ZS.bank.am?' · Kontostand vom '+esc(dmy(String(ZS.bank.am).slice(0,10)))+', '+esc(new Date(ZS.bank.am).toTimeString().slice(0,5))+' Uhr':'')+'</span></div>';
+  if(ZS.fehler) h+='<div class="note warnbox">Daten konnten nicht geladen werden: '+esc(ZS.fehler)+'</div>';
+  h+='<div class="zs-g">';
+  for(const [g,gn] of ZS_G){ const f=F?F.filter(x=>x.ges===g):null, b=B?B.filter(x=>x.ges===g):null, k=K.filter(x=>x.ges===g), ks=k.reduce((a,x)=>a+x.saldo,0);
+    const fs=f?su(f):null, bs=b?su(b):null, ueb=(f||[]).concat(b||[]).filter(x=>x.faellig&&x.faellig<heute).length, nach=ks-(fs||0)-(bs||0);
+    h+='<button class="zs-k'+(ZS.g===g?' on':'')+'" data-zsg="'+g+'"><div class="zs-n">'+esc(gn)+'</div>'
+      +'<div class="zs-z"><span>Kontostand</span><b>'+(ZS.bank?eur(ks):'–')+'</b></div>'
+      +'<div class="zs-z"><span>Fixkosten offen'+(f?' ('+f.length+')':'')+'</span><b>'+(f?eur(fs):'Lade …')+'</b></div>'
+      +'<div class="zs-z"><span>Rechnungen offen'+(b?' ('+b.length+')':'')+'</span><b>'+(b?eur(bs):'Lade …')+'</b></div>'
+      +(ueb?'<div class="zs-z neg"><span>davon überfällig</span><b>'+ueb+' Posten</b></div>':'')
+      +'<div class="zs-z zs-s"><span>nach Zahlung</span><b class="'+(nach<0?'neg':'pos')+'">'+(ZS.bank&&f&&b?eur(nach):'–')+'</b></div></button>'; }
+  h+='</div>';
+  if(ZS.g){ const g=ZS.g, L=(F||[]).filter(x=>x.ges===g).concat((B||[]).filter(x=>x.ges===g)).sort((a,b)=>String(a.faellig||'9').localeCompare(String(b.faellig||'9'))||a.n.localeCompare(b.n,'de')), k=K.filter(x=>x.ges===g).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true}));
+    h+='<div class="zs-l"><div class="zs-lk"><b>'+esc((ZS_G.find(x=>x[0]===g)||['',g])[1])+'</b><span class="sub">'+L.length+' offene Posten · '+eur(su(L))+'</span><button class="bb-lnk" data-zsg="'+g+'">Schließen</button></div>';
+    h+='<table class="zs-t"><thead><tr><th>Fällig</th><th>Art</th><th>Objekt</th><th>Empfänger / Posten</th><th class="n">Betrag</th><th>Zahlweg</th><th></th></tr></thead><tbody>';
+    if(!L.length) h+='<tr><td colspan="7" class="sub">Keine offenen Posten.</td></tr>';
+    for(const x of L){ const ueb=x.faellig&&x.faellig<heute;
+      h+='<tr class="'+(ueb?'zs-ueb':'')+'"><td class="nw">'+esc(x.faellig?dmy(x.faellig):'–')+(x.geschaetzt&&x.faellig?' <span class="sub" title="Kein Fälligkeitsdatum erfasst – Rechnungsdatum plus 14 Tage">ca.</span>':'')+(ueb?'<div class="zs-ue">überfällig</div>':'')+'</td>'
+        +'<td>'+esc(x.art)+(x.typ==='fix'&&x.monat?'<div class="sub">'+esc(bvDmy(x.monat))+'</div>':'')+'</td><td>'+esc(x.obj||'Allgemein')+'</td>'
+        +'<td>'+(x.typ==='beleg'?'<a href="#" data-kaopen="'+esc(x.f.id)+'">'+esc(x.n)+'</a>'+(x.rnr?'<div class="sub">'+esc(x.rnr)+'</div>':'<div class="sub">'+esc(x.f.name)+'</div>'):esc(x.n)+(x.datei?'<div class="sub">'+esc(x.datei)+'</div>':''))+'</td>'
+        +'<td class="n nw">'+eur(x.b)+'</td><td>'+(x.sepa?'<span class="pill ok">SEPA-Lastschrift</span>':'<span class="pill mid">Überweisung</span>')+'</td>'
+        +'<td class="nw">'+(x.typ==='beleg'&&!x.sepa?'<button class="kz-olb" data-zsqr="'+esc(x.f.id)+'">Überweisen</button>':'')+'<button class="kz-olb" data-zskop="'+esc(String(x.b.toFixed(2)).replace('.',','))+'" title="Betrag kopieren">Betrag kopieren</button></td></tr>'; }
+    h+='</tbody></table>';
+    if(k.length) h+='<div class="zs-kt"><div class="lab">Kontostände</div>'+k.map(x=>'<div class="zs-z"><span>'+esc(x.name)+' <span class="sub">'+esc(x.iban)+'</span> <button class="kz-olb" data-zskop="'+esc(x.iban)+'" title="IBAN kopieren">IBAN kopieren</button></span><b>'+eur(x.saldo)+'</b></div>').join('')+'<div class="zs-z zs-s"><span>Summe</span><b>'+eur(k.reduce((a,x)=>a+x.saldo,0))+'</b></div></div>';
+    h+='<div class="sub" style="margin-top:8px">Fixkosten: nicht abgehakte Posten des laufenden Monats und noch nicht abgeschlossener Vormonate aus dem Monatswechsel. Rechnungen: Belege ohne Zahlung und nicht als bezahlt markiert (ab November 2026), dazu alle als offene Rechnung erfassten (Instandhaltung, Umbau, Fortbildung). Zahlweg SEPA, wenn der Absender als SEPA-Lastschrift markiert ist bzw. der Abschlag per Lastschrift läuft.</div></div>'; }
+  return h+'</div>'; }
+async function zsKopieren(t){ try{ await navigator.clipboard.writeText(t); return true; }catch(e){ const a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); let ok=false; try{ ok=document.execCommand('copy'); }catch(e2){} a.remove(); return ok; } }
+document.addEventListener('click',async e=>{ const t=e.target.closest('[data-zsg],[data-zsqr],[data-zskop],[data-qrkop]'); if(!t) return; const d=t.dataset;
+  if(d.zsg){ ZS.g=ZS.g===d.zsg?'':d.zsg; render(); return; }
+  if(d.zsqr){ const f=bvAlle0().find(x=>x.id===d.zsqr); if(f) qrOeffnen(f); else toast('Beleg nicht gefunden.'); return; }
+  if(d.zskop||d.qrkop){ e.preventDefault(); let v=d.zskop; if(d.qrkop){ const el=$(d.qrkop); v=el?el.value.trim():''; if(d.qrkop==='qr-iban') v=v.replace(/\s/g,'').toUpperCase(); }
+    if(!v){ toast('Feld ist leer.'); return; } const ok=await zsKopieren(v); toast(ok?'Kopiert: '+v:'Kopieren nicht möglich – bitte markieren und mit Cmd+C kopieren.'); return; } });
+window.addEventListener('focus',()=>{ if(tab==='belege'&&ZS.plan&&Date.now()-ZS.am>60000){ zsLaden(); } });
 function bvStart(){ const S=spBereit()&&!SP.fehler?bvAlle():null;
-  let h='<div class="bv-kopf"><h2 class="bv-t">Belegverwaltung</h2>'+(canWrite?'<button class="bv-hoch" data-bvup="1">Hochladen</button>':'')+'</div>';
+  let h=zsHtml()+'<div class="bv-kopf"><h2 class="bv-t">Belegverwaltung</h2>'+(canWrite?'<button class="bv-hoch" data-bvup="1">Hochladen</button>':'')+'</div>';
   if(SP.fehler) h+='<div class="note warnbox">'+esc(SP.fehler)+'</div>';
   h+='<div class="bv-lst"><div class="bv-sek"><span>Eingang '+year+'</span><button class="bb-lnk" data-bvneu="1">Aktualisieren</button></div>';
   h+='<div class="bv-r bv-alle" data-bvgo="alle"><span class="bv-a0"></span><span class="bv-n">Alle Eingangsbelege</span><span class="bv-c">'+(S?bvAnz(S):'Lade …')+'</span><span class="bv-pf"></span></div>';
@@ -1881,10 +1958,10 @@ function qrQuelleHtml(q){ let h='';
 function qrHtml(){ const q=BV.qr; if(!q) return ''; const v=QRM[q.od];
   return '<div class="kdrw-bg" data-qrzu="1"></div><section class="bv-dlg qr-dlg" role="dialog" aria-label="Überweisen per GiroCode"><div class="bv-dh"><b>Überweisen per GiroCode</b><button class="bb-lnk" data-qrzu="1">Schließen</button></div><div class="bv-db qr-db"><div class="qr-f">'
     +'<label>Empfänger<input type="text" id="qr-name" value="'+esc(q.name)+'" autocomplete="off"></label>'
-    +'<label>IBAN<input type="text" id="qr-iban" value="'+esc(q.iban)+'" autocomplete="off" placeholder="DE00 0000 0000 0000 0000 00"></label>'+'<div id="qr-quelle">'+qrQuelleHtml(q)+'</div>'
+    +'<label>IBAN<input type="text" id="qr-iban" value="'+esc(q.iban)+'" autocomplete="off" placeholder="DE00 0000 0000 0000 0000 00"></label><button class="kz-olb" data-qrkop="qr-iban">IBAN kopieren</button>'+'<div id="qr-quelle">'+qrQuelleHtml(q)+'</div>'
     +'<label>BIC (freiwillig)<input type="text" id="qr-bic" value="'+esc(q.bic)+'" autocomplete="off"></label>'
-    +'<label>Betrag (€)<input type="text" id="qr-betrag" inputmode="decimal" value="'+esc(q.betrag)+'" autocomplete="off"></label>'
-    +'<label>Verwendungszweck<input type="text" id="qr-zweck" value="'+esc(q.zweck)+'" maxlength="140" autocomplete="off"></label><div class="sub">Am besten die Rechnungs- oder Kundennummer eintragen.</div></div>'
+    +'<label>Betrag (€)<input type="text" id="qr-betrag" inputmode="decimal" value="'+esc(q.betrag)+'" autocomplete="off"></label><button class="kz-olb" data-qrkop="qr-betrag">Betrag kopieren</button>'
+    +'<label>Verwendungszweck<input type="text" id="qr-zweck" value="'+esc(q.zweck)+'" maxlength="140" autocomplete="off"></label><button class="kz-olb" data-qrkop="qr-zweck">Verwendungszweck kopieren</button><div class="sub">Am besten die Rechnungs- oder Kundennummer eintragen.</div></div>'
     +'<div class="qr-r"><div id="qr-bild"></div><div class="sub" id="qr-hin"></div><div class="qr-tip">Mit der Banking-App scannen (Foto- oder QR-Überweisung). Das zahlende Konto wählst du in der App. Prüfen und dort freigeben.</div>'
     +(v?'<div class="sub">Zuletzt vorbereitet am '+esc(dmy(v.am))+(v.von?' von '+esc(v.von):'')+'.</div>':'')+'</div></div>'
     +'<div class="bv-df"><button class="primary" data-qrok="1">Fertig</button><button class="ghost" data-qrzu="1">Abbrechen</button><span class="sub" style="margin-left:auto;align-self:center">Der Beleg bleibt offen, bis die Zahlung von der Bank kommt.</span></div></section>'; }
@@ -2574,7 +2651,7 @@ function vtText(v){ return [v.anbieter,v.sparte,[v.obj,vtEinheit(v)].filter(Bool
 function vtZeile(it){ const v=vtFuer(it); if(!v) return ''; return '<div class="kz-vt" title="'+esc((v.quelle==='vorschlag'?'Vorschlag, noch nicht geprüft. ':'')+(v.start||v.ende?'Laufzeit '+dmy(v.start||'')+' – '+(v.ende?dmy(v.ende):'offen'):''))+'">Vertrag: '+esc(vtText(v))+'</div>'; }
 /* ================= Buchungen (Belegbuchhaltung im Stil von BuchhaltungsButler) =================
    Gleiche Daten wie „Objekt-Controlling“ (os_docs, app 'oc'): jede Zuordnung zählt dort sofort mit. */
-tab='liste';
+tab=BEREICH?'belege':'liste';
 /* Belegzuordnung bei den Zahlungen: aus, die Buchhaltung für den Steuerberater läuft über BuchhaltungsButler.
    Zuordnen geht weiter über die Belege (Zahlung zuweisen); vorhandene Zuordnungen werden bei der Zahlung nur angezeigt. */
 var BUCH_BELEGE=false;
