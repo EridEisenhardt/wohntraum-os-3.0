@@ -1689,9 +1689,18 @@ function zsFix(){ if(!ZS.plan) return null; const jetzt=zsHeute().slice(0,7), ke
   return out; }
 /* Offene Belege: weder einer Zahlung zugeordnet noch als bezahlt markiert, nicht ignoriert, kein Dauerbeleg. Ohne Erfassung als offene Rechnung erst ab November 2026 (seitdem werden Belege mit den Zahlungen verknüpft) */
 function zsGes(f,i){ const g=bvGes(f,i); if(['EE','WT','KiBo'].includes(g)) return g; const o=(OBJV||[]).find(x=>x.kz===f.pre||x.kz===(i&&i.obj)); return o?o.ges:''; }
-function zsBelege(){ if(!spBereit()||SP.fehler) return null; const Z=spZugeordnet(), idx=spIndex(), byId=new Map(items().map(it=>[it.id,it])), out=[];
+/* Rechnungen von Absendern, die im Monatswechsel als Fixkosten-Posten stehen, nicht doppelt als offene Rechnung zählen */
+const ZS_STOP=new Set(['gmbh','und','der','die','das','co','kg','ag','se','ug','versicherung','versicherungen','versicherungs','stadtwerke','stadtverwaltung','verwaltung','kasse','deutsche','deutschland','rechnung','gebuehren','strom','gas','internet']);
+const zsWorte=t=>norm(t).split(' ').filter(w=>w.length>=3&&!ZS_STOP.has(w));
+function zsFixAbs(){ if(ZS._fa&&ZS._fa.plan===ZS.plan) return ZS._fa.m; const m={};
+  for(const r of ZS.plan||[]){ const d=r.doc&&typeof r.doc==='object'?r.doc:{}, a=String(d.datei||'').split('_')[1]||''; const x=(m[r.ges]=m[r.ges]||{w:new Set(),voll:new Set()});
+    for(const t of [a,r.pos]){ const n=norm(t); if(n) x.voll.add(n); zsWorte(t).forEach(w=>x.w.add(w)); } }
+  ZS._fa={plan:ZS.plan,m}; return m; }
+function zsIstFix(f,ges){ const x=zsFixAbs()[ges]; if(!x) return false; const a=norm(f.abs||''); if(a&&x.voll.has(a)) return true; const W=zsWorte(f.abs||''); if(!W.length) return false; const w0=W[0]; if(x.w.has(w0)) return true; if(w0.length<4) return false; for(const w of x.w) if(w.length>=4&&(w.startsWith(w0)||w0.startsWith(w))) return true; return false; }
+function zsBelege(){ if(!spBereit()||SP.fehler) return null; ZS.fixAus={}; const Z=spZugeordnet(), idx=spIndex(), byId=new Map(items().map(it=>[it.id,it])), out=[];
   for(const f of bvAlle()){ const i=bvInfo(f,Z,byId,idx); if(i.bez||i.ign||i.ent||i.dd) continue; const o=BOFF[f.id], d=bvDatum(f)||'';
     if(!o&&(d<'2026-11-01'||f.betrag==null)) continue;
+    const ges0=o&&o.ges?o.ges:zsGes(f,i); if(!o&&zsIstFix(f,ges0)){ (ZS.fixAus[ges0]=ZS.fixAus[ges0]||[]).push(f.abs||f.name); continue; }
     const akey=qrKey(f), zw=ZW.abs[akey]||(i.sepa?'sepa':'ueb');
     out.push({typ:'beleg',f,akey,zw,ges:o&&o.ges?o.ges:zsGes(f,i),obj:o?o.obj||'':i.obj||'',art:o?(IR_ART.find(a=>a[0]===o.art)||['','Rechnung'])[1]:'Rechnung',n:(o&&o.abs)||f.abs||f.name,b:o?Number(o.betrag)||0:Math.abs(Number(f.betrag)||0),faellig:o&&o.faellig?o.faellig:(d?irPlus(d,14):''),geschaetzt:!(o&&o.faellig),sepa:zw==='sepa',d,rnr:o&&o.rnr||''}); }
   return out; }
@@ -1725,6 +1734,7 @@ function zsHtml(){ zsLaden(); irObjLaden(); const F=zsFix(), B=zsBelege(), K=zsK
     h+=ztHtml({key:'zs-re-'+g,titel:'Rechnungen offen',dtitel:'Offene Rechnungen '+nm,unter:unter+' · Quelle Belege',datei:'Offene_Rechnungen_'+g,blatt:'Rechnungen',einheit:'Rechnungen',
       kopf:['Art','Objekt','Empfänger','Rechnung / Datei','Betrag','Zahlweg','','Fällig'],zahl:[4],sum:[4],akt:6,fae:7,
       zeilen:LB.map(x=>[x.art,x.obj||'Allgemein',x.n,x.rnr||x.f.name,x.b,zwTag('abs:'+x.akey,x.zw),{h:(x.zw==='ueb'?'<button class="kz-olb" data-zsqr="'+esc(x.f.id)+'">Überweisen</button>':'')+'<button class="kz-olb" data-kaopen="'+esc(x.f.id)+'">Öffnen</button>'},fz(x)])});
+    { const A=(ZS.fixAus||{})[g]||[]; if(A.length) h+='<div class="sub" style="margin:-6px 0 6px">'+A.length+' Rechnung'+(A.length===1?'':'en')+' zu Fixkosten nicht mitgezählt (stehen schon unter Fixkosten offen): '+esc([...new Set(A)].sort((a,b)=>a.localeCompare(b,'de')).join(', '))+'</div>'; }
     if(k.length) h+=ztHtml({key:'zs-k-'+g,titel:'Kontostände',dtitel:'Kontostände '+nm,unter:unter+' · Quelle Bankkonten',datei:'Kontostaende_'+g,blatt:'Konten',einheit:'Konten',
       kopf:['Konto','IBAN','Stand','Kontostand',''],zahl:[3],sum:[3],akt:4,zeilen:k.map(x=>[x.name,x.iban,{v:x.am,t:dmy(x.am)},x.saldo,{h:'<button class="kz-olb" data-zskop="'+esc(x.iban)+'">IBAN kopieren</button>'}])});
     h+='<div class="sub" style="margin-top:8px">Fixkosten: nicht abgehakte Posten des laufenden Monats und noch nicht abgeschlossener Vormonate aus dem Monatswechsel. Rechnungen: Belege ohne Zahlung und nicht als bezahlt markiert (ab November 2026), dazu alle als offene Rechnung erfassten (Instandhaltung, Umbau, Fortbildung). Fällig bei Fixkosten: Abbuchungstag aus den Kontoauszügen der Vormonate, sonst laut Vertrag bzw. Monatsanfang (ca.). Zahlweg: auf das Kennzeichen klicken und wählen; bei Rechnungen gilt er für alle Rechnungen desselben Absenders.</div></div>'; }
