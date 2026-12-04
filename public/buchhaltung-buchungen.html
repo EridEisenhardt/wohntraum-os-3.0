@@ -1687,7 +1687,7 @@ function zsFix(){ if(!ZS.plan) return null; const jetzt=zsHeute().slice(0,7), ke
   const mk=Object.keys(ZS.mon||{}).sort().reverse(), tag=(id,k)=>{ for(const m of mk){ if(m>=k) continue; const md=ZS.mon[m]||{}, a=(md.auto||{})[id], d=(a&&a.d)||(md.paid||{})[id]; if(!d||!/^\d{4}-\d{2}-\d{2}/.test(d)) continue;
       const diff=Math.round((Date.parse(d.slice(0,10))-Date.parse(m+'-01'))/864e5); if(Math.abs(diff)>40) continue; const x=new Date(Date.parse(k+'-01')+diff*864e5); return {d:x.toISOString().slice(0,10),q:a&&a.d?'Kontoauszug':'abgehakt'}; } return null; };
   for(const k of [...keys].sort()){ const md=ZS.mon[k]||{}; if(md.abgeschlossen) continue; const i=Number(k.slice(5))-1, ov=md.betrag||{}, paid=md.paid||{}, nein=md.nein||{};
-    const rows=[]; for(const r of ZS.plan){ const pv=r.plan&&r.plan[i]; if(pv==null||pv===0) continue; rows.push({id:r.id,ges:r.ges,obj:r.obj,pos:r.pos,kat:r.kat||'',b:ov[r.id]!=null?Number(ov[r.id]):Number(pv),doc:r.doc||null}); }
+    const rows=[]; for(const r of ZS.plan){ const JW=r.jahre&&r.jahre[k.slice(0,4)], pv=Array.isArray(JW)?JW[i]:(r.plan&&r.plan[i]); if(pv==null||pv===0) continue; rows.push({id:r.id,ges:r.ges,obj:r.obj,pos:r.pos,kat:r.kat||'',b:ov[r.id]!=null?Number(ov[r.id]):Number(pv),doc:r.doc||null}); }
     for(const e of (md.extra||[])) rows.push({id:e.id,ges:e.ges,obj:e.obj,pos:e.pos,kat:e.kat||'Einmalig',b:Number(e.betrag)||0,doc:null,extra:true});
     for(const r of rows){ if(paid[r.id]||nein[r.id]||!(r.b>0)) continue; const doc=r.doc&&typeof r.doc==='object'?r.doc:{};
       const fl=Array.isArray(doc.faellig)?doc.faellig.find(x=>String(x).slice(0,7)===k):'', tg=tag(r.id,k);
@@ -2272,7 +2272,12 @@ async function abSpeichern(){ const a=BV.ab; if(!a||a.busy) return; const fe=abF
       /* je Monat gilt der nächste kommende Termin (laufender Monat bis elf Monate voraus); Monate vor der ersten Fälligkeit bleiben unverändert */
       const nun=new Date(), mNun=nun.getMonth(), yNun=nun.getFullYear(), ab0=F[0].slice(0,7);
       for(let mI=0;mI<12;mI++){ const ym=(mI>=mNun?yNun:yNun+1)+'-'+String(mI+1).padStart(2,'0'); if(ym<ab0) continue; const sm=F.filter(x=>x.slice(0,7)===ym).reduce((s2,x)=>s2+abBetragAm(Object.assign({},a,{betrag:String(b)}),x),0); plan[mI]=sm?Math.round(sm*100)/100:null; }
-      const row=Object.assign({},alt||{id:'p'+Math.random().toString(36).slice(2,9)},{ges,kat:a.art==='fix'?'Verwaltung':'Betriebskosten',obj:abPlanObj(a),pos:alt?alt.pos:abPos(a),rh,plan,
+      /* Plan je Kalenderjahr: nur die Monate von der ersten bis zur letzten Fälligkeit werden gesetzt, andere Jahre und frühere Monate bleiben */
+      const J=JSON.parse(JSON.stringify((alt&&alt.jahre)||{})); if(!Object.keys(J).length&&alt&&Array.isArray(alt.plan)){ J[yNun]=alt.plan.map((v,m)=>v); J[yNun+1]=alt.plan.slice(); }
+      const endF=F[F.length-1].slice(0,7);
+      for(let y=Number(ab0.slice(0,4));y<=Number(endF.slice(0,4));y++){ const A=(J[y]||Array(12).fill(null)).slice(); for(let m=0;m<12;m++){ const ym=y+'-'+String(m+1).padStart(2,'0'); if(ym<ab0||ym>endF) continue; const sm=F.filter(x=>x.slice(0,7)===ym).reduce((s2,x)=>s2+abBetragAm(Object.assign({},a,{betrag:String(b)}),x),0); A[m]=sm?Math.round(sm*100)/100:null; } J[y]=A; }
+      for(let mI=0;mI<12;mI++){ const V=mI>=mNun?J[yNun]:(J[yNun+1]||J[yNun]); if(V) plan[mI]=V[mI]; }
+      const row=Object.assign({},alt||{id:'p'+Math.random().toString(36).slice(2,9)},{ges,kat:a.art==='fix'?'Verwaltung':'Betriebskosten',obj:abPlanObj(a),pos:alt?alt.pos:abPos(a),rh,plan,jahre:J,
         doc:Object.assign({},(alt&&alt.doc)||{},{info:(a.sepa?'SEPA-Lastschrift. ':'')+(TM&&abUngleich(a)?'Abschläge '+TM.map(t=>dmy(t.d)+' '+fnum.format(t.b)+' €').join(', '):'Abschlag '+fnum.format(b)+' € '+rh+' ab '+dmy(F[0]))+(bis?' bis '+dmy(bis):'')+'. Übernommen aus Beleg am '+dmy(heute)+(ich?' von '+ich:'')+'.',kdnr:a.knr||'',pfad:rel.split('/').slice(0,-1).join('/'),warn:'',datei:f.name,stand:heute,betrag:b,faellig:F,termine:TM&&TM.length?TM:null})});
       if(alt) R[R.indexOf(alt)]=row; else R.push(row);
       const {error}=await sb.from('os_docs').upsert({app:'mw',pfad:'stamm/plan',data:Object.assign({},Z.P,{rows:R,geaendert:heute}),updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); if(error) throw new Error('Monatswechsel-Fixkosten: '+error.message);
