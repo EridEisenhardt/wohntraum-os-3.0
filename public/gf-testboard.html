@@ -355,14 +355,17 @@ function setArt(a){ART=a;document.querySelectorAll('#artseg button').forEach(b=>
   VIEW='liste';document.querySelectorAll('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.v==='liste'));
   render();}
 function toggleWV(){WVONLY=!WVONLY;document.getElementById('wvBtn').classList.toggle('pri',WVONLY);render();}
+let GFPROJ=[];
 async function load(){
-  const [t,ck,hk,ob,tv]=await Promise.all([
+  const [t,ck,hk,ob,tv,gp]=await Promise.all([
     sb.from('os_tasks').select('*').order('pos',{ascending:true}).order('created_at',{ascending:true}),
     sb.from('crm_kontakte').select('id,vorname,name'),
     sb.from('hv_kontakte').select('id,vorname,name'),
     sb.from('nahaus_objekte').select('id,h_id_text,kuerzel,name').eq('geloescht',false),
-    sb.from('os_task_tag_vorlage').select('name').order('name')
+    sb.from('os_task_tag_vorlage').select('name').order('name'),
+    sb.from('gf_projects').select('name').order('name')
   ]);
+  GFPROJ=(gp&&!gp.error?(gp.data||[]):[]).map(x=>x.name).filter(Boolean);
   TAGVORRAT=(tv&&!tv.error?(tv.data||[]):[]).map(x=>x.name);
   TASKS=t.data||[];
   const seen=new Set();KONT=[];
@@ -451,7 +454,7 @@ function renderList(sucheModus){
       <td><button class="del" onclick="delTask('${t.id}')">🗑</button></td></tr>`;}).join('')||'<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">Keine Aufgaben.</td></tr>'}
   </tbody></table></div>`;
 }
-function fillProjektDL(){const names=[...new Set(TASKS.map(t=>t.projekt).filter(Boolean))].sort();
+function fillProjektDL(){const names=[...new Set(TASKS.map(t=>t.projekt).filter(Boolean).concat(GFPROJ))].sort((a,b)=>a.localeCompare(b,'de'));
   const dl=document.getElementById('dlProjekte');if(dl)dl.innerHTML=names.map(n=>`<option value="${esc(n)}">`).join('');}
 function updAbschnittDL(){const p=(document.getElementById('d_projekt').value||'').trim();
   const secs=[...new Set(TASKS.filter(t=>t.projekt===p&&t.abschnitt).map(t=>t.abschnitt))].sort();
@@ -544,7 +547,7 @@ function renderFristen(){
 /* ---------- Projektübersicht ---------- */
 async function openProjekte(){
   document.querySelectorAll('#artseg button').forEach(b=>b.classList.toggle('on',b.dataset.a==='projekte'));
-  const names=[...new Set(TASKS.map(t=>t.projekt).filter(Boolean))].sort();
+  const names=[...new Set(TASKS.map(t=>t.projekt).filter(Boolean).concat(GFPROJ))].sort((a,b)=>a.localeCompare(b,'de'));
   const {data:allSecs}=await sb.from('os_projekt_abschnitte').select('projekt,name,faellig');
   const secBy={};(allSecs||[]).forEach(s=>{(secBy[s.projekt]=secBy[s.projekt]||[]).push(s);});
   const body=document.getElementById('projidx_body');
@@ -557,7 +560,7 @@ async function openProjekte(){
     const pct=ts.length?Math.round(done/ts.length*100):0;
     return `<div style="border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px;cursor:pointer" onclick="projIdxClose();openProject('${esc(n).replace(/'/g,"\\'")}')">
       <div style="display:flex;align-items:center;gap:10px"><b style="flex:1;font-size:15px">📁 ${esc(n)}</b>
-        <span class="pill">${secCount} Abschnitte</span><span class="pill">${ts.length} Aufgaben</span>
+        ${GFPROJ.includes(n)?'<span class="pill" style="color:var(--accent);border-color:var(--accent)">GF-Dashboard</span>':''}<span class="pill">${secCount} Abschnitte</span><span class="pill">${ts.length} Aufgaben</span>
         <span class="pill" style="color:var(--green)">${done} erledigt</span>${over?`<span class="pill" style="color:var(--red);border-color:var(--red)">${over} überfällig</span>`:''}</div>
       <div style="height:7px;background:var(--surf2);border-radius:999px;margin:10px 0 4px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div>
       <div style="font-size:12px;color:var(--muted)">${pct}% erledigt${next?` · nächster Zieltermin: ${dfmt(next.faellig)} (${esc(next.name)})`:''}</div>
