@@ -90,7 +90,7 @@ export const NAV = [
     { href: '/personal/lohnkosten', icon: 'ti-coin', label: 'Lohnkosten' },
     { href: '/personal/akte', icon: 'ti-folder', label: 'Personalakten' },
     { href: '/personal/stundenzettel', icon: 'ti-clock', label: 'Stundenzettel' },
-    { href: '/personal/zustaendigkeiten', icon: 'ti-list-check', label: 'Zuständigkeiten' },
+    { href: '/personal/zustaendigkeiten', icon: 'ti-list-check', label: 'Beschlusssammlung & Aufgabenübersicht' },
   ] },
   { type: 'group', key: 'v-postfach', icon: 'ti-mail', label: 'Postfach', mod: 'verwalto', items: [
     { href: '/verwalto/cliq', icon: 'ti-messages', label: 'Cliq', perm: '/hausverwaltung/mieterkonten' },
@@ -239,7 +239,7 @@ export const NAV = [
     { href: '/stammdaten/firmen', icon: 'ti-building', label: 'Firmen' },
   ] },
   { type: 'group', key: 'personal', icon: 'ti-users-group', label: 'Personal', area: ['hv', 'backoffice'], mod: 'personal', items: [
-    { href: '/personal/zustaendigkeiten', icon: 'ti-list-check', label: 'Zuständigkeiten & SOPs' },
+    { href: '/personal/zustaendigkeiten', icon: 'ti-list-check', label: 'Beschlusssammlung & Aufgabenübersicht' },
     { href: '/personal/akte', icon: 'ti-id', label: 'Personalakte' },
     { href: '/personal/stundenzettel', icon: 'ti-clock', label: 'Stundenzettel' },
     { href: '/personal/lohnkosten', icon: 'ti-coin-euro', label: 'Lohnkosten' },
