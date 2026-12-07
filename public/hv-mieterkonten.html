@@ -768,6 +768,7 @@ function mahnstandCard(x){ const mk=ed(x.mk), lm=letzteMahnung(x), ms=mahnsperre
   h+=kv('Letzte Mahnung',lm?esc(lm.stufe+' · '+dmy(lm.d))+(lm.b?' · '+eur(lm.b):'')+(lm.quelle?' <span class="pill src">'+esc(lm.quelle)+'</span>':'')+(lm.warnung?' <span class="pill bad">'+esc(lm.warnung)+'</span>':''):'<span class="mut">keine</span>');
   h+=kv('Mahnsperre',ms?esc(ms.grund||'ja')+(ms.bis?' (bis '+esc(dmy(ms.bis))+')':''):'nein');
   h+=kv('Zahlt regelmäßig am',za?za+'. des Monats'+(mk.mahnHinweis?' <span class="sub">'+esc(mk.mahnHinweis)+'</span>':''):'–');
+  if(canWrite) h+='<div class="acts" style="margin:6px 0 8px"><button class="primary small" data-bkamahn="'+esc(x.mk.pid)+'">Mahnung erstellen</button></div>';
   h+='<details'+(ms||!L.length?'':'')+'><summary>Mahnsperre und Zahltag ändern</summary>'
     +'<label class="fl">Mahnsperre<select id="ms-aktiv"><option value="">keine</option><option value="1"'+(ms?' selected':'')+'>aktiv</option></select></label>'
     +'<label class="fl">Grund<input type="text" id="ms-grund" value="'+esc(ms?ms.grund||'':'')+'" placeholder="z. B. in Klärung, neu eingezogen"></label>'
@@ -943,11 +944,17 @@ function mahnBrief(x,st,nr){ const mk=ed(x.mk), o=objekte.find(q=>q.kz===x.mk.ob
   if(st===STUFEN[2]) tail+=kau?'\n\nWir weisen darauf hin, dass ein Rückstand mit der Mietkaution in Höhe von zwei Nettokaltmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann (§ 569 Abs. 2a BGB). Weitere Schritte behalten wir uns ausdrücklich vor.':'\n\nWir weisen darauf hin, dass ein Zahlungsrückstand in Höhe von zwei Monatsmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann. Weitere Schritte behalten wir uns ausdrücklich vor.';
   if(st===STUFEN[3]) tail+='\n\nSollte der Betrag nicht fristgerecht bei uns eingehen, sehen wir uns gezwungen, ohne weitere Ankündigung rechtliche Schritte einzuleiten, insbesondere die Kündigung des Mietverhältnisses und die gerichtliche Geltendmachung unserer Forderung. Die dadurch entstehenden Kosten gehen zu Ihren Lasten.';
   return {nr,st,inh,name,anschrift:[adr[0]+(x.mk.einheit&&!/efh/i.test(x.mk.einheit)?', '+uName(x.mk.einheit):''),adr[1]].filter(Boolean),betreff:st+' · '+x.mk.obj+' '+uName(x.mk.einheit)+(kau?' · offene Mietkaution':' · offene Mietforderungen'),kopf,a,posten,sum,b,konto,tail,gl,gruss:'Mit freundlichen Grüßen\n'+inh,geb,zins:Z&&Z.sum>0?Z:null}; }
-function drawBrief(doc,B){ const L=25,R=185; let y=22;
-  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(120); doc.text(B.inh+ABS,L,y); y+=7;
-  { const vv=mVermerk(B.versand); if(vv){ doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(20); doc.text(vv,L,y); doc.setFont('helvetica','normal'); if(vv==='Per E-Mail'&&B.mailAn) doc.text(B.mailAn,L+doc.getTextWidth(vv+'  ')+1,y); } } y+=5;
-  doc.setTextColor(20); doc.setFontSize(11); doc.text(B.name,L,y); y+=5; B.anschrift.forEach(l=>{ doc.text(l,L,y); y+=5; });
-  y+=8; doc.setFontSize(9); doc.setTextColor(90); doc.text('Dexheim, '+dmy(MR.datum),R,y,{align:'right'}); doc.text('Mahnung Nr. '+B.nr,R,y+4,{align:'right'});
+/* Briefkopf nach DIN 5008 Form B (Fensterumschlag DL/C6-5): Briefkopf oben, Rücksendezeile und Vermerk ab 45 mm, Anschrift ab 63 mm bis 90 mm, Faltmarken bei 105 mm und 210 mm, Lochmarke bei 148,5 mm */
+function dinBrief(doc,inh,vermerk,mailAn,zeilen){ const L=25,R=185;
+  doc.setDrawColor(150); doc.setLineWidth(0.2); doc.line(4,105,8,105); doc.line(4,210,8,210); doc.line(4,148.5,10,148.5); doc.setDrawColor(0);
+  doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(20); doc.text(inh,R,22,{align:'right'});
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(90); doc.text(ABS.replace(/^ · /,'').split(' · ').join(', '),R,27,{align:'right'});
+  doc.setFontSize(7.5); doc.setTextColor(120); doc.text(inh+ABS,L,50);
+  if(vermerk){ doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(20); doc.text(vermerk,L,57); doc.setFont('helvetica','normal'); if(vermerk==='Per E-Mail'&&mailAn) doc.text(mailAn,L+doc.getTextWidth(vermerk+'  ')+1,57); }
+  doc.setTextColor(20); doc.setFontSize(11); let y=67; zeilen.filter(Boolean).slice(0,6).forEach(l=>{ doc.text(l,L,y); y+=4.6; });
+  return 96; }
+function drawBrief(doc,B){ const L=25,R=185; let y=dinBrief(doc,B.inh,mVermerk(B.versand),B.mailAn,[B.name].concat(B.anschrift));
+  doc.setFontSize(9); doc.setTextColor(90); doc.text('Dexheim, '+dmy(MR.datum),R,y,{align:'right'}); doc.text('Mahnung Nr. '+B.nr,R,y+4,{align:'right'});
   y+=14; doc.setTextColor(20); doc.setFontSize(12); doc.setFont('helvetica','bold'); doc.text(B.betreff,L,y); doc.setFont('helvetica','normal'); y+=9; doc.setFontSize(10.5);
   const para=t=>{ doc.splitTextToSize(t,R-L).forEach(ln=>{ if(y>275){ doc.addPage(); y=22; } doc.text(ln,L,y); y+=5.4; }); y+=3; };
   para(B.kopf); para(B.a);
@@ -1128,9 +1135,7 @@ const abName=(mk,d,betreff)=>enc(aktenName(mk)+'_'+d+'_Anschreiben '+String(betr
 
 function anschreibenPdf(mk,B){ if(!window.jspdf){ toast('PDF-Bibliothek lädt noch, bitte gleich nochmal.'); return null; }
   const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); const L=25,R=185; let y=22;
-  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(120); doc.text(B.inh+ABS,L,y); y+=12;
-  doc.setTextColor(20); doc.setFontSize(11); String(B.empf||'').split('\n').filter(s=>s.trim()).forEach(l=>{ doc.text(l.trim(),L,y); y+=5; });
-  y=Math.max(y,62)+8; doc.setFontSize(9); doc.setTextColor(90); doc.text('Dexheim, '+dmy(B.d),R,y,{align:'right'});
+  y=dinBrief(doc,B.inh,'','',String(B.empf||'').split('\n').map(l=>l.trim()).filter(Boolean)); doc.setFontSize(9); doc.setTextColor(90); doc.text('Dexheim, '+dmy(B.d),R,y,{align:'right'});
   y+=12; doc.setTextColor(20); doc.setFontSize(12); doc.setFont('helvetica','bold'); doc.splitTextToSize(B.betreff||'',R-L).forEach(l=>{ doc.text(l,L,y); y+=6; }); doc.setFont('helvetica','normal'); y+=4; doc.setFontSize(10.5);
   const para=t=>{ doc.splitTextToSize(t,R-L).forEach(ln=>{ if(y>275){ doc.addPage(); y=22; } doc.text(ln,L,y); y+=5.4; }); y+=3; };
   String(B.text||'').replace(/\r/g,'').split(/\n\s*\n/).forEach(p=>para(p.trim()));
