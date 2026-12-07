@@ -730,7 +730,7 @@ function verzugAb(o,art){ if(art==='WARM_MIETE'&&o.d.slice(8,10)==='01'){ let n=
 function zinsBerechnung(x,bis){ const auf=x.mk.gewerbe?9:5; const art={}; for(const r of x.rows) if(r.id) art[r.id]=r.art||'';
   let ab0=''; for(const m of (x.mahn||[])) if(m.zinsBis&&m.zinsBis>ab0) ab0=m.zinsBis; for(const r of x.rows) if(r.art==='INTEREST_EXPENSES'&&/^Nahaus/.test(r.src||'')&&r.d>ab0) ab0=r.d;
   const start0=ab0?dd(dn(ab0)+1):''; const det=[]; let sum=0, von='';
-  for(const o of (x.op||[])){ if(o.d>calc.faell) continue; const a=art[o.id]||''; if(a==='DUNNING_FEES'||a==='INTEREST_EXPENSES'||/zins|mahngeb/i.test(o.t)) continue;
+  for(const o of (x.op||[])){ if(o.d>mrFaell()) continue; const a=art[o.id]||''; if(a==='DUNNING_FEES'||a==='INTEREST_EXPENSES'||/zins|mahngeb/i.test(o.t)) continue;
     let st=verzugAb(o,a); if(start0&&start0>st) st=start0; if(st>bis) continue; let z=0;
     for(let n=dn(st);n<=dn(bis);n++){ z+=o.b*(bzAm(dd(n))+auf)/100/365; }
     z=r2(z); if(z<=0) continue; sum+=z; if(!von||st<von) von=st; det.push({t:o.t,b:o.b,von:st,tage:dn(bis)-dn(st)+1,z}); }
@@ -750,14 +750,16 @@ function letzteMahnung(x,art){ const L=alleMahnungen(x,art);
   return L[L.length-1]||null; }
 /* Vorschlag: gilt die letzte Mahnung noch für den aktuellen Rückstand, kommt die nächste Stufe, sonst Zahlungserinnerung */
 const mrKaution=()=>MR.art==='kaution';
+/* Stichtag der Fälligkeit: liegt das Briefdatum vor dem letzten Kontoauszug (Mahnung nachträglich erstellt), zählen nur Posten bis 5 Tage vor dem Briefdatum */
+const mrFaell=()=>{ const f=MR.datum?addD(MR.datum,-5):''; return f&&f<calc.faell?f:calc.faell; };
 const mrPosten=x=>(mrKaution()?x.opK:x.op)||[];
 const mrUeber=x=>mrKaution()?(x.ueberK||0):x.ueber;
-function mahnVorschlag(x){ const art=mrKaution()?'kaution':'miete'; const ue=mrPosten(x).filter(o=>o.d<=calc.faell); const aelt=ue.length?ue[0].d:''; const lm=letzteMahnung(x,art); let st=STUFEN[0], grund='';
+function mahnVorschlag(x){ const art=mrKaution()?'kaution':'miete'; const ue=mrPosten(x).filter(o=>o.d<=mrFaell()); const aelt=ue.length?ue[0].d:''; const lm=letzteMahnung(x,art); let st=STUFEN[0], grund='';
   /* höchste Mahnstufe seit dem ältesten überfälligen Posten bestimmt die nächste Stufe */
   const seit=alleMahnungen(x,art).filter(m=>aelt&&m.d>=aelt); if(seit.length){ const i=Math.max(0,...seit.map(m=>STUFEN.indexOf(m.stufe))); st=STUFEN[Math.min(STUFEN.length-1,i+1)]; }
   const fr=alleMahnungen(x,art).map(m=>m.frist||'').filter(f=>f&&f>=MR.datum).sort().pop()||'';
   const zv=(ed(x.mk).raten||[]).length, ms=mahnsperre(x.mk), za=Number(ed(x.mk).zahltAm)||0;
-  if(ms) grund='Mahnsperre: '+(ms.grund||'ohne Grund'); else if(za&&Number(MR.datum.slice(8,10))<=za+2&&mrPosten(x).filter(o=>o.d<=calc.faell&&o.d.slice(0,7)<MR.datum.slice(0,7)).length===0) grund=ed(x.mk).mahnHinweis||('zahlt am '+za+'. des Monats'); else if(mrUeber(x)<MR.min) grund='unter Mindestbetrag'; else if(fr) grund='Zahlungsfrist der letzten Mahnung läuft bis '+dmy(fr); else if(lm&&Date.parse(MR.datum)-Date.parse(lm.d)<10*864e5) grund='zuletzt gemahnt am '+dmy(lm.d); else if(zv) grund='Ratenzahlung hinterlegt';
+  if(ms) grund='Mahnsperre: '+(ms.grund||'ohne Grund'); else if(za&&Number(MR.datum.slice(8,10))<=za+2&&mrPosten(x).filter(o=>o.d<=mrFaell()&&o.d.slice(0,7)<MR.datum.slice(0,7)).length===0) grund=ed(x.mk).mahnHinweis||('zahlt am '+za+'. des Monats'); else if(mrUeber(x)<MR.min) grund='unter Mindestbetrag'; else if(fr) grund='Zahlungsfrist der letzten Mahnung läuft bis '+dmy(fr); else if(lm&&Date.parse(MR.datum)-Date.parse(lm.d)<10*864e5) grund='zuletzt gemahnt am '+dmy(lm.d); else if(zv) grund='Ratenzahlung hinterlegt';
   return {st,lm,grund,aelt}; }
 /* Mahnsperre: aktiv, solange kein Ende gesetzt oder das Ende nicht erreicht ist */
 function mahnsperre(mk){ const s=ed(mk).mahnsperre; if(!s||!s.aktiv) return null; if(s.bis&&s.bis<today) return null; return s; }
@@ -905,7 +907,7 @@ function renderMahn(){ const L=mahnListe(); const q=norm(MR.q);
     if(np) h+='<div class="note warnbox">Für den '+esc(dmy(MR.datum))+' gibt es schon einen Mahnlauf mit '+np+' Schreiben. Zurücknehmen entfernt die Schreiben (PDF), die Ablage in den Mieterakten, die Einträge im Mahnregister sowie Mahngebühren und Zinsen. Danach kannst du den Mahnlauf neu erstellen. <button class="ghost small" data-mrzurueck="'+esc(MR.datum)+'"'+(MR.busy?' disabled':'')+'>Mahnlauf vom '+esc(dmy(MR.datum))+' zurücknehmen</button>'
       +'<details><summary>Einzelne Mahnungen: per Mail senden oder zurücknehmen</summary><table class="mini">'+Object.values(lf.posten||{}).sort((a,b)=>String(a.nr).localeCompare(String(b.nr))).map(p=>{ const m=MK[p.pid]||{}; return '<tr><td>'+esc(p.nr)+'</td><td>'+esc((m.obj||'')+' '+uName(m.einheit||'')+' · '+(ed(m).mieter||''))+'</td><td>'+esc(p.stufe)+'</td><td class="n">'+eur(p.betrag)+'</td><td>'+mahnMailZelle(MR.datum,p)+'</td><td><button class="ghost small" data-mzx="'+esc(MR.datum+'|'+p.nr)+'"'+(MR.busy?' disabled':'')+'>zurücknehmen</button></td></tr>'; }).join('')+'</table><div class="acts" style="margin-top:6px"><button class="ghost small" data-mmailalle="'+esc(MR.datum)+'"'+(MR.busy?' disabled':'')+'>Alle noch nicht gesendeten mit E-Mail-Adresse per Mail senden</button></div></details></div>'; }
   const alt=Math.round((Date.parse(MR.datum)-Date.parse(calc.stich))/864e5);
-  h+='<div class="note'+(alt>3?' warnbox':'')+'">Berücksichtigt sind Zahlungen bis zum '+esc(dmy(calc.stich))+' (letzter Kontoauszug im OS). Gemahnt werden nur Posten, die bis zum '+esc(dmy(calc.faell))+' fällig waren.'+(alt>3?' <b>Bitte vor dem Mahnlauf die aktuellen Kontoauszüge importieren, sonst werden bereits bezahlte Mieten gemahnt.</b>':'')+'</div>';
+  h+='<div class="note'+(alt>3?' warnbox':'')+'">Berücksichtigt sind Zahlungen bis zum '+esc(dmy(calc.stich))+' (letzter Kontoauszug im OS). Gemahnt werden nur Posten, die bis zum '+esc(dmy(mrFaell()))+' fällig waren.'+(alt>3?' <b>Bitte vor dem Mahnlauf die aktuellen Kontoauszüge importieren, sonst werden bereits bezahlte Mieten gemahnt.</b>':'')+'</div>';
   const bl=bzListe(), bzl=bl[bl.length-1];
   if(!mrKaution()) h+='<div class="note">Verzugszinsen ab der 1. Mahnung: Basiszinssatz '+fnum.format(bzAm(MR.datum))+' % (seit '+esc(dmy(bl.filter(z=>z[0]<=MR.datum).pop()[0]))+') + 5 Prozentpunkte = '+fnum.format(bzAm(MR.datum)+5)+' % p.a. (Gewerbe + 9 Prozentpunkte), je offenem Posten ab Verzug (Miete: ab dem Tag nach dem 3. Werktag) bis zum Briefdatum. Bereits berechnete Zinsen (Nahaus oder frühere Mahnläufe) werden nicht doppelt berechnet. Den Rechenweg siehst du, wenn du mit der Maus auf den Zinsbetrag gehst.'
     +'<details><summary>Neuen Basiszinssatz eintragen</summary><div class="sub">Die Bundesbank gibt ihn zum 1. Januar und 1. Juli bekannt. Zuletzt hinterlegt: ab '+esc(dmy(bzl[0]))+' '+fnum.format(bzl[1])+' %.</div><label class="fl inl">gültig ab<input type="date" id="bz-ab"></label><label class="fl inl">Satz in %<input type="text" id="bz-satz" style="width:80px"></label><button class="ghost small" data-bzsave="1">Speichern</button></details></div>';
@@ -924,7 +926,7 @@ function renderMahn(){ const L=mahnListe(); const q=norm(MR.q);
 /* Brief */
 function mahnBrief(x,st,nr){ const mk=ed(x.mk), o=objekte.find(q=>q.kz===x.mk.obj)||{}; const inh=INHABER[o.ges||x.mk.ges]||INHABER.WT;
   const ib=(window.__mahnIbans||[]).find(i=>String(i.kennzeichen||'').toLowerCase()===String(x.mk.obj).toLowerCase()); const kt=konten.find(k=>k.obj===x.mk.obj&&k.iban&&!/alt/i.test(k.name));
-  const iban=(ib&&ib.iban)||(kt&&kt.iban)||''; const geb=st===STUFEN[0]?0:MAHNGEB; const posten=mrPosten(x).filter(o2=>o2.d<=calc.faell).map(o2=>({d:o2.d,t:o2.t,b:o2.b}));
+  const iban=(ib&&ib.iban)||(kt&&kt.iban)||''; const geb=st===STUFEN[0]?0:MAHNGEB; const posten=mrPosten(x).filter(o2=>o2.d<=mrFaell()).map(o2=>({d:o2.d,t:o2.t,b:o2.b}));
   const kau=mrKaution(); const Z=geb&&!kau?zinsBerechnung(x,MR.datum):null; if(Z&&Z.sum>0) posten.push({d:MR.datum,t:'Verzugszinsen '+fnum.format(Z.satz)+' % p.a. bis '+dmy(Z.bis),b:Z.sum});
   if(geb) posten.push({d:MR.datum,t:'Mahngebühr '+st,b:geb});
   const sum=r2(posten.reduce((a,y)=>a+y.b,0)); const adr=(ADR[x.mk.obj]||'|').split('|'); const name=mk.mieter||'';
