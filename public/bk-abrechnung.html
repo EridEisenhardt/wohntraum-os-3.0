@@ -352,7 +352,11 @@ async function zustMailSenden(id,btn){ const an=document.getElementById('md-an')
 /* Zustellnachweis für den Einwurf in den Briefkasten: Formular für den Boten (Name, Datum, Uhrzeit, Unterschrift) */
 async function zustNachweis(id,btn){ const R=ergebnis(), x=R.mv[id]; if(!x){ toast('Mietverhältnis nicht gefunden.'); return; }
   const t=btn&&btn.textContent; if(btn){ btn.disabled=true; btn.textContent='Wird vorbereitet …'; }
-  try{ await jsPdfLaden(); const m=x.m, e=D.ein.find(z=>z.id===m.einheit_id)||{}, o=D.o, A=absenderVon(gesVon());
+  try{ await jsPdfLaden(); pdfDrucken(zustDoc(x).output('arraybuffer')); }
+  catch(err){ toast('Zustellnachweis nicht möglich: '+(err.message||err),6000); }
+  finally{ if(btn){ btn.disabled=false; btn.textContent=t; } } }
+const zustBote=x=>/brief ?kasten|bote/i.test(String((x.m.zustellung||{}).art||''));
+function zustDoc(x){ const m=x.m, e=D.ein.find(z=>z.id===m.einheit_id)||{}, o=D.o, A=absenderVon(gesVon());
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}), L=25, R2=185; let y=22;
     doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.setTextColor(20); doc.text(A.name||'',R2,y,{align:'right'});
     doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90); doc.text([A.strasse,A.ort].filter(Boolean).join(' · '),R2,y+5,{align:'right'});
@@ -366,9 +370,7 @@ async function zustNachweis(id,btn){ const R=ergebnis(), x=R.mv[id]; if(!x){ toa
     doc.splitTextToSize('Hiermit bestätige ich, dass ich den Inhalt des oben genannten Schreibens vor dem Verschließen des Umschlags gesehen habe und den verschlossenen Umschlag persönlich in den Briefkasten des Empfängers eingeworfen habe. Der Briefkasten war mit dem Namen des Empfängers beschriftet.',R2-L).forEach(l=>{ doc.text(l,L,y); y+=5.4; });
     y+=12; const feld=(k,w)=>{ doc.setFont('helvetica','bold'); doc.text(k,L,y); doc.setDrawColor(120); doc.setLineWidth(0.3); doc.line(L+48,y+1,L+48+w,y+1); y+=14; };
     feld('Name des Boten',115); feld('Datum',50); feld('Uhrzeit',35); feld('Ort des Einwurfs',115); y+=6; feld('Unterschrift Bote',115);
-    pdfDrucken(doc.output('arraybuffer')); }
-  catch(err){ toast('Zustellnachweis nicht möglich: '+(err.message||err),6000); }
-  finally{ if(btn){ btn.disabled=false; btn.textContent=t; } } }
+    return doc; }
 function zustHtml(m){ const z=m.zustellung||{}, B=z.bilder||[];
   return '<tr><td></td><td colspan="9" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:6px"><span class="sub">Übergabe:</span>'
     +'<input class="inp" list="dl-zust" data-wahl="1" style="width:220px'+(z.art?';font-weight:600;color:var('+(zustNicht(z)?'--neg':'--pos')+')':'')+'" value="'+esc(z.art||'')+'" placeholder="Wie übergeben?" onchange="zustSetzen(\''+m.id+'\',\'art\',this.value)">'
@@ -546,7 +548,9 @@ async function schreibenDrucken(id,btn){ const R=ergebnis(), x=R.mv[id]; if(!x||
 async function alleDrucken(btn){ const R=ergebnis(), L=Object.values(R.mv).filter(x=>x.saldo!=null&&x.m.schreiben!==false); if(!L.length){ toast('Keine Schreiben markiert.'); return; }
   const t=btn.textContent; btn.disabled=true;
   try{ await jsPdfLaden(); await pdfLibLaden(); const out=await PDFLib.PDFDocument.create(); let i=0;
-    for(const x of L){ btn.textContent='Schreiben '+(++i)+' von '+L.length+' …'; const d=await aufGerade(await schreibenBytes(x)); for(const pg of await out.copyPages(d,d.getPageIndices())) out.addPage(pg); }
+    for(const x of L){ btn.textContent='Schreiben '+(++i)+' von '+L.length+' …'; const d=await aufGerade(await schreibenBytes(x)); for(const pg of await out.copyPages(d,d.getPageIndices())) out.addPage(pg);
+      /* Einwurf in den Briefkasten / durch Boten: Zustellnachweis für den Boten direkt hinter das Schreiben */
+      if(zustBote(x)){ const z=await aufGerade(zustDoc(x).output('arraybuffer')); for(const pg of await out.copyPages(z,z.getPageIndices())) out.addPage(pg); } }
     pdfDrucken(await out.save()); }
   catch(e){ toast('Drucken nicht möglich: '+(e.message||e),6000); }
   btn.disabled=false; btn.textContent=t; }
