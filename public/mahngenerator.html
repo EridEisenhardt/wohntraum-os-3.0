@@ -50,7 +50,11 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .muted{color:var(--muted)}
 /* WTR-OS-FULLWIDTH */
 .wrap,.main,.layout,main{max-width:none!important;margin-left:0!important;margin-right:0!important}
-</style><style>.nurreg .grid2{display:none}</style>
+</style><style>.nurreg .grid2{display:none}
+.rf{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.rf input{width:auto;min-width:120px;padding:6px 9px}.rf #rfQ{min-width:220px;flex:1}
+.rf label{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted,#6b7280)}.rf label input{min-width:0}
+.rfInfo{font-size:12.5px;color:var(--muted,#6b7280);margin-left:auto}</style>
 <script>if(new URLSearchParams(location.search).get('nur')==='register'){document.documentElement.classList.add('nurreg');document.title='Mahnregister';
 document.addEventListener('DOMContentLoaded',function(){var t=document.querySelector('.hdr-title'),u=document.querySelector('.hdr-sub');if(t)t.textContent='Mahnregister';if(u)u.textContent='Mahnwesen';});}</script>
 </head><body>
@@ -140,6 +144,18 @@ document.addEventListener('DOMContentLoaded',function(){var t=document.querySele
 
   <div class="card">
     <h2>Mahnregister</h2>
+    <div class="rf">
+      <input id="rfQ" placeholder="Suche: Name, Nr., Objekt" oninput="renderReg()">
+      <input id="rfObj" list="dlRfObj" placeholder="Objekt" oninput="renderReg()" onfocus="this.value='';renderReg()">
+      <input id="rfStufe" list="dlRfStufe" placeholder="Mahnstufe" oninput="renderReg()" onfocus="this.value='';renderReg()">
+      <input id="rfStatus" list="dlRfStatus" placeholder="Status" oninput="renderReg()" onfocus="this.value='';renderReg()">
+      <input id="rfArt" list="dlRfArt" placeholder="Ausstand" oninput="renderReg()" onfocus="this.value='';renderReg()">
+      <label>von<input id="rfVon" type="date" onchange="renderReg()"></label>
+      <label>bis<input id="rfBis" type="date" onchange="renderReg()"></label>
+      <button class="btn sec mini" type="button" onclick="rfReset()">Zurücksetzen</button>
+      <span class="rfInfo" id="rfInfo"></span>
+    </div>
+    <datalist id="dlRfObj"></datalist><datalist id="dlRfStufe"></datalist><datalist id="dlRfStatus"></datalist><datalist id="dlRfArt"></datalist>
     <div style="overflow-x:auto">
       <table id="tReg"><thead><tr>
         <th>Nr.</th><th>Datum</th><th>Empfänger</th><th>Objekt/WE</th><th>Ausstand</th><th>Eigentum</th><th class="num">Betrag</th><th>Mahnstufe</th><th>Status</th><th>Nächster Schritt</th><th>Datei</th><th></th>
@@ -387,10 +403,24 @@ async function save(){
 
 async function loadReg(){
   var {data}=await sb.from('mahn_register').select('*').order('nummer',{ascending:false});
-  REG=data||[]; renderReg();
+  REG=data||[]; rfListen(); renderReg();
 }
+function rfReset(){['rfQ','rfObj','rfStufe','rfStatus','rfArt','rfVon','rfBis'].forEach(function(i){$(i).value='';});renderReg();}
+function rfListen(){var u=function(f){return Array.from(new Set(REG.map(f).filter(Boolean))).sort(function(a,b){return String(a).localeCompare(String(b),'de',{numeric:true});});};
+  var set=function(id,arr){$(id).innerHTML=arr.map(function(v){return '<option value="'+esc(v)+'">';}).join('');};
+  set('dlRfObj',u(function(r){return r.objekt;}));set('dlRfStufe',u(function(r){return r.mahnstufe;}));
+  set('dlRfStatus',Array.from(new Set(STATUS.concat(u(function(r){return r.status||'Erstellt';})))));set('dlRfArt',u(function(r){return r.ausstand_art;}));}
+function rfListe(){var lc=function(v){return String(v||'').trim().toLowerCase();};
+  var q=lc($('rfQ').value),ob=lc($('rfObj').value),stf=lc($('rfStufe').value),sta=lc($('rfStatus').value),art=lc($('rfArt').value),von=$('rfVon').value,bis=$('rfBis').value;
+  return REG.filter(function(r){
+    if(q&&[nrLabel(r.nummer),r.nummer,r.empfaenger,r.objekt,r.we,r.mahnstufe].map(lc).join(' ').indexOf(q)<0)return false;
+    if(ob&&lc(r.objekt)!==ob)return false; if(stf&&lc(r.mahnstufe)!==stf)return false;
+    if(sta&&lc(r.status||'Erstellt')!==sta)return false; if(art&&lc(r.ausstand_art)!==art)return false;
+    var d=String(r.datum||'').slice(0,10); if(von&&d<von)return false; if(bis&&d>bis)return false; return true;});}
 function renderReg(){
-  $('regBody').innerHTML=REG.map(function(r){
+  var LI=rfListe(); var sum=LI.reduce(function(a,r){return a+(Number(r.betrag)||0);},0);
+  $('rfInfo').textContent=LI.length+' von '+REG.length+' Mahnungen · '+eur(sum);
+  $('regBody').innerHTML=LI.map(function(r){
     var st=r.status||'Erstellt';
     return '<tr>'
     +'<td class="nr">'+nrLabel(r.nummer)+'</td>'
