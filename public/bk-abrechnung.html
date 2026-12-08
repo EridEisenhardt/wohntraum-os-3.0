@@ -615,6 +615,25 @@ async function mvUebernehmen(btn){ if(D.mvs.length&&btn.dataset.sure!=='1'){ btn
   if(alt.length){ const {error}=await sb.from('bk_mietverhaeltnisse').delete().eq('abrechnung_id',D.a.id); if(error){ toast('Nicht übernommen: '+error.message,6000); btn.disabled=false; return; } }
   const {data,error}=await sb.from('bk_mietverhaeltnisse').insert(rows).select(); if(error){ toast('Nicht übernommen: '+error.message,6000); D.mvs=[]; render(); return; }
   D.mvs=data||[]; toast(rows.filter(r=>r.art!=='leerstand').length+' Mietverhältnisse und '+rows.filter(r=>r.art==='leerstand').length+' Leerstände übernommen.',5000); render(); }
+/* Objekte ohne Einheiten/Mieterkonten im OS (z. B. verkauft): Einheiten und Mietverhältnisse 1 zu 1 aus der Schütz-Abrechnung anlegen.
+   Einheit = Nutzer-Nr. vor dem Bindestrich (0010-003 → Einheit 0010), Mieter aus „Nachname / Vorname“, LEERSTAND als Leerstand. Vorauszahlungen danach in Schritt 2 eintragen. */
+const szName=t=>{ t=String(t||'').trim(); const p=t.split(/\s+\/\s+/); if(p.length!==2||/\s/.test(p[0])||/\s/.test(p[1])) return t; const ln=p[0].split('/').map(x=>x.trim()), fn=p[1].split('/').map(x=>x.trim());
+  return ln.length===fn.length?ln.map((l,i)=>fn[i]+' '+l).join(' / '):fn.join('/')+' '+ln.join('/'); };
+async function mvAusSchuetz(btn){ const S=schuetzAktiv(); if(!S){ toast('Bitte zuerst in Schritt 3 die Schütz-Abrechnung hochladen.'); return; }
+  if((D.ein.length||D.mvs.length)&&btn.dataset.sure!=='1'){ btn.dataset.sure='1'; btn.textContent='Es gibt schon Einheiten bzw. Mietverhältnisse – trotzdem zusätzlich anlegen?'; return; }
+  btn.disabled=true; const pv=D.a.zeitraum_von, pb=D.a.zeitraum_bis;
+  try{ const G={}; for(const n of S.nutzer){ const k=String(n.nr||'').split('-')[0]||n.nr; (G[k]=G[k]||[]).push(n); }
+    const keys=Object.keys(G).sort(), pos0=D.ein.length;
+    const E=keys.map((k,i)=>{ const L=G[k], lage=(L.find(n=>n.lage)||{}).lage||'', qm=(L.find(n=>n.qm!=null)||{}).qm; return {abrechnung_id:D.a.id,bezeichnung:'WE '+(pos0+i+1)+(lage?' ('+lage+')':''),kategorie:'wohnen',flaeche:qm!=null?qm:null,mea:null,pos:pos0+i,notiz:'aus Schütz, Nutzer '+k}; });
+    const {data:ne,error:e1}=await sb.from('bk_einheiten').insert(E).select(); if(e1) throw e1;
+    const rows=[], wer=[]; keys.forEach((k,i)=>{ const eid=ne[i].id; for(const n of G[k]){ const leer=/leerstand/i.test(n.name||'');
+      rows.push({abrechnung_id:D.a.id,einheit_id:eid,mieter:leer?'Leerstand':szName(n.name),von:n.von&&n.von>pv?n.von:pv,bis:n.bis&&n.bis<pb?n.bis:pb,art:leer?'leerstand':'vorauszahlung',vz_bk_gezahlt:leer?null:0,vz_hk_gezahlt:leer?null:0,geaendert:true,notiz:'aus Schütz, Nutzer '+n.nr}); wer.push(n); } });
+    const {data:nm,error:e2}=await sb.from('bk_mietverhaeltnisse').insert(rows).select(); if(e2) throw e2;
+    const S2=JSON.parse(JSON.stringify(D.a.schuetz)); S2.nutzer.forEach((n,i)=>{ const j=wer.indexOf(S.nutzer[i]); if(j>=0) n.mv=rows[j].art==='leerstand'?'vermieter':nm[j].id; });
+    await schuetzSpeichern(S2);
+    D.ein=D.ein.concat(ne); D.mvs=D.mvs.concat(nm||[]); SCHRITT='mieter';
+    toast(ne.length+' Einheiten und '+rows.filter(r=>r.art!=='leerstand').length+' Mietverhältnisse aus der Schütz-Abrechnung angelegt. Bitte jetzt die Vorauszahlungen und Personen eintragen.',8000); render(); }
+  catch(e){ toast('Nicht angelegt: '+(e.message||e),7000); btn.disabled=false; } }
 async function mvSetzen(id,feld,wert){ const m=D.mvs.find(x=>x.id===id); if(!m) return; let v=wert;
   if(['personen','vz_bk_gezahlt','vz_hk_gezahlt'].includes(feld)){ v=String(wert).trim()===''?null:parseNum(wert); if(String(wert).trim()!==''&&v==null){ toast('Bitte eine Zahl eintragen.'); render(); return; } }
   if(feld==='art'){ const t=String(wert).trim().toLowerCase(); const a=MV_ARTEN.find(x=>x[1].toLowerCase()===t||x[0]===t||x[1].toLowerCase().startsWith(t)); if(!a){ toast('Bitte eine Art aus der Liste wählen.'); render(); return; } v=a[0]; }
@@ -631,7 +650,8 @@ async function mvWeg(id,btn){ if(btn.dataset.sure!=='1'){ btn.dataset.sure='1'; 
   const {error}=await sb.from('bk_mietverhaeltnisse').delete().eq('id',id); if(error){ toast('Nicht entfernt: '+error.message); return; } D.mvs=D.mvs.filter(x=>x.id!==id); render(); }
 function mvHtml(){ const pv=D.a.zeitraum_von, pb=D.a.zeitraum_bis, T=tage(pv,pb);
   let h='<div class="acts" style="margin:0 0 10px"><button class="primary" onclick="mvUebernehmen(this)">'+(D.mvs.length?'Neu aus den Mieterkonten übernehmen':'Aus den Mieterkonten übernehmen')+'</button><span class="sub">Übernimmt Mieter, Ein- und Auszug, Personen und die vereinbarten Vorauszahlungen '+JAHR+' (angebrochene Monate tageweise). Lücken werden als Leerstand eingetragen.</span></div>';
-  if(!D.ein.length) return h+'<div class="note">Für '+esc(D.o.kz)+' sind keine Einheiten hinterlegt. Bitte zuerst unter „Einheiten und Mieter im Detail“ die Einheiten anlegen.</div>';
+  const szBtn=schuetzAktiv()?'<div class="acts" style="margin:0 0 10px"><button class="primary" onclick="mvAusSchuetz(this)">Einheiten und Mietverhältnisse aus der Schütz-Abrechnung anlegen</button></div>':'';
+  if(!D.ein.length) return h+szBtn+'<div class="note">Für '+esc(D.o.kz)+' sind keine Einheiten hinterlegt. '+(szBtn?'Du kannst sie mit dem Knopf oben 1 zu 1 aus der Schütz-Abrechnung anlegen.':'Bitte zuerst unter „Einheiten und Mieter im Detail“ die Einheiten anlegen oder in Schritt 3 die Schütz-Abrechnung hochladen, dann können Einheiten und Mieter daraus angelegt werden.')+'</div>';
   if(!D.mvs.length) return h+'<div class="empty">Noch keine Mietverhältnisse für '+JAHR+'. Klick auf „Aus den Mieterkonten übernehmen“.</div>';
   h+='<datalist id="dl-mvart">'+MV_ARTEN.map(x=>'<option value="'+esc(x[1])+'">').join('')+'</datalist>';
   h+='<div class="tbox"><table class="tab"><thead><tr><th>Mieter</th><th>von</th><th>bis</th><th class="n">Tage</th><th>Art</th><th class="n">Personen</th><th class="n">VZ BK '+JAHR+'</th><th class="n">VZ HK '+JAHR+'</th><th class="n">monatlich BK / HK</th><th>Anschrift nach Auszug</th><th></th></tr></thead><tbody>';
@@ -984,13 +1004,14 @@ async function schuetzWeg(btn){ if(btn.dataset.sure!=='1'){ btn.dataset.sure='1'
 function schuetzHtml(){ const S=schuetzAktiv();
   const up=(t)=>'<label class="up" style="background:var(--accent);color:#fff;border-color:var(--accent);padding:8px 14px">'+t+'<input type="file" accept=".pdf" hidden onchange="schuetzHoch(this)"></label>';
   if(!S) return '<div class="card"><b>Heizkostenabrechnung von Schütz</b><div class="sub" style="margin:6px 0 10px">Die Gesamtabrechnung von Schütz als PDF hochladen oder hierher ziehen. Das OS liest aus der Nutzerübersicht Heizkosten und Warmwasser je Nutzer und ordnet sie den Mietverhältnissen aus Schritt 2 zu. Die Datei wird nur hier gespeichert, nicht zusätzlich in OneDrive.</div>'
-    +(SZL?'<div class="sub">'+esc(SZL)+'</div>':'<div class="acts">'+up('Schütz-Abrechnung hochladen')+'</div>')+(D.mvs.length?'':'<div class="note" style="margin-top:10px">Bitte zuerst in Schritt 2 die Mietverhältnisse übernehmen, damit die Nutzer zugeordnet werden können.</div>')+'</div>';
+    +(SZL?'<div class="sub">'+esc(SZL)+'</div>':'<div class="acts">'+up('Schütz-Abrechnung hochladen')+'</div>')+(D.mvs.length?'':'<div class="note" style="margin-top:10px">Bitte zuerst in Schritt 2 die Mietverhältnisse übernehmen, damit die Nutzer zugeordnet werden können. Gibt es im OS keine Einheiten (z. B. verkauftes Objekt), lade die Abrechnung hier hoch und lege Einheiten und Mieter danach daraus an.</div>')+'</div>';
   const sum=schuetzSummen(S), tot=sum.hk+sum.ww+sum.bk+sum.dk, os=D.kas.filter(k=>istHeiz(k)&&k.umlagefaehig!==false).reduce((a,k)=>a+summe(k),0), ohne=S.nutzer.filter(n=>!n.mv).length;
   const opts=D.mvs.filter(m=>m.art!=='leerstand').map(m=>'<option value="'+esc(mvLabel(m))+'">').join('')+'<option value="Vermieter / Leerstand">';
   let h='<div class="card"><div class="acts" style="margin-top:0"><b>Heizkostenabrechnung von Schütz</b><a class="lnk" onclick="'+belegKlick(S.datei)+'">'+esc(S.datei&&S.datei.n||'Datei')+'</a><span class="sub">'+esc(S.zeitraum||'')+'</span><span style="margin-left:auto"></span>'+(SZL?'<span class="sub">'+esc(SZL)+'</span>':up('Neue Datei hochladen'))+'<button class="small ghost" onclick="schuetzWeg(this)">Entfernen</button></div>'
     +'<div class="sub" style="margin-top:6px">Gesamtkosten laut Schütz: <b style="color:var(--ink)">'+eur(S.gesamt!=null?S.gesamt:tot)+'</b> · Summe der Nutzer: <b style="color:var(--ink)">'+eur(tot)+'</b>'+(os?' · in Schritt 1 als Heizkosten erfasst: '+eur(os)+' (werden durch die Schütz-Abrechnung ersetzt)':'')+'</div>'
     +(S.gesamt!=null&&Math.abs(S.gesamt-tot)>0.05?'<div class="note">Die Summe der Nutzer weicht von den Gesamtkosten laut Schütz ab ('+eur(S.gesamt-tot)+'). Bitte die Datei prüfen.</div>':'')
-    +(ohne?'<div class="note">'+ohne+' Nutzer '+(ohne===1?'ist':'sind')+' noch keinem Mietverhältnis zugeordnet. Die Kosten trägt sonst der Vermieter.</div>':'')+'</div>';
+    +(ohne?'<div class="note">'+ohne+' Nutzer '+(ohne===1?'ist':'sind')+' noch keinem Mietverhältnis zugeordnet. Die Kosten trägt sonst der Vermieter.</div>':'')
+    +(!D.mvs.length?'<div class="acts" style="margin-top:10px"><button class="primary" onclick="mvAusSchuetz(this)">Einheiten und Mietverhältnisse aus der Schütz-Abrechnung anlegen</button></div>':'')+'</div>';
   h+='<div class="tbox"><table class="tab"><thead><tr><th>Nutzer</th><th>Lage</th><th>Zeitraum</th><th class="n">Fläche</th><th class="n">Heizkosten</th><th class="n">Warmwasser</th>'+(sum.bk?'<th class="n">Kaltwasser / Sonstiges</th>':'')+(sum.dk?'<th class="n">Nutzerwechsel</th>':'')+'<th class="n">Gesamt</th><th>Zugeordnet zu</th></tr></thead><tbody>'
     +S.nutzer.map((n,i)=>{ const m=n.mv&&D.mvs.find(x=>x.id===n.mv); return '<tr><td><b>'+esc(n.name)+'</b><div class="sub">'+esc(n.nr)+'</div></td><td>'+esc(n.lage||'')+'</td><td>'+esc(dmy(n.von)+' bis '+dmy(n.bis))+'</td><td class="n">'+(n.qm!=null?fnum.format(n.qm)+' m²':'')+'</td><td class="n">'+eur(n.hk)+'</td><td class="n">'+eur(n.ww)+'</td>'+(sum.bk?'<td class="n">'+eur(n.bk)+'</td>':'')+(sum.dk?'<td class="n">'+(n.dk?eur(n.dk):'')+'</td>':'')+'<td class="n"><b>'+eur(szTot(n))+'</b></td>'
       +'<td><input class="inp" list="dl-szmv" data-wahl="1" style="width:100%;min-width:260px;padding:4px 8px'+(n.mv?'':';border-color:var(--warn)')+'" value="'+esc(m?mvLabel(m):n.mv==='vermieter'?'Vermieter / Leerstand':'')+'" placeholder="Mietverhältnis wählen" onchange="schuetzZuordnung('+i+',this)"></td></tr>'; }).join('')
