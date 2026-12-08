@@ -229,6 +229,7 @@ table.mini{width:100%;font-size:12px}table.mini td{padding:3px 4px;border-bottom
 .prow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}.prow .pd{width:110px}.prow input[data-pt]{flex:1;min-width:160px}
 tr.fut td{color:var(--muted);font-style:italic}
 .slbox{display:block}
+.bkavz{margin-top:4px;font-size:12px;color:#555;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.bkavz span{user-select:all}
 </style>
 </head>
 <body>
@@ -820,6 +821,11 @@ function bkaZeilen(){ const out=[]; if(!calc) calc=compute();
         else { y.st='auszuzahlen'; y.stx='noch auszuzahlen'; y.offen=y.betrag; } }
       out.push(y); } }
   return out.sort((a,b)=>String(a.obj).localeCompare(String(b.obj),'de',{numeric:true})||String(a.einheit).localeCompare(String(b.einheit),'de',{numeric:true})||String(a.mieter).localeCompare(String(b.mieter),'de')); }
+/* Verwendungszweck für die Überweisung eines BK-Guthabens */
+const bkaVZ=y=>['Guthaben Betriebskostenabrechnung',y.jahr,y.obj,y.einheit,String(y.mieter||'').replace(/\s+/g,' ').trim()].filter(Boolean).join(' ');
+/* Text in die Zwischenablage (mit Rückfall für ältere Browser bzw. iframes ohne Freigabe) */
+async function kopieren(t){ try{ await navigator.clipboard.writeText(t); return true; }catch(e){ const a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); let ok=false; try{ ok=document.execCommand('copy'); }catch(e2){} a.remove(); return ok; } }
+document.addEventListener('click',async e=>{ const b=e.target.closest('[data-kopier]'); if(!b) return; e.stopPropagation(); const ok=await kopieren(b.dataset.kopier); toast(ok?'Verwendungszweck kopiert.':'Kopieren nicht möglich, bitte markieren und kopieren.'); });
 const BKA_ST=[['','alle'],['offen','Nachzahlung offen'],['erledigt','bezahlt / ausgezahlt / verrechnet'],['mahnbar','fällig, mahnbar'],['gemahnt','gemahnt'],['nicht faellig','noch nicht fällig'],['bezahlt','bezahlt'],['auszuzahlen','Guthaben noch auszuzahlen'],['ausgezahlt','Guthaben ausgezahlt'],['verrechnet','Guthaben verrechnet'],['gesperrt','Mahnsperre']];
 function bkaBox(){ if(!BKA.abr) return ''; let L=[]; try{ L=bkaZeilen(); }catch(e){ return ''; } const m=L.filter(y=>y.st==='mahnbar').length, g=L.filter(y=>y.st==='auszuzahlen').length;
   return '<button class="kpi kbtn'+(m||g?' kueber':'')+'" data-bkaopen="1"><div class="l">Betriebskostenabrechnungen</div><div class="v">'+m+' mahnbar</div><div class="s">'+g+' Guthaben auszuzahlen</div></button>'; }
@@ -846,7 +852,8 @@ function renderBka(){ if(!BKA.abr){ return '<div class="dtop"><div><div class="d
   for(const y of L){ const gh=y.typ==='Guthaben', cls=y.st==='mahnbar'?'neg':y.st==='auszuzahlen'?'bkgut':/bezahlt|ausgezahlt|verrechnet/.test(y.st)?'pos':''; const k=esc(y.pid+'|'+y.id);
     let akt='<button class="ghost small" data-bkakonto="'+esc(y.pid)+'">Mieterkonto</button>';
     if(y.st==='mahnbar') akt='<button class="primary small" data-bkamahn="'+esc(y.pid)+'">Mahnen</button> '+akt;
-    if(y.typ==='Guthaben'){ if(y.st==='auszuzahlen') akt+=' <input type="date" data-bkaausd="'+k+'" title="ausgezahlt am" style="width:135px"> <button class="ghost small" data-bkaaus="'+k+'">ausgezahlt</button> <button class="ghost small" data-bkaverr="'+k+'">verrechnet</button>';
+    if(y.typ==='Guthaben'){ if(y.st==='auszuzahlen'){ const vz=bkaVZ(y); akt+=' <input type="date" data-bkaausd="'+k+'" title="ausgezahlt am" style="width:135px"> <button class="ghost small" data-bkaaus="'+k+'">ausgezahlt</button> <button class="ghost small" data-bkaverr="'+k+'">verrechnet</button>'
+        +'<div class="bkavz"><span>Verwendungszweck: '+esc(vz)+'</span> <button class="ghost small" data-kopier="'+esc(vz)+'">kopieren</button></div>'; }
       else if(y.man.ausgezahlt||y.man.verrechnet) akt+=' <button class="ghost small" data-bkareset="'+k+'">zurücksetzen</button>'; }
     h+='<tr'+(gh?' class="bkgh"':'')+'><td>'+esc(y.jahr)+'</td><td><b>'+esc(y.obj)+'</b></td><td>'+esc(y.einheit)+'</td><td class="wrapc">'+esc(y.mieter)+'</td><td><span class="bkpill '+(gh?'gh':'nz')+'">'+esc(y.typ)+'</span></td><td class="n'+(gh?' bkgut':'')+'">'+(gh?'+ ':'')+eur(y.betrag)+'</td><td class="sub">'+esc(y.vers||'–')+'</td><td>'+esc(dmy(y.faellig))+'</td><td class="n">'+(y.typ==='Nachzahlung'?eur(y.bez):'–')+'</td><td class="n '+cls+'">'+(y.offen>0.005?eur(y.offen):'–')+'</td><td class="'+cls+' bkst" data-bkastz="'+esc(y.st)+'" title="Klick filtert nach diesem Status">'+esc(y.stx)+'</td><td>'+(y.pdf?'<button class="ghost small" data-bkapdf="'+esc(y.pdf)+'" title="Schreiben vom '+esc(dmy(String(y.pdfAm).slice(0,10)))+'">PDF öffnen</button>':'<span class="sub">kein PDF</span>')+'</td><td style="white-space:nowrap">'+akt+'</td></tr>'; }
   if(!L.length) h+='<tr><td colspan="13" class="empty">Keine Abrechnungen für diesen Filter.</td></tr>';
