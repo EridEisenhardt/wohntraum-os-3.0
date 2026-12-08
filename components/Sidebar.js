@@ -87,6 +87,7 @@ export const NAV = [
     { href: '/verwalto/mahnregister', icon: 'ti-file-invoice', label: 'Mahnregister', perm: '/verwalto/mahnregister' },
   ] },
   { type: 'group', key: 'v-personal', icon: 'ti-users-group', label: 'Personal', mod: 'verwalto', items: [
+    { href: '/personal/vertraege', icon: 'ti-file-text', label: 'Arbeitsvertrag & AKV', perm: '/personal/vertraege' },
     { href: '/personal/lohnkosten', icon: 'ti-coin', label: 'Lohnkosten' },
     { href: '/personal/akte', icon: 'ti-folder', label: 'Personalakten' },
     { href: '/personal/stundenzettel', icon: 'ti-clock', label: 'Stundenzettel' },
@@ -241,6 +242,7 @@ export const NAV = [
   { type: 'group', key: 'personal', icon: 'ti-users-group', label: 'Personal', area: ['hv', 'backoffice'], mod: 'personal', items: [
     { href: '/personal/zustaendigkeiten', icon: 'ti-list-check', label: 'Beschlusssammlung & Aufgabenübersicht' },
     { href: '/personal/akte', icon: 'ti-id', label: 'Personalakte' },
+    { href: '/personal/vertraege', icon: 'ti-file-text', label: 'Arbeitsvertrag & AKV' },
     { href: '/personal/stundenzettel', icon: 'ti-clock', label: 'Stundenzettel' },
     { href: '/personal/lohnkosten', icon: 'ti-coin-euro', label: 'Lohnkosten' },
   ] },
