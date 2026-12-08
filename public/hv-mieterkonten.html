@@ -829,7 +829,8 @@ function bkaZeilen(){ const out=[]; if(!calc) calc=compute();
         if(man.ausgezahlt){ y.st='ausgezahlt'; y.stx='ausgezahlt am '+dmy(man.ausgezahlt)+(man.von?' (eingetragen von '+man.von+')':''); }
         else if(man.verrechnet){ y.st='verrechnet'; y.stx='mit offenen Posten verrechnet am '+dmy(man.verrechnet); }
         else if(a){ y.st='ausgezahlt'; y.stx='ausgezahlt am '+dmy(a.d)+' ('+eur(a.b)+(a.zu?', zugeordnet':', laut Kontoauszug')+')'; }
-        else { y.st='auszuzahlen'; y.stx='noch auszuzahlen'; y.offen=y.betrag; } }
+        else { y.st='auszuzahlen'; y.stx='noch auszuzahlen'; y.offen=y.betrag; }
+        if(man.info) y.stx+=' · Info '+(man.info.art==='Mail'?'per Mail':man.info.art==='Post'?'per Post':'versendet')+' am '+dmy(man.info.am); }
       out.push(y); } }
   return out.sort((a,b)=>String(a.obj).localeCompare(String(b.obj),'de',{numeric:true})||String(a.einheit).localeCompare(String(b.einheit),'de',{numeric:true})||String(a.mieter).localeCompare(String(b.mieter),'de')); }
 /* Verwendungszweck für die Überweisung eines BK-Guthabens */
@@ -865,13 +866,16 @@ function renderBka(){ if(!BKA.abr){ return '<div class="dtop"><div><div class="d
     if(y.st==='mahnbar') akt='<button class="primary small" data-bkamahn="'+esc(y.pid)+'">Mahnen</button> '+akt;
     if(y.typ==='Guthaben'){ if(y.st==='auszuzahlen'){ const vz=bkaVZ(y); akt+=' <input type="date" data-bkaausd="'+k+'" title="ausgezahlt am" style="width:135px"> <button class="ghost small" data-bkaaus="'+k+'">ausgezahlt</button> <button class="ghost small" data-bkaverr="'+k+'">verrechnet</button>'
         +'<div class="bkavz"><span>Verwendungszweck: '+esc(vz)+'</span> <button class="ghost small" data-kopier="'+esc(vz)+'">kopieren</button></div>'; }
-      else if(y.man.ausgezahlt||y.man.verrechnet) akt+=(y.man.verrechnet?' <button class="ghost small" data-bkainfo="'+k+'" title="Mail an den Mieter mit Aufstellung der verrechneten Posten (PDF) als Entwurf im Mieterkonto">Info an Mieter</button>':'')+' <button class="ghost small" data-bkareset="'+k+'">zurücksetzen</button>'; }
+      else if(y.man.ausgezahlt||y.man.verrechnet) akt+=(y.man.verrechnet?' <button class="ghost small" data-bkainfo="'+k+'" title="Mail an den Mieter mit Aufstellung der verrechneten Posten (PDF) als Entwurf im Mieterkonto">'+(y.man.info?'Info erneut':'Info an Mieter')+'</button>':'')+' <button class="ghost small" data-bkareset="'+k+'">zurücksetzen</button>'; }
     h+='<tr'+(gh?' class="bkgh"':'')+'><td>'+esc(y.jahr)+'</td><td><b>'+esc(y.obj)+'</b></td><td>'+esc(y.einheit)+'</td><td class="wrapc">'+esc(y.mieter)+'</td><td><span class="bkpill '+(gh?'gh':'nz')+'">'+esc(y.typ)+'</span></td><td class="n'+(gh?' bkgut':'')+'">'+(gh?'+ ':'')+eur(y.betrag)+'</td><td class="sub">'+esc(y.vers||'–')+'</td><td>'+esc(dmy(y.faellig))+'</td><td class="n">'+(y.typ==='Nachzahlung'?eur(y.bez):'–')+'</td><td class="n '+cls+'">'+(y.offen>0.005?eur(y.offen):'–')+'</td><td class="'+cls+' bkst" data-bkastz="'+esc(y.st)+'" title="Klick filtert nach diesem Status">'+esc(y.stx)+'</td><td>'+(y.pdf?'<button class="ghost small" data-bkapdf="'+esc(y.pdf)+'" title="Schreiben vom '+esc(dmy(String(y.pdfAm).slice(0,10)))+'">PDF öffnen</button>':'<span class="sub">kein PDF</span>')+'</td><td style="white-space:nowrap">'+akt+'</td></tr>'; }
   if(!L.length) h+='<tr><td colspan="13" class="empty">Keine Abrechnungen für diesen Filter.</td></tr>';
   h+='</tbody></table></div><div class="note">Mahnen öffnet den Mahnlauf nur für diesen Mieter. Dort wählst du Mahnstufe und Versand (E-Mail, Post, Einwurf-Einschreiben, Bote). Die Mahnung enthält alle überfälligen Posten des Mieters und steht danach im Mahnregister und im Mieterkonto. Guthaben gelten als ausgezahlt, wenn eine passende Auszahlung in den Kontoauszügen gefunden wird oder ihr sie hier eintragt.</div>';
   return h; }
 /* Info an den Mieter: Guthaben aus der BK-Abrechnung wurde mit offenen Posten verrechnet.
    Erstellt eine Aufstellung (PDF, auch in die Mieterakte) und legt im Mieterkonto einen Mail-Entwurf mit Anhang an; gesendet wird erst nach Prüfung. */
+/* Vermerk am BK-Guthaben, dass die Info an den Mieter rausgegangen ist (per Mail beim Senden des Entwurfs, per Post beim Herunterladen) */
+function bkaInfoSetzen(pid,id,info){ const mk=MK[pid]; if(!mk) return; const neu=Object.assign({},ed(mk).bka||{}); neu[id]=Object.assign({},neu[id]||{},{info:Object.assign({von:ICH||''},info)});
+  saveEdit(pid,{bka:neu},'','BK-Guthaben: Info an Mieter '+(info.art==='Mail'?'per Mail an '+(info.an||''):'per Post')+' am '+dmy(info.am)); }
 async function bkaVerrInfo(k){ const i=k.indexOf('|'), pid=k.slice(0,i), id=k.slice(i+1), mk=MK[pid]; if(!calc) calc=compute();
   const x=calc.res[pid], g=x&&x.rows.find(r=>r.id===id); if(!mk||!g){ toast('Guthaben nicht gefunden.'); return; }
   if(!window.jspdf){ toast('PDF-Bibliothek lädt noch, bitte gleich nochmal.'); return; }
@@ -894,8 +898,8 @@ async function bkaVerrInfo(k){ const i=k.indexOf('|'), pid=k.slice(0,i), id=k.sl
   para(restTxt); para('Bei Fragen melden Sie sich gerne bei uns.'); para('Mit freundlichen Grüßen'); para(inh);
   const name=odSafe(aktenName(mk)+'_'+today+'_Verrechnung Guthaben BKA '+jahr)+'.pdf', blob=doc.output('blob');
   try{ await akteAblegen(mk,'03 Miete & Zahlungen',name,blob,'application/pdf'); }catch(err){ toast('Ablage in der Mieterakte fehlgeschlagen: '+(err.message||err),6000); }
-  if(!mieterMails(mk).length){ doc.save(name); toast('Keine E-Mail-Adresse hinterlegt. Das Schreiben wurde heruntergeladen (für die Post) und in der Mieterakte abgelegt.',8000); return; }
-  M.sel=pid; modal=true; mlNeu(mk);
+  if(!mieterMails(mk).length){ doc.save(name); bkaInfoSetzen(pid,id,{art:'Post',am:today,datei:name}); toast('Keine E-Mail-Adresse hinterlegt. Das Schreiben wurde heruntergeladen (für die Post), in der Mieterakte abgelegt und als „Info per Post“ vermerkt.',8000); return; }
+  M.sel=pid; modal=true; mlNeu(mk); MLC.bkaInfo={pid,id,datei:name};
   const text=anredeZeile(mk)+'\n\naus Ihrer Betriebskostenabrechnung '+jahr+' ergibt sich ein Guthaben von '+eur(g.h)+'. Dieses Guthaben haben wir mit offenen Posten aus Ihrem Mieterkonto verrechnet. Welche Posten das sind, sehen Sie in der beigefügten Aufstellung.\n\n'+restTxt+'\n\nBei Fragen melden Sie sich gerne bei uns.'+mlSignatur();
   Object.assign(MLC,{betreff:'Verrechnung Ihres Guthabens aus der Betriebskostenabrechnung '+jahr+' · '+mk.obj+' '+we,text});
   const pfad='mailanhaenge/'+Date.now().toString(36)+'/'+name.replace(/[^\w.\- ]/g,'_'), an={typ:'speicher',bucket:'uebergaben',pfad,name,contentType:'application/pdf',groesse:blob.size,lade:true}; MLC.anh.push(an); render();
@@ -1317,7 +1321,8 @@ async function mlcSenden(){ const mk=MK[M.sel], c=MLC; if(!mk||!c||c.busy) retur
     try{ await mailSpeichern(mk,{richtung:'Ausgang',von:'Hausverwaltung <'+r.von+'>',an:c.an,betreff:c.betreff,datum,msgId:r.msgId||'',text:c.text+(c.anh.length?'\n\nAnhänge: '+c.anh.map(a=>a.name).join(', '):'')},mime,'os'); }
     catch(e){ toast('Gesendet, aber nicht im Mieterkonto hinterlegt: '+(e.message||e),8000); }
     for(const a of c.anh) if(a.typ==='speicher'&&a.pfad.startsWith('mailanhaenge/')) window.osSupabase.storage.from('uebergaben').remove([a.pfad]).catch(()=>{});
-    MLC=null; toast('Mail gesendet und im Mieterkonto hinterlegt.'); render(); }
+    if(c.bkaInfo) bkaInfoSetzen(c.bkaInfo.pid,c.bkaInfo.id,{art:'Mail',am:today,an:c.an,datei:c.bkaInfo.datei});
+    MLC=null; toast('Mail gesendet und im Mieterkonto hinterlegt.'+(c.bkaInfo?' Info beim BK-Guthaben vermerkt.':'')); render(); }
   catch(e){ c.busy=false; render(); toast('Senden fehlgeschlagen: '+(e.message||e),10000); } }
 const mlHash=s=>{ let h=5381; for(let i=0;i<s.length;i++) h=((h*33)^s.charCodeAt(i))>>>0; return h.toString(36); };
 function mieterMails(mk){ const e=ed(mk), K=mk.kontakte||[]; const s=e.email!=null&&e.email!==''?String(e.email):K.map(k=>k.email).filter(Boolean).join(','); return s.split(/[,;\s]+/).map(x=>x.trim().toLowerCase()).filter(x=>/@/.test(x)); }
