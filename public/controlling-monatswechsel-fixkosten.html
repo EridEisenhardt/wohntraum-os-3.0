@@ -7,7 +7,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>window.OS_APP='mw';</script>
 <script src="/os-docstore.js?v=20261012b"></script>
-<script src="/os-banksync.js?v=20261028a"></script>
 </head>
 <body>
 <style>
@@ -654,22 +653,17 @@ function abPassend(t,muster){ if(!muster) return false; if(muster.i&&t.i&&muster
 async function abgleich(manuell){ if(AB.lauf||!db||!canWrite||!plan) return; AB.lauf=true; AB.fehler=''; AB.info='Lade Kontoumsätze …'; render();
   try{
     if(!LO.fertig||manuell){ LO.fertig=true; AB.info='Übernehme Lohnkosten …'; render(); try{ await loSync(); }catch(e){ AB.fehler='Lohnkosten: '+(e.message||e); } AB.info='Lade Kontoumsätze …'; render(); }
-    /* 0. neue Umsätze direkt von der Bank holen (beim Klick auf „Jetzt abgleichen“ immer, sonst höchstens alle 3 Stunden) */
-    AB.ums=null;
-    if(window.osBankUmsaetze){ let last=''; try{ const {data}=await window.osSupabase.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/nahaussync').maybeSingle(); const d=(data&&data.data)||{}; last=[d.bankAm,d.am].filter(Boolean).sort().pop()||''; }catch(e){}
-      if(manuell||!last||Date.now()-new Date(last).getTime()>3*3600e3){ AB.info='Hole Umsätze aus der Bank …'; render();
-        try{ const u=await window.osBankUmsaetze(window.osSupabase,{info:t=>{ AB.info=t; render(); }}); AB.ums=u; AB.oc=null;
-          if(u.fehler.length) AB.fehler='Umsätze: '+u.fehler.map(x=>(x.name||x.k)+': '+x.fehler).join(' · '); }
-        catch(e){ AB.fehler='Umsätze: '+(e.message||e); } } }
+    /* 0. keine eigenen Bankabrufe mehr (Tageslimit der Bank): Umsätze und Kontostände kommen aus „Bankkonten“ */
+    AB.ums=null; AB.bankAm=''; AB.standAm='';
+    try{ const {data}=await window.osSupabase.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/nahaussync').maybeSingle(); const d=(data&&data.data)||{}; AB.bankAm=d.bankAm||''; }catch(e){}
     AB.info='Lade Kontoumsätze …'; render();
     if(!AB.oc||manuell) AB.oc=await abLadeOC(); const {konten,tx}=AB.oc;
     const heute=todayISO(), lfdKey=heute.slice(0,7), key=curKey, md=months[key]||{};
     if(md.abgeschlossen){ AB.info=''; AB.lauf=false; AB.ergebnis={nur:'Monat ist abgeschlossen – kein automatischer Abgleich.'}; render(); return; }
     const res={bezahlt:[],konten:0,stand:''};
     /* 1. Kontostände direkt von der Bank – im laufenden und in den kommenden Monaten (Stand heute) */
-    if(key>=lfdKey){ AB.info='Hole Kontostände aus der Bank …'; render();
-      try{ const r=await fetch('/api/bank',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+await abToken()},body:JSON.stringify({aktion:'kontostaende',maxStunden:4})}); const j=await r.json();
-        if(j.error) throw new Error(j.error);
+    if(key>=lfdKey){ AB.info='Lade Kontostände aus Bankkonten …'; render();
+      try{ const {data:bs,error:be}=await window.osSupabase.from('os_docs').select('data').eq('app','oc').eq('pfad','bank/stand').maybeSingle(); if(be) throw be; const j=(bs&&bs.data)||{}; AB.standAm=j.am||'';
         const byIban=new Map((j.konten||[]).filter(k=>k.saldo!=null).map(k=>[k.iban,k])); const order=objOrder(), neu={}, auto={}; let stand='';
         for(const g of GES) for(const o of (order[g]||[])){ let L=konten.filter(k=>k.name===o&&byIban.has(k.iban)); if(!L.length) L=konten.filter(k=>k.obj===o&&byIban.has(k.iban));
           if(!L.length) continue; let s=0, am=''; for(const k of L){ const n=byIban.get(k.iban); s+=n.saldo; if(n.saldoAm>am) am=n.saldoAm; }
@@ -722,8 +716,9 @@ function abLeiste(){ const md=months[curKey]||{}, R=AB.ergebnis;
   let h='<div class="abl"><b>Abgleich mit den Kontoumsätzen</b><span class="sub">';
   if(AB.lauf) h+=esc(AB.info||'läuft …');
   else if(R&&R.nur) h+=esc(R.nur);
-  else if(R) h+=(R.bezahlt.length?R.bezahlt.length+' Posten automatisch abgehakt':'keine neuen Zahlungen gefunden')+(R.konten?' · '+R.konten+' Kontostände aus der Bank (Stand '+esc(deDate(R.stand))+')':'')+(AB.ums?' · '+AB.ums.neu+' neue Umsätze von der Bank':'');
+  else if(R) h+=(R.bezahlt.length?R.bezahlt.length+' Posten automatisch abgehakt':'keine neuen Zahlungen gefunden')+(R.konten?' · '+R.konten+' Kontostände übernommen (Stand '+esc(deDate(R.stand))+')':'')+(AB.ums?' · '+AB.ums.neu+' neue Umsätze von der Bank':'');
   else h+='Fixkosten werden anhand der Abbuchungen abgehakt, Kontostände kommen aus der Bank.';
+  if(!AB.lauf){ const am=[AB.bankAm,AB.standAm].filter(Boolean).sort().pop(); h+=' · Bankdaten aus <a href="/buchhaltung/bankkonten" target="_top">Bankkonten</a>'+(am?' (abgerufen am '+esc(new Date(am).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}))+' Uhr)':'')+' – neu abrufen dort mit „Kontostände und Umsätze abrufen“'; }
   const LR=LO.ergebnis; if(LR&&!AB.lauf){ const n=LR.neu.length+LR.aktual.length; h+=' · Lohnkosten: '+(n?esc((LR.aktual.length?LR.aktual.length+' Betr'+(LR.aktual.length===1?'ag':'äge')+' aktualisiert ('+LR.aktual.join(', ')+')':'')+(LR.aktual.length&&LR.neu.length?', ':'')+(LR.neu.length?LR.neu.length+' neu angelegt ('+LR.neu.join(', ')+')':'')):'aktuell'); }
   h+='</span>'+(AB.fehler?'<span class="neg">'+esc(AB.fehler)+'</span>':'')+(canWrite&&!md.abgeschlossen?'<button id="abgleich"'+(AB.lauf?' disabled':'')+'>Jetzt abgleichen</button>':'')+'</div>';
   return h; }
