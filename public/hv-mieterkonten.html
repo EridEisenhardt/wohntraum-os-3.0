@@ -838,7 +838,7 @@ function bkaZeilen(){ const out=[]; if(!calc) calc=compute();
       if(y.typ==='Nachzahlung'){ y.offen=r.offen==null?r.s:r.offen; y.bez=r2(r.s-y.offen);
         const lm=(x.mahn||[]).filter(m=>m.art==='bka'&&m.bka===r.id).sort((a,b)=>a.d.localeCompare(b.d)).pop(); y.lm=lm||null;
         if(y.offen<=0.005){ y.st='bezahlt'; y.stx='bezahlt'; }
-        else if((y.zv=bkaRaten(r.id))){ y.st='raten'; y.stx='offen · Ratenzahlung vereinbart'+(y.zv.rate?' ('+eur(y.zv.rate)+' monatlich'+(y.zv.start_datum?' ab '+dmy(y.zv.start_datum):'')+')':''); }
+        else if((y.zv=bkaRaten(r.id))){ y.st='raten'; y.stx='offen · Ratenzahlung '+(y.zv.status==='beantragt'?'beantragt':'vereinbart')+(y.zv.rate?' ('+eur(y.zv.rate)+' monatlich'+(y.zv.start_datum?' ab '+dmy(y.zv.start_datum):'')+')':''); }
         else if(r.fut){ y.st='nicht faellig'; y.stx='noch nicht fällig'; }
         else if(lm&&lm.frist&&lm.frist>=today){ y.st='gemahnt'; y.stx=lm.stufe+' am '+dmy(lm.d)+', Frist '+dmy(lm.frist); }
         else if(mahnsperre(mk)){ y.st='gesperrt'; y.stx='Mahnsperre'; }
@@ -1080,7 +1080,7 @@ function mahnBrief(x,st,nr){ const mk=ed(x.mk), o=objekte.find(q=>q.kz===x.mk.ob
   const an=String(mk.anrede||'').trim(); const kopf=an?(/^(sehr|liebe|hallo|guten)/i.test(an)?an.replace(/,?$/,','):an.split(/\s*(?:,|\bund\b)\s*/).filter(Boolean).map((t,i)=>(i?'s':'S')+'ehr geehrte'+(/^herr/i.test(t)?'r ':' ')+t).join(', ')+','):'Guten Tag '+name+',';
   const lm=letzteMahnung(x,kau?'kaution':'miete'), F=dmy(MR.frist);
   const konto='Kontoinhaber: '+inh+'\nIBAN: '+(iban||'[IBAN]')+'\nVerwendungszweck: '+vz;
-  const raten='Sollte Ihnen die Zahlung des vollen Betrags derzeit nicht möglich sein, setzen Sie sich bitte umgehend mit uns in Verbindung, damit wir gemeinsam eine Ratenzahlung vereinbaren können.';
+  const raten=RATEN_TXT; 
   const gl='Sollte der Betrag bereits beglichen worden sein, betrachten Sie dieses Schreiben bitte als gegenstandslos.';
   let a,b;
   if(st===STUFEN[0]){ a='bei der Durchsicht Ihres Mieterkontos ist uns aufgefallen, dass folgende Beträge aus Ihrem Mietverhältnis noch offen sind:'; b='Vermutlich handelt es sich um ein Versehen. Wir bitten Sie, den offenen Betrag von '+eur(sum)+' bis zum '+F+' auf folgendes Konto zu überweisen:'; }
@@ -1110,10 +1110,26 @@ function drawBrief(doc,B){ const L=25,R=185; let y=dinBrief(doc,B.inh,mVermerk(B
   doc.setFontSize(9.5); doc.setFont('helvetica','bold'); doc.text('Fällig',L,y); doc.text('Posten',L+26,y); doc.text('offen',R,y,{align:'right'}); y+=1.5; doc.line(L,y,R,y); y+=4.5; doc.setFont('helvetica','normal');
   for(const p of B.posten){ if(y>270){ doc.addPage(); y=22; } doc.text(dmy(p.d),L,y); doc.text(doc.splitTextToSize(p.t,R-L-60)[0],L+26,y); doc.text(eur(p.b),R,y,{align:'right'}); y+=5; }
   doc.line(L,y-3,R,y-3); y+=1.5; doc.setFont('helvetica','bold'); doc.text('Gesamt offen',L+26,y); doc.text(eur(B.sum),R,y,{align:'right'}); doc.setFont('helvetica','normal'); y+=9; doc.setFontSize(10.5);
-  para(B.b); para(B.konto); para(B.tail); para(B.gl); para(B.gruss); if(B.anlage){ doc.setFontSize(9.5); para(B.anlage); doc.setFontSize(10.5); }
+  para(B.b); para(B.konto); para(B.tail);
+  if(B.rzUrl&&window.qrcode){ if(y>238){ doc.addPage(); y=22; } qrZeichnen(doc,B.rzUrl,L,y-2,26); doc.setFontSize(9.5); doc.setFont('helvetica','bold'); doc.text('Ratenzahlung beantragen',L+32,y+3); doc.setFont('helvetica','normal');
+    doc.text('QR-Code mit dem Smartphone scannen oder Link aufrufen:',L+32,y+8.5); doc.setTextColor(30,70,140); doc.textWithLink(B.rzUrl.replace(/^https:\/\//,''),L+32,y+14,{url:B.rzUrl}); doc.setTextColor(20); doc.setFontSize(10.5); y+=30; }
+  para(B.gl); para(B.gruss); if(B.anlage){ doc.setFontSize(9.5); para(B.anlage); doc.setFontSize(10.5); }
   if(window.mahnHinweisZeichnen) y=window.mahnHinweisZeichnen(doc,L,y+2,()=>{ doc.addPage(); return 22; }); }
-function briefText(B){ return B.kopf+'\n\n'+B.a+'\n'+B.posten.map(p=>dmy(p.d)+'  '+p.t+'  '+eur(p.b)).join('\n')+'\nGesamt offen: '+eur(B.sum)+'\n\n'+B.b+'\n\n'+B.konto+'\n\n'+B.tail+'\n\n'+B.gl+'\n\n'+B.gruss+(B.anlage?'\n\n'+B.anlage:''); }
+function briefText(B){ return B.kopf+'\n\n'+B.a+'\n'+B.posten.map(p=>dmy(p.d)+'  '+p.t+'  '+eur(p.b)).join('\n')+'\nGesamt offen: '+eur(B.sum)+'\n\n'+B.b+'\n\n'+B.konto+'\n\n'+B.tail+(B.rzUrl?'\nRatenzahlung beantragen: '+B.rzUrl:'')+'\n\n'+B.gl+'\n\n'+B.gruss+(B.anlage?'\n\n'+B.anlage:''); }
 let MRPDF=[];
+const RATEN_TXT='Sollte Ihnen die Zahlung des vollen Betrags derzeit nicht möglich sein, setzen Sie sich bitte umgehend mit uns in Verbindung, damit wir gemeinsam eine Ratenzahlung vereinbaren können.';
+/* Ratenzahlungsantrag aus der Mahnung: persönlicher Link mit Schlüssel, QR-Code im Schreiben, Link in der Mail */
+const RZ_BASE='https://wohntraum-os-3-0.vercel.app/ratenzahlung.html?t=';
+const rzZins=(x,d)=>({basis:bzAm(d||today),auf:x&&x.mk&&x.mk.gewerbe?9:5});
+const rzText=z=>'Sollte Ihnen die Zahlung des vollen Betrags derzeit nicht möglich sein, können Sie eine Ratenzahlung beantragen: Scannen Sie dazu den QR-Code oder rufen Sie den Link unten auf. Ihre Daten sind bereits eingetragen, Sie geben nur noch die gewünschte monatliche Rate und den Beginn an. Während der Ratenzahlung berechnen wir Zinsen von derzeit '+fnum.format(z.basis+z.auf)+' % pro Jahr (Basiszinssatz '+fnum.format(z.basis)+' % zuzüglich '+z.auf+' Prozentpunkte).';
+async function qrLaden(){ if(window.qrcode) return; await new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js'; sc.onload=res; sc.onerror=()=>rej(new Error('QR-Code-Bibliothek nicht ladbar.')); document.head.appendChild(sc); }); }
+function qrZeichnen(doc,url,x,y,mm){ const q=window.qrcode(0,'M'); q.addData(url); q.make(); const n=q.getModuleCount(), m=mm/n; doc.setFillColor(0,0,0);
+  for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(q.isDark(r,c)) doc.rect(x+c*m,y+r*m,m+0.01,m+0.01,'F'); }
+async function rzAnlegen(x,B,nr,art,bkaId){ try{ await qrLaden(); const a=new Uint8Array(18); crypto.getRandomValues(a); const token=[...a].map(v=>v.toString(16).padStart(2,'0')).join(''), z=rzZins(x,MR.datum);
+    const adr=(ADR[x.mk.obj]||'').split('|').filter(Boolean).join(', ');
+    const {error}=await window.osSupabase.from('rz_antraege').insert({token,mahnung_nr:nr,mahnung_datum:MR.datum,frist:MR.frist||null,pid:x.mk.pid,art,bka_ref:bkaId||null,mieter:B.name,objekt:adr,wohnung:uName(x.mk.einheit)||'',anschrift:B.anschrift.join(', '),glaeubiger:B.inh,email:mieterMails(x.mk)[0]||null,forderung:B.sum,basiszins:z.basis,zuschlag:z.auf});
+    if(error) throw error; B.rz=token; B.rzUrl=RZ_BASE+token; B.tail=B.tail.replace(RATEN_TXT,rzText(z)); return true; }
+  catch(e){ B.rzFehler=e.message||String(e); return false; } }
 async function pdfLibLaden(){ if(window.PDFLib) return; await new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'; sc.onload=res; sc.onerror=()=>rej(new Error('PDF-Bibliothek nicht ladbar.')); document.head.appendChild(sc); }); }
 const b64Bytes=b=>{ const s0=atob(b), u=new Uint8Array(s0.length); for(let i=0;i<s0.length;i++) u[i]=s0.charCodeAt(i); return u; };
 /* Mahnung + Kopie der BK-Abrechnung(en) als ein PDF. Gibt ein Blob zurück; fehlende Anlagen stehen in B.anlFehlt */
@@ -1137,7 +1153,7 @@ async function mahnMail(datum,nr,still){ const lauf=MAHN[datum], p=lauf&&(lauf.p
   const an=mieterMails(mk); if(!an.length){ if(!still) toast('Für '+(ed(mk).mieter||'den Mieter')+' ist keine E-Mail-Adresse hinterlegt.'); return false; }
   const o=objekte.find(q=>q.kz===mk.obj)||{}, kau=p.art==='kaution', we=uName(mk.einheit);
   const bkaM=p.art==='bka', betreff=p.stufe+' · '+mk.obj+' '+we+(kau?' · offene Mietkaution':bkaM?' · Nachzahlung Betriebskostenabrechnung':' · offene Mietforderungen');
-  const text=anredeZeile(mk)+'\n\nanbei erhalten Sie unsere '+p.stufe+' vom '+dmy(datum)+' (Nr. '+nr+') mit der Aufstellung der offenen Beträge'+(kau?' Ihrer Mietkaution':bkaM?' aus Ihrer Betriebskostenabrechnung und einer Kopie der Abrechnung':'')+'. Bitte überweisen Sie den offenen Betrag von '+eur(p.betrag)+' bis zum '+dmy(lauf.frist)+'. Bankverbindung und Verwendungszweck finden Sie im Schreiben.\n\nSollte Ihnen die Zahlung des vollen Betrags derzeit nicht möglich sein, melden Sie sich bitte umgehend bei uns, damit wir gemeinsam eine Lösung finden.\n\nSollte der Betrag bereits beglichen worden sein, betrachten Sie diese Nachricht bitte als gegenstandslos.'+mlSignatur();
+  const text=anredeZeile(mk)+'\n\nanbei erhalten Sie unsere '+p.stufe+' vom '+dmy(datum)+' (Nr. '+nr+') mit der Aufstellung der offenen Beträge'+(kau?' Ihrer Mietkaution':bkaM?' aus Ihrer Betriebskostenabrechnung und einer Kopie der Abrechnung':'')+'. Bitte überweisen Sie den offenen Betrag von '+eur(p.betrag)+' bis zum '+dmy(lauf.frist)+'. Bankverbindung und Verwendungszweck finden Sie im Schreiben.\n\nSollte Ihnen die Zahlung des vollen Betrags derzeit nicht möglich sein, '+(p.rz?'können Sie hier eine Ratenzahlung beantragen (Ihre Daten sind bereits eingetragen): '+RZ_BASE+p.rz:'melden Sie sich bitte umgehend bei uns, damit wir gemeinsam eine Lösung finden.')+'\n\nSollte der Betrag bereits beglichen worden sein, betrachten Sie diese Nachricht bitte als gegenstandslos.'+mlSignatur();
   const fn=p.datei||mahnDatei(mk,datum,p.stufe,p.art,p.betrag), anh=p.akte&&p.akte.od?{typ:'onedrive',id:p.akte.od.id,name:fn,contentType:'application/pdf'}:{typ:'speicher',bucket:'mieterakten',pfad:(p.akte&&p.akte.pfad)||mahnAkte(mk,datum,p),name:fn,contentType:'application/pdf'};
   try{ const r=await pfApi({aktion:'senden',modus:'neu',an:an.join(', '),betreff,text,mime:true,anhaenge:[anh]});
     const am=new Date().toISOString();
@@ -1164,7 +1180,7 @@ const mahnMailZelle=(datum,p)=>{ const mk=MK[p.pid], k=esc(datum+'|'+p.nr);
     if(/bote/i.test(p.versand)) h+=' <button class="ghost small" data-mzust="'+k+'">Zustellnachweis</button>';
     return h; }
   if(p.mail) return '<span class="sub">per Mail '+esc(dmy(String(p.mail.am||'').slice(0,10)))+'</span>'; if(!mk||!mieterMails(mk).length) return '<span class="sub">keine E-Mail</span> <button class="ghost small" data-mpdf="'+esc(datum+'|'+p.nr)+'">PDF herunterladen</button>'; return '<button class="ghost small" data-mmail="'+esc(datum+'|'+p.nr)+'"'+(MR.busy?' disabled':'')+'>per Mail senden</button>'; };
-async function mahnungEntfernen(datum,p,fehler){ const sb=window.osSupabase;
+async function mahnungEntfernen(datum,p,fehler){ const sb=window.osSupabase; if(p.rz){ try{ await sb.from('rz_antraege').delete().eq('token',p.rz).is('eingereicht',null); }catch(e){} }
   try{ if(p.url){ const i=String(p.url).indexOf('/mahnungen/'); if(i>=0){ const {error}=await sb.storage.from('mahnungen').remove([decodeURIComponent(p.url.slice(i+11))]); if(error) fehler.push(p.nr+' PDF: '+error.message); } } }catch(e){ fehler.push(p.nr+' PDF: '+e.message); }
   const mk=MK[p.pid]; if(p.akte&&p.akte.od){ try{ await odApi({aktion:'loeschen',id:p.akte.od.id}); }catch(e){ fehler.push(p.nr+' OneDrive: '+(e.message||e)); } }
   else if(mk){ try{ await sb.storage.from('mieterakten').remove([(p.akte&&p.akte.pfad)||mahnAkte(mk,datum,p)]); }catch(e){} }
@@ -1190,7 +1206,7 @@ async function mahnlaufStarten(){ const sb=window.osSupabase; if(!sb||!db||!canW
   const lauf=Object.assign({datum:MR.datum,frist:MR.frist,posten:{}},MAHN[MR.datum]?{posten:Object.assign({},MAHN[MR.datum].posten)}:{}); lauf.datum=MR.datum; lauf.frist=MR.frist; lauf.erstellt=new Date().toISOString();
   const done={datum:MR.datum,list:[],fehler:[]}; MRPDF=[];
   for(let i=0;i<L.length;i++){ const x=L[i], st=MR.stufe[x.mk.pid]||STUFEN[0]; MR.busy='Erstelle '+(i+1)+' von '+L.length+' …'; render();
-    nummer++; const nr='MA-'+String(nummer).padStart(4,'0'); const B=mahnBrief(x,st,nr); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?mieterMails(x.mk).join(', '):''; MRPDF.push(B);
+    nummer++; const nr='MA-'+String(nummer).padStart(4,'0'); const B=mahnBrief(x,st,nr); await rzAnlegen(x,B,nr,mrArtKey(),mrBka()?MR.bkaId:''); if(B.rzFehler) done.fehler.push(nr+': Ratenzahlungslink nicht angelegt ('+B.rzFehler+')'); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?mieterMails(x.mk).join(', '):''; MRPDF.push(B);
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBrief(doc,B); const blob=await mitBkaAnlage(B,doc); B.pdf=blob; if(B.anlFehlt.length) done.fehler.push(nr+': BK-Abrechnung nicht angehängt ('+B.anlFehlt.join('; ')+')');
     const fn=mahnDatei(x.mk,MR.datum,st,mrArtKey(),B.sum); let url=null;
     const up=await sb.storage.from('mahnungen').upload(Date.now()+'_'+enc(fn).replace(/\//g,'_'),blob,{contentType:'application/pdf',upsert:true});
@@ -1200,7 +1216,7 @@ async function mahnlaufStarten(){ const sb=window.osSupabase; if(!sb||!db||!canW
     const row={nummer,datum:MR.datum,empfaenger:B.name,anschrift:B.anschrift.join('\n'),objekt:x.mk.obj,we:uName(x.mk.einheit),betrag:B.sum,mahnstufe:st,ausstand_art:mrKaution()?'Kaution':mrBka()?'Betriebskosten':'Miete',eigentum_status:'Eigentümer',ampel:{gruen:'grün',gelb:'gelb',rot:'rot'}[ampel(x)]||'gelb',in_zv:!!(ed(x.mk).raten||[]).length,betreff:B.betreff,text:briefText(B),frist:MR.frist,status:'Erstellt',pdf_url:url,pdf_name:fn};
     const res=await sb.from('mahn_register').insert(row).select(); let regId=null;
     if(res.error) done.fehler.push(nr+': Register '+res.error.message); else { regId=res.data&&res.data[0]&&res.data[0].id; if(regId) await sb.from('mahn_historie').insert({register_id:regId,typ:'Erstellt',notiz:'Sammelmahnung '+nr+' vom '+dmy(MR.datum)+' ('+eur(B.sum)+')',mahnstufe:st}); }
-    lauf.posten[nr]={pid:x.mk.pid,art:mrArtKey(),bka:mrBka()?MR.bkaId:'',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand};
+    lauf.posten[nr]={pid:x.mk.pid,art:mrArtKey(),bka:mrBka()?MR.bkaId:'',rz:B.rz||'',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand};
     done.list.push({nr,obj:x.mk.obj,einheit:x.mk.einheit,name:B.name,stufe:st,betrag:B.sum,url}); }
   MAHN=Object.assign({},MAHN,{[MR.datum]:lauf}); calc=null;
   await queue('mahnlaeufe/'+MR.datum,()=>db.doc('mahnlaeufe/'+MR.datum).set(lauf));
@@ -2012,7 +2028,9 @@ function zvNeuVerknuepfen(){ let n=null; try{ n=JSON.parse(localStorage.getItem(
 var ZVzeit=0; document.addEventListener('focusin',async e=>{ const t=e.target; if(!t||!t.dataset||!t.dataset.zvadd||Date.now()-ZVzeit<15000) return; ZVzeit=Date.now(); const list=t.getAttribute('list');
   const {data,error}=await window.osSupabase.from('zahlungsvereinbarungen').select('id,mieter,objekt,wohnung,forderung,rate,start_datum,status,art,zahlungen,mahnstufe,bka_ref'); if(error||!data) return;
   const neu=data.some(z=>!ZV.some(q=>q.id===z.id)); ZV=data; if(!neu) return; render(); setTimeout(()=>{ const f=document.querySelector('[data-zvadd][list="'+list+'"]'); if(f) f.focus(); },0); });
-async function loadZV(){ const sb=window.osSupabase; if(!sb) return; ZVzeit=Date.now(); const {data,error}=await sb.from('zahlungsvereinbarungen').select('id,mieter,objekt,wohnung,forderung,rate,start_datum,status,art,zahlungen,mahnstufe,bka_ref'); if(!error){ ZV=data||[]; ZVload=true; render(); zvTry(); } }
+async function loadZV(){ const sb=window.osSupabase; if(!sb) return; ZVzeit=Date.now(); const {data,error}=await sb.from('zahlungsvereinbarungen').select('id,mieter,objekt,wohnung,forderung,rate,start_datum,status,art,zahlungen,mahnstufe,bka_ref'); if(!error){ ZV=data||[]; ZVload=true; render(); zvTry(); rzVerknuepfen(); } }
+/* Anträge, die Mieter über den Link in der Mahnung gestellt haben, automatisch mit dem Mieterkonto verknüpfen */
+async function rzVerknuepfen(){ if(!canWrite||!loadedMK||!EDITload) return; try{ const {data}=await window.osSupabase.from('rz_antraege').select('pid,zv_id').not('zv_id','is',null); for(const a of data||[]){ const mk=MK[a.pid]; if(!mk) continue; const r=ed(mk).raten||[]; if(!r.includes(a.zv_id)) await saveEdit(a.pid,{raten:r.concat([a.zv_id])},'','Ratenzahlung (Antrag des Mieters über die Mahnung) verknüpft'); } }catch(e){} }
 const zvBez=z=>(z.zahlungen||[]).reduce((a,y)=>a+(parseNum(y.betrag)||0),0);
 const ZVART={mietschulden:'Mietschulden',kaution:'Kaution',bka:'BK-Abrechnung'};
 function zvScore(z,x){ const mk=ed(x.mk), o=objekte.find(q=>q.kz===x.mk.obj); let sc=0; const zm=' '+norm(z.mieter)+' ';
@@ -2266,7 +2284,7 @@ function renderDash(x){ const mk=ed(x.mk), sn=STN[x.status], a=ampel(x), K=mk.ko
   /* Betriebskostenabrechnung: eigener Bereich (Nachzahlungen, Mahngebühren und Zinsen aus BKA-Mahnungen, Guthaben) */
   if((x.bkaPosten||[]).length||(x.bkaGut||[]).length){ const bs=x.bkaSaldo||0, bo=(x.bkaPosten||[]).filter(y=>y.offen>0.005), zvB=bo.map(y=>bkaRaten(y.id)).find(Boolean);
     h+='<div class="card"><div class="ch">Betriebskostenabrechnung</div><div class="big '+(bs>0.5?'neg':bs<-0.5?'pos':'')+'">'+eur(bs)+'</div>'
-      +'<span class="pill '+(bs>0.5?(x.ueberB>0.5?'bad':'mid'):bs<-0.5?'src':'ok')+'">'+(bs>0.5?(x.ueberB>0.5?'Nachzahlung überfällig':'Nachzahlung offen'):bs<-0.5?'Guthaben auszuzahlen':'ausgeglichen')+'</span>'+(zvB?' <span class="pill src">Ratenzahlung vereinbart</span>':'')
+      +'<span class="pill '+(bs>0.5?(x.ueberB>0.5?'bad':'mid'):bs<-0.5?'src':'ok')+'">'+(bs>0.5?(x.ueberB>0.5?'Nachzahlung überfällig':'Nachzahlung offen'):bs<-0.5?'Guthaben auszuzahlen':'ausgeglichen')+'</span>'+(zvB?' <span class="pill src">Ratenzahlung '+(zvB.status==='beantragt'?'beantragt':'vereinbart')+'</span>':'')
       +kv('davon überfällig',eur(x.ueberB||0))
       +'<details'+((x.bkaPosten||[]).length+(x.bkaGut||[]).length<=4?' open':'')+'><summary>Posten</summary><table class="mini">'
       +(x.bkaPosten||[]).map(y=>'<tr><td>'+esc(dmy(y.d))+'</td><td>'+esc(y.t)+(y.fut?' <span class="sub">noch nicht fällig</span>':'')+'</td><td class="n'+(y.offen>0.005?' neg':' pos')+'">'+(y.offen>0.005?eur(y.offen):'bezahlt')+'</td></tr>').join('')

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ratenzahlung beantragen</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#18202c;--muted:#5f6b7a;--line:#e0e5eb;--soft:#eef1f5;--accent:#2f5d8a;--pos:#1d7a4c;--pos-bg:#e5f4ec;--neg:#b42318;--neg-bg:#fcebe9;--warn:#8a5a00;--warn-bg:#fdf3dc}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,textarea{font:inherit;color:var(--ink)}
+.wrap{max-width:640px;margin:0 auto;padding:16px 16px 60px}
+.kopf{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.kopf .firma{font-size:12px;color:var(--muted)}.kopf h1{font-size:20px;font-weight:800;margin:2px 0}.kopf .adr{color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.ch{font-weight:700;margin-bottom:8px}
+.fl{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
+.fl input,.fl textarea{display:block;margin-top:3px;width:100%;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:15px;color:var(--ink)}
+.req{color:var(--neg)}
+.kvr{display:flex;justify-content:space-between;gap:12px;font-size:14px;padding:6px 0;border-bottom:1px dashed var(--line)}.kvr:last-child{border-bottom:0}
+.kvr span{color:var(--muted)}.kvr b{text-align:right;font-weight:600;overflow-wrap:anywhere}
+.hinweis{background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:9px 11px;font-size:13px;margin-top:8px}
+.fehler{background:var(--neg-bg);color:var(--neg);border-radius:8px;padding:9px 11px;font-size:14px;margin-bottom:10px}
+.ok{background:var(--pos-bg);color:var(--pos);border-radius:12px;padding:18px}
+.ok b{display:block;font-size:18px;margin-bottom:6px}
+.btn{width:100%;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:13px;font-weight:700;font-size:16px;cursor:pointer}
+.btn:disabled{opacity:.6}
+.check{display:flex;gap:10px;align-items:flex-start;font-size:14px;margin:6px 0 14px}
+.check input{width:20px;height:20px;flex:none;margin-top:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:480px){ .two{grid-template-columns:1fr} }
+.hp{position:absolute;left:-5000px;width:1px;height:1px;overflow:hidden}
+.sub{font-size:13px;color:var(--muted)}
+</style></head><body><div class="wrap" id="app"><div class="card">Wird geladen …</div></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const eur=n=>(Number(n)||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
+const dmy=d=>{ const m=String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m?m[3]+'.'+m[2]+'.'+m[1]:''; };
+const ART={miete:'offene Mietforderungen',kaution:'offene Mietkaution',bka:'Nachzahlung aus der Betriebskostenabrechnung'};
+const T=new URLSearchParams(location.search).get('t')||'';
+let D=null;
+async function api(b){ const r=await fetch('/api/ratenantrag',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.assign({t:T},b))}); const j=await r.json().catch(()=>({ok:false,error:'Keine Verbindung.'})); return j; }
+function naechsterErster(){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()+1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-01'; }
+function kopf(){ return '<div class="kopf"><div class="firma">Wohn(T)raum Rheinhessen · Hausverwaltung</div><h1>Ratenzahlung beantragen</h1><div class="adr">'+esc([D&&D.objekt,D&&D.wohnung].filter(Boolean).join(', '))+'</div></div>'; }
+function zinsText(){ const z=(Number(D.basiszins)||0)+(Number(D.zuschlag)||0); return z?'Während der Ratenzahlung berechnen wir auf die offene Forderung Zinsen von derzeit '+z.toLocaleString('de-DE',{maximumFractionDigits:2})+' % pro Jahr (Basiszinssatz '+(Number(D.basiszins)||0).toLocaleString('de-DE')+' % zuzüglich '+(Number(D.zuschlag)||0).toLocaleString('de-DE')+' Prozentpunkte). Je höher die Rate, desto weniger Zinsen fallen an.':''; }
+function render(){
+  if(!D){ $('app').innerHTML='<div class="kopf"><div class="firma">Wohn(T)raum Rheinhessen · Hausverwaltung</div><h1>Ratenzahlung beantragen</h1></div><div class="fehler">Dieser Link ist ungültig oder abgelaufen. Bitte melden Sie sich bei uns: hausverwaltung@andersmacher.info</div>'; return; }
+  if(D.eingereicht){ $('app').innerHTML=kopf()+'<div class="ok"><b>Ihr Antrag ist bei uns eingegangen.</b>Für diese Mahnung wurde bereits eine Ratenzahlung beantragt. Wir erstellen die Vereinbarung und senden sie Ihnen in einer separaten E-Mail über DocuSign zur Unterschrift.</div>'; return; }
+  const z=zinsText();
+  $('app').innerHTML=kopf()
+   +'<div class="card"><div class="ch">Ihre offene Forderung</div>'
+   +'<div class="kvr"><span>Art</span><b>'+esc(ART[D.art]||ART.miete)+'</b></div>'
+   +(D.mahnung?'<div class="kvr"><span>Schreiben</span><b>'+esc(D.mahnung)+(D.datum?' vom '+esc(dmy(D.datum)):'')+'</b></div>':'')
+   +'<div class="kvr"><span>Offener Betrag</span><b>'+eur(D.forderung)+'</b></div>'
+   +(z?'<div class="hinweis">'+esc(z)+'</div>':'')+'</div>'
+   +'<div class="card"><div class="ch">Ihre Angaben</div><div id="fehler"></div>'
+   +'<label class="fl">Name <span class="req">*</span><input id="name" autocomplete="name" value="'+esc(D.mieter||'')+'"></label>'
+   +'<label class="fl">Anschrift <span class="req">*</span><input id="adresse" autocomplete="street-address" value="'+esc(D.anschrift||[D.objekt,D.wohnung].filter(Boolean).join(', '))+'"></label>'
+   +'<div class="two"><label class="fl">E-Mail-Adresse <span class="req">*</span><input id="email" type="email" autocomplete="email" value="'+esc(D.email||'')+'"></label>'
+   +'<label class="fl">Telefon<input id="telefon" type="tel" autocomplete="tel"></label></div>'
+   +'<div class="two"><label class="fl">Monatliche Rate in Euro <span class="req">*</span><input id="rate" inputmode="decimal" placeholder="z. B. 50"></label>'
+   +'<label class="fl">Beginn (erste Rate) <span class="req">*</span><input id="beginn" type="date" value="'+naechsterErster()+'"></label></div>'
+   +'<div class="sub" id="lauf" style="margin:-4px 0 10px"></div>'
+   +'<label class="fl">Möchten Sie uns noch etwas mitteilen?<textarea id="begruendung" rows="3" placeholder="freiwillig"></textarea></label>'
+   +'<div class="hp" aria-hidden="true"><label>Website<input id="website" tabindex="-1" autocomplete="off"></label></div>'
+   +'<label class="check"><input type="checkbox" id="ds"><span>Ich bin einverstanden, dass meine Angaben zur Bearbeitung meines Antrags gespeichert und verwendet werden. <span class="req">*</span></span></label>'
+   +'<button class="btn" id="senden">Ratenzahlung beantragen</button>'
+   +'<div class="sub" style="margin-top:10px">Nach dem Absenden erhalten Sie eine Eingangsbestätigung per E-Mail. Die Ratenzahlungsvereinbarung senden wir Ihnen anschließend in einer separaten E-Mail über DocuSign zur Unterschrift.</div></div>';
+  $('rate').addEventListener('input',lauf); $('senden').addEventListener('click',senden); }
+function zahl(v){ return Number(String(v||'').replace(/\./g,'').replace(',','.').replace(/[^0-9.]/g,''))||0; }
+function lauf(){ const r=zahl($('rate').value), f=Number(D.forderung)||0; $('lauf').textContent=r>0&&f>0?'Ohne Zinsen wären das etwa '+Math.ceil(f/r)+' Monatsraten.':''; }
+async function senden(){ const b=$('senden'), f=$('fehler'); f.innerHTML='';
+  const d={name:$('name').value.trim(),adresse:$('adresse').value.trim(),email:$('email').value.trim(),telefon:$('telefon').value.trim(),rate:$('rate').value.trim(),beginn:$('beginn').value,begruendung:$('begruendung').value.trim(),datenschutz:$('ds').checked,website:$('website').value};
+  const fehlt=[]; if(!d.name) fehlt.push('Name'); if(!d.adresse) fehlt.push('Anschrift'); if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)) fehlt.push('E-Mail-Adresse'); if(!(zahl(d.rate)>0)) fehlt.push('monatliche Rate'); if(!d.beginn) fehlt.push('Beginn'); if(!d.datenschutz) fehlt.push('Einverständnis');
+  if(fehlt.length){ f.innerHTML='<div class="fehler">Bitte ausfüllen: '+esc(fehlt.join(', '))+'</div>'; return; }
+  b.disabled=true; b.textContent='Wird gesendet …';
+  const j=await api(Object.assign({aktion:'senden'},d));
+  if(!j.ok){ b.disabled=false; b.textContent='Ratenzahlung beantragen'; f.innerHTML='<div class="fehler">'+esc(j.error||'Senden nicht möglich.')+'</div>'; return; }
+  $('app').innerHTML=kopf()+'<div class="ok"><b>Vielen Dank, Ihr Antrag ist eingegangen.</b>Sie erhalten gleich eine Eingangsbestätigung an '+esc(d.email)+'. Wir erstellen die Ratenzahlungsvereinbarung und senden sie Ihnen in einer separaten E-Mail über DocuSign zur Unterschrift. Erst mit Ihrer Unterschrift ist die Vereinbarung gültig.</div>'; }
+(async()=>{ if(!T){ render(); return; } const j=await api({aktion:'laden'}); D=j.ok?j.d:null; render(); })();
+</script></body></html>
