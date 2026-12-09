@@ -708,14 +708,21 @@ function compute(opt){ opt=opt||{}; const ZMAP={}, BU={};
       /* 3. Rest der Reihe nach auf die ältesten offenen Posten */
       /* Anzeige: welcher Teil jeder Zahlung auf welche Sollstellung entfällt (älteste zuerst) */
       { const o2=Object.assign({},offen), sl=x.rows.filter(q=>q.s&&!q.fut);
-        for(const r of x.rows){ if(!r.h||r.fut) continue; let rest=r.rest; for(const q of sl){ if(rest<=0.005) break; if(!!q.k!==!!r.k) continue; const id=rid(q), c=r2(Math.min(o2[id]||0,rest)); if(c<=0.005) continue; o2[id]=r2(o2[id]-c); rest=r2(rest-c); (r.va=r.va||[]).push({id,b:c}); } r.uebrig=rest; } }
+        for(const r of x.rows){ if(!r.h||r.fut) continue; let rest=r.rest; for(const q of sl){ if(rest<=0.005) break; if(!!q.k!==!!r.k||bkaVon(rid(q))) continue; const id=rid(q), c=r2(Math.min(o2[id]||0,rest)); if(c<=0.005) continue; o2[id]=r2(o2[id]-c); rest=r2(rest-c); (r.va=r.va||[]).push({id,b:c}); } r.uebrig=rest; } }
       const pool={n:0,k:0}; for(const r of x.rows){ if(!r.h||r.fut) continue; pool[r.k?'k':'n']+=r.rest; }
       const opF=[]; for(const r of x.rows){ if(!r.s||!r.fut) continue; const id=rid(r), o=offen[id]; r.offen=o; if(o>0.005) opF.push({id,d:r.d,t:r.t,b:o,voll:r.s,k:r.k?1:0,fut:1}); }
-      const op=[]; for(const r of x.rows){ if(!r.s||r.fut) continue; const id=rid(r), w=r.k?'k':'n'; const c=Math.min(pool[w],offen[id]); pool[w]=r2(pool[w]-c); const o=r2(offen[id]-c); r.offen=o; if(o>0.005) op.push({id,d:r.d,t:r.t,b:o,voll:r.s,k:r.k?1:0}); }
-      x.op=op.filter(o=>!o.k); x.opK=op.filter(o=>o.k); x.opF=opF; x.guthaben=r2(pool.n); }
+      const op=[]; for(const r of x.rows){ if(!r.s||r.fut) continue; const id=rid(r), w=r.k?'k':'n'; const c=bkaVon(id)?0:Math.min(pool[w],offen[id]); pool[w]=r2(pool[w]-c); const o=r2(offen[id]-c); r.offen=o; if(o>0.005) op.push({id,d:r.d,t:r.t,b:o,voll:r.s,k:r.k?1:0}); }
+      x.op=op.filter(o=>!o.k); x.opK=op.filter(o=>o.k); x.opF=opF; x.guthaben=r2(pool.n);
+      /* Mieten und BK-Abrechnung getrennt: Saldo Mieten ohne BK-Posten, BK-Guthaben, deren Auszahlungen und ausdrücklich auf BK-Posten gebuchte Zahlungsteile */
+      let rs=0; for(const r of x.rows){ if(r.fut||r.k) continue; if(r.s&&bkaVon(r.id)) continue; if((r.gut&&!r.verr)||r.gaus||r.gZu) continue;
+        rs+=(r.s||0)-(r.h||0); for(const a of (r.vt||[])) if(bkaVon(a.id)) rs+=a.b; }
+      saldo=r2(rs); x.saldo=saldo;
+      const BR=x.rows.filter(r=>r.s>0&&bkaVon(r.id)); x.bkaPosten=BR.map(r=>({id:r.id,d:r.d,t:r.t,b:r.s,offen:r.offen==null?r.s:r.offen,fut:!!r.fut}));
+      x.bkaGut=x.rows.filter(r=>r.gut&&!r.verr&&!r.fut&&r.gOffen>0.005).map(r=>({id:r.id,d:r.d,t:r.t,b:r.gOffen}));
+      x.bkaOffen=r2(x.bkaPosten.reduce((a,y)=>a+y.offen,0)); x.bkaSaldo=r2(x.bkaOffen-x.bkaGut.reduce((a,y)=>a+y.b,0)); }
     let ns=0; for(const s of mk.soll||[]){ if(s.art!=='KAUTION'&&(s.d||'')<=today) ns+=s.b; } for(const p of mk.nhIst||[]){ if(!kautIds.has(p.bk)) ns-=p.b; } x.nhSaldo=r2(ns);
     /* überfällig = offene Posten, deren Fälligkeit mehr als 5 Tage vor dem letzten Kontoauszug liegt */
-    x.ueber=r2((x.op||[]).filter(o=>o.d<=fäll).reduce((a,o)=>a+o.b,0)); x.ueberK=r2((x.opK||[]).filter(o=>o.d<=fäll).reduce((a,o)=>a+o.b,0));
+    x.ueber=r2((x.op||[]).filter(o=>o.d<=fäll&&!bkaVon(o.id)).reduce((a,o)=>a+o.b,0)); x.ueberB=r2((x.op||[]).filter(o=>o.d<=fäll&&bkaVon(o.id)).reduce((a,o)=>a+o.b,0)); x.ueberK=r2((x.opK||[]).filter(o=>o.d<=fäll).reduce((a,o)=>a+o.b,0));
     const st=stufeAt(mk,curM); x.miete=st?st.total:0; x.monate=x.miete?x.ueber/x.miete:0;
     x.aktiv=!mk.bis||mk.bis>=today;
     x.status=x.ueber>0.5?(x.monate>=2?'kuendigung':x.monate>=1?'mahnen':'rueckstand'):saldo>0.5?'faellig':saldo<-0.5?'guthaben':'ok';
@@ -2028,7 +2035,7 @@ function mFilterOk(x){ const ms=listMahnstufe(x);
   if(M.ms==='ohne'&&ms) return false; if(M.ms&&M.ms!=='ohne'&&(!ms||ms.stufe!==M.ms)) return false;
   const rz=listRaten(x); if(M.rz==='mit'&&!rz) return false; if(M.rz==='ohne'&&rz) return false;
   const sp=!!mahnsperre(x.mk); if(M.sp==='mit'&&!sp) return false; if(M.sp==='ohne'&&sp) return false; return true; }
-function ratenBox(x,kinds){ const mk=ed(x.mk), ids=mk.raten||[]; const L=ZV.filter(z=>ids.includes(z.id)&&kinds.includes(z.art||'mietschulden'));
+function ratenBox(x,kinds,bkaId){ const mk=ed(x.mk), ids=mk.raten||[]; const L=ZV.filter(z=>ids.includes(z.id)&&kinds.includes(z.art||'mietschulden'));
   let h='<div class="rbox"><div class="rh">Ratenzahlung</div>';
   if(!ZVload) return h+'<div class="sub">Lade …</div></div>';
   if(!L.length) h+='<div class="sub">Keine Ratenzahlung hinterlegt.</div>';
@@ -2041,8 +2048,8 @@ function ratenBox(x,kinds){ const mk=ed(x.mk), ids=mk.raten||[]; const L=ZV.filt
   const lab=c=>(c.sc>=2?'Vorschlag: ':'')+(c.z.mieter||'')+' · '+String(c.z.objekt||'').split(/[0-9]{5}/)[0].trim().replace(/,$/,'')+' · '+(ZVART[c.z.art||'mietschulden']||'')+' · '+eur(c.z.forderung)+(c.z.start_datum?' · ab '+dmy(c.z.start_datum):'');
   for(const c of cand) ZVLAB[lab(c)]=c.z.id;
   const andere=ZV.filter(z=>ids.includes(z.id)&&!kinds.includes(z.art||'mietschulden'));
-  if(andere.length) h+='<div class="sub" style="margin-top:4px">Außerdem verknüpft: '+andere.map(z=>esc(ZVART[z.art||'mietschulden']||z.art)+' '+eur(z.forderung)).join(', ')+' – steht im Bereich '+(kinds.includes('kaution')?'Offene Posten':'Kaution')+'.</div>';
-  h+='<div class="acts"><input type="text" list="'+lid+'" data-zvadd="1" placeholder="Name eintippen, um eine Ratenzahlung zu verknüpfen …" style="flex:1;min-width:260px"><datalist id="'+lid+'">'+cand.map(c=>'<option value="'+esc(lab(c))+'"></option>').join('')+'</datalist><button class="ghost small" data-zvnew="'+(kinds.includes('kaution')?'kaution':'miete')+'">Neue erstellen</button></div></div>';
+  if(andere.length) h+='<div class="sub" style="margin-top:4px">Außerdem verknüpft: '+andere.map(z=>esc(ZVART[z.art||'mietschulden']||z.art)+' '+eur(z.forderung)).join(', ')+' – steht im Bereich '+andere.map(z=>({kaution:'Kaution',bka:'Betriebskostenabrechnung'})[z.art]||'Offene Posten Mieten').filter((v,i,a)=>a.indexOf(v)===i).join(' bzw. ')+'.</div>';
+  h+='<div class="acts"><input type="text" list="'+lid+'" data-zvadd="1" placeholder="Name eintippen, um eine Ratenzahlung zu verknüpfen …" style="flex:1;min-width:260px"><datalist id="'+lid+'">'+cand.map(c=>'<option value="'+esc(lab(c))+'"></option>').join('')+'</datalist>'+(kinds[0]==='bka'?(bkaId?'<button class="ghost small" data-bkarz="'+esc(x.mk.pid+'|'+bkaId)+'">Neue erstellen</button>':''):'<button class="ghost small" data-zvnew="'+(kinds.includes('kaution')?'kaution':'miete')+'">Neue erstellen</button>')+'</div></div>';
   return h; }
 /* ---------- Dokumente (Ordnerstruktur wie im Finder) ---------- */
 const DOCF=['01 Mietbeginn','02 Vertrag & Nachträge','03 Miete & Zahlungen','03 Miete & Zahlungen/Mahnungen','04 Betriebskosten','05 Schriftverkehr','06 Mietende'];
@@ -2244,10 +2251,11 @@ function renderDash(x){ const mk=ed(x.mk), sn=STN[x.status], a=ampel(x), K=mk.ko
       +kv('Mieterranking',ampelDot(a)+' '+AMPEL[a][1]+(mk.ampel?' <span class="pill src">manuell</span>':' <span class="pill src" title="Automatisch aus Rückstand, Kaution und Zahlungseingang">auto</span>'))+(x.spaet?'<div class="sub">'+x.spaet+' verspätete Zahlung'+(x.spaet>1?'en':'')+' in den letzten 6 Monaten (nach dem 10.)</div>':''); }
   h+='</div>';
   /* Offene Posten */
-  h+='<div class="card"><div class="ch">Offene Posten</div><div class="big '+(x.saldo>0.5?'neg':x.saldo<-0.5?'pos':'')+'">'+eur(x.saldo)+'</div><span class="pill '+sn[0]+'">'+sn[1]+'</span>'+(x.saldo<-0.5?' <span class="sub">Guthaben des Mieters</span>':'')
+  h+='<div class="card"><div class="ch">Offene Posten Mieten</div><div class="big '+(x.saldo>0.5?'neg':x.saldo<-0.5?'pos':'')+'">'+eur(x.saldo)+'</div><span class="pill '+sn[0]+'">'+sn[1]+'</span>'+(x.saldo<-0.5?' <span class="sub">Guthaben des Mieters</span>':'')
     +kv('davon überfällig',eur(x.ueber))+kv('Saldo laut Nahaus',eur(x.nhSaldo));
-  if(x.op.length) h+='<details'+(x.op.length<=4?' open':'')+'><summary>'+x.op.length+' offene Posten</summary><table class="mini">'+x.op.map(o=>'<tr><td>'+esc(dmy(o.d))+'</td><td>'+esc(o.t)+'</td><td class="n neg">'+eur(o.b)+'</td></tr>').join('')+'</table></details>';
-  h+=ratenBox(x,['mietschulden','bka'])+'</div>';
+  const opM=x.op.filter(o=>!bkaVon(o.id));
+  if(opM.length) h+='<details'+(opM.length<=4?' open':'')+'><summary>'+opM.length+' offene Posten</summary><table class="mini">'+opM.map(o=>'<tr><td>'+esc(dmy(o.d))+'</td><td>'+esc(o.t)+'</td><td class="n neg">'+eur(o.b)+'</td></tr>').join('')+'</table></details>';
+  h+=ratenBox(x,['mietschulden'])+'</div>';
   /* Kaution */
   const kv0=mk.kaution||0, man=mk.kautionBezahlt!=null&&mk.kautionBezahlt!=='', unbek=!man&&!x.kSoll&&!x.kIst, kb=man?Number(mk.kautionBezahlt):x.kIst, ko=r2(Math.max(0,kv0-kb));
   if(unbek){ h+='<div class="card"><div class="ch">Kaution<button class="ghost small" data-edit="1">Bearbeiten</button></div><div class="big">'+eur(kv0)+'</div><span class="sub">vereinbart</span>'+kv('Bezahlt','<span class="mut">unbekannt</span>')+'<div class="sub" style="margin-top:6px">In Nahaus gibt es zu dieser Kaution keine Buchung (vermutlich vor der Nahaus-Zeit gezahlt). Den bezahlten Betrag kannst du über „Bearbeiten“ eintragen.</div>'+ratenBox(x,['kaution'])+'</div>'; }
@@ -2255,6 +2263,15 @@ function renderDash(x){ const mk=ed(x.mk), sn=STN[x.status], a=ampel(x), K=mk.ko
     +'<div class="bar"><span style="width:'+(kv0?Math.min(100,kb/kv0*100):0)+'%"></span></div>'
     +kv('Vereinbart',eur(kv0))+kv('Bezahlt',eur(kb))+kv('Offen','<span class="'+(ko>0.5?'neg':'pos')+'">'+eur(ko)+'</span>')
     +kv('Zahlweise',(mk.kautionRaten?mk.kautionRaten+' Raten':'')+(kb>0.5&&ko>0.5?(mk.kautionRaten?' · ':'')+'<span class="pill mid">Teilzahlung</span>':ko<=0.5&&kv0?'<span class="pill ok">vollständig</span>':(mk.kautionRaten?'':'–')))+ratenBox(x,['kaution'])+'</div>';
+  /* Betriebskostenabrechnung: eigener Bereich (Nachzahlungen, Mahngebühren und Zinsen aus BKA-Mahnungen, Guthaben) */
+  if((x.bkaPosten||[]).length||(x.bkaGut||[]).length){ const bs=x.bkaSaldo||0, bo=(x.bkaPosten||[]).filter(y=>y.offen>0.005), zvB=bo.map(y=>bkaRaten(y.id)).find(Boolean);
+    h+='<div class="card"><div class="ch">Betriebskostenabrechnung</div><div class="big '+(bs>0.5?'neg':bs<-0.5?'pos':'')+'">'+eur(bs)+'</div>'
+      +'<span class="pill '+(bs>0.5?(x.ueberB>0.5?'bad':'mid'):bs<-0.5?'src':'ok')+'">'+(bs>0.5?(x.ueberB>0.5?'Nachzahlung überfällig':'Nachzahlung offen'):bs<-0.5?'Guthaben auszuzahlen':'ausgeglichen')+'</span>'+(zvB?' <span class="pill src">Ratenzahlung vereinbart</span>':'')
+      +kv('davon überfällig',eur(x.ueberB||0))
+      +'<details'+((x.bkaPosten||[]).length+(x.bkaGut||[]).length<=4?' open':'')+'><summary>Posten</summary><table class="mini">'
+      +(x.bkaPosten||[]).map(y=>'<tr><td>'+esc(dmy(y.d))+'</td><td>'+esc(y.t)+(y.fut?' <span class="sub">noch nicht fällig</span>':'')+'</td><td class="n'+(y.offen>0.005?' neg':' pos')+'">'+(y.offen>0.005?eur(y.offen):'bezahlt')+'</td></tr>').join('')
+      +(x.bkaGut||[]).map(y=>'<tr><td>'+esc(dmy(y.d))+'</td><td>'+esc(y.t)+' <span class="sub">auszuzahlen</span></td><td class="n pos">'+eur(-y.b)+'</td></tr>').join('')+'</table></details>'
+      +ratenBox(x,['bka'],bo[0]?bo[0].id:'')+'</div>'; }
   /* Warmmiete */
   const others=(st.others||[]);
   const kuenftig=(x.mk.stufen||[]).filter(z=>z.total>0&&(z.ab||'')>(st.ab||'')&&(z.ab||'')>today);
