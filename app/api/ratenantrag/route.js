@@ -45,14 +45,14 @@ export async function POST(req) {
       if (!graphBereit().length) {
         try {
           await mail(daten.email, 'Eingangsbestätigung: Ihr Antrag auf Ratenzahlung', 'Guten Tag ' + daten.name + ',\n\nvielen Dank, Ihr Antrag auf Ratenzahlung ist bei uns eingegangen:\n\n'
-            + 'Forderung: ' + eur(d.forderung) + ' (' + was + (d.mahnung ? ', Mahnung ' + d.mahnung : '') + ')\nMietobjekt: ' + we + '\nGewünschte Rate: ' + daten.rate + ' € monatlich\nBeginn: ' + dmy(daten.beginn)
+            + 'Forderung: ' + eur(d.forderung) + ' (' + was + (d.mahnung ? ', ' + (/^MA-/.test(d.mahnung) ? 'Mahnung ' : '') + d.mahnung : '') + ')\nMietobjekt: ' + we + '\nGewünschte Rate: ' + daten.rate + ' € monatlich\nBeginn: ' + dmy(daten.beginn)
             + (zt ? '\n\nBitte beachten Sie: Auf die offene Forderung berechnen wir während der Ratenzahlung Zinsen von derzeit ' + zt + ' (Basiszinssatz zuzüglich 5 Prozentpunkte).' : '')
             + '\n\nWir prüfen Ihren Antrag und erstellen die Ratenzahlungsvereinbarung. Sie erhalten sie in einer separaten E-Mail über DocuSign zur Unterschrift. Erst mit Ihrer Unterschrift ist die Vereinbarung gültig.\n\nBitte zahlen Sie bis dahin, soweit es Ihnen möglich ist, bereits die gewünschte Rate.\n\nMit freundlichen Grüßen\nIhre Hausverwaltung\nWohn(T)raum Rheinhessen')
         } catch (e) { mailFehler = 'Bestätigung an den Mieter nicht gesendet: ' + (e.message || e) }
         try {
-          await mail(POSTFACH(), 'Neuer Antrag auf Ratenzahlung: ' + daten.name + ' · ' + we, 'Über den Link in der Mahnung ist ein Antrag auf Ratenzahlung eingegangen.\n\n'
+          await mail(POSTFACH(), 'Neuer Antrag auf Ratenzahlung: ' + daten.name + ' · ' + we, 'Über den Link in einem Schreiben (Mahnung oder Abrechnung) ist ein Antrag auf Ratenzahlung eingegangen.\n\n'
             + 'Mieter (laut OS): ' + (d.mieter || '') + '\nName (Antrag): ' + daten.name + '\nAnschrift: ' + daten.adresse + '\nE-Mail: ' + daten.email + '\nTelefon: ' + (daten.telefon || '–')
-            + '\n\nMietobjekt: ' + we + '\nArt: ' + was + '\nMahnung: ' + (d.mahnung || '–') + '\nForderung: ' + eur(d.forderung) + '\nGewünschte Rate: ' + daten.rate + ' € monatlich\nBeginn: ' + dmy(daten.beginn) + (zt ? '\nZinssatz: ' + zt : '')
+            + '\n\nMietobjekt: ' + we + '\nArt: ' + was + '\nSchreiben: ' + (d.mahnung || '–') + '\nForderung: ' + eur(d.forderung) + '\nGewünschte Rate: ' + daten.rate + ' € monatlich\nBeginn: ' + dmy(daten.beginn) + (zt ? '\nZinssatz: ' + zt : '')
             + '\nBegründung: ' + (daten.begruendung || '–')
             + '\n\nDer Antrag steht im Register Ratenzahlungen mit Status „beantragt“: https://wohntraum-os-3-0.vercel.app/vermietung/zahlungsvereinbarung-register\nBitte prüfen, die Vereinbarung erstellen und per DocuSign versenden.' + (mailFehler ? '\n\nHinweis: ' + mailFehler : ''))
         } catch (e) { mailFehler += ' · Mail an die Hausverwaltung nicht gesendet: ' + (e.message || e) }

@@ -2,6 +2,7 @@
 <html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Betriebskostenabrechnung</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/os-basiszins.js?v=20261209a"></script>
 <style>
 :root{--bg:#f3f5f8;--card:#ffffff;--ink:#18202c;--muted:#5f6b7a;--line:#e0e5eb;--soft:#eef1f5;--accent:#2f5d8a;--accent-ink:#ffffff;--accent-soft:#e3ecf5;
   --pos:#1d7a4c;--pos-bg:#e5f4ec;--neg:#b42318;--neg-bg:#fcebe9;--warn:#946200;--warn-bg:#fff4d6;--chip:#edf1f6}
@@ -497,7 +498,11 @@ function schreibenPdf(x){ const m=x.m, e=D.ein.find(z=>z.id===m.einheit_id)||{},
       const zl=[A.name||'','IBAN '+ibanFmt(k.iban),bankVon(k.iban)||''].filter(Boolean).join('  ·  '); let fs=10.5; doc.setFont('helvetica','bold'); doc.setFontSize(fs); while(doc.getTextWidth(zl)>R-L&&fs>8){ fs-=0.5; doc.setFontSize(fs); }
       need(12); doc.text(zl,L,y); y+=5.2; doc.setFontSize(10.5); doc.setFont('helvetica','normal'); doc.text('Verwendungszweck: ',L,y); const w=doc.getTextWidth('Verwendungszweck: '); doc.setFont('helvetica','bold'); doc.text(vz,L+w,y); doc.setFont('helvetica','normal'); y+=7.7; }
     else paraF([['Bitte überweisen Sie die Nachzahlung von ',0],[eur(x.saldo),1],[' bis zum ',0],[dmy(zahlBis()),1],[' mit dem Verwendungszweck „'+vz+'“.',0]]);
-    para('Sollte Ihnen die Zahlung des vollen Betrags bis zum '+dmy(zahlBis())+' nicht möglich sein, setzen Sie sich bitte rechtzeitig mit uns in Verbindung, damit wir gemeinsam eine Ratenzahlung vereinbaren können.'); }
+    const rz=RZT[m.id];
+    if(rz&&window.qrcode){ para('Sollte Ihnen die Zahlung des vollen Betrags bis zum '+dmy(zahlBis())+' nicht möglich sein, können Sie eine Ratenzahlung beantragen: Scannen Sie dazu den QR-Code oder rufen Sie den Link auf. Ihre Daten sind bereits eingetragen, Sie geben nur noch die gewünschte monatliche Rate und den Beginn an. Während der Ratenzahlung berechnen wir Zinsen von derzeit '+fnum.format(rz.basis+rz.auf)+' % pro Jahr (Basiszinssatz '+fnum.format(rz.basis)+' % zuzüglich '+rz.auf+' Prozentpunkte).');
+      need(30); qrZeichnen(doc,rz.url,L,y-2,26); doc.setFontSize(9.5); doc.setFont('helvetica','bold'); doc.text('Ratenzahlung beantragen',L+32,y+3); doc.setFont('helvetica','normal'); doc.text('QR-Code mit dem Smartphone scannen oder Link aufrufen:',L+32,y+8.5);
+      doc.setTextColor(30,70,140); doc.textWithLink(rz.url.replace(/^https:\/\//,''),L+32,y+14,{url:rz.url}); doc.setTextColor(20); doc.setFontSize(10.5); y+=30; }
+    else para('Sollte Ihnen die Zahlung des vollen Betrags bis zum '+dmy(zahlBis())+' nicht möglich sein, setzen Sie sich bitte rechtzeitig mit uns in Verbindung, damit wir gemeinsam eine Ratenzahlung vereinbaren können.'); }
   else if(x.saldo<0) para(B.guthaben==='verrechnen'?'Ihr Guthaben verrechnen wir mit Ihrer nächsten Mietzahlung. Sie können die nächste Miete also um diesen Betrag kürzen.':'Ihr Guthaben überweisen wir Ihnen in den nächsten Tagen auf Ihr Konto. Falls sich Ihre Bankverbindung geändert hat, teilen Sie uns diese bitte mit.');
   const VN=vzNeu(x); if(VN){ const nb=VN.bk, nh=VN.hk;
     para('Auf Grundlage dieser Abrechnung passen wir Ihre monatlichen Vorauszahlungen ab dem '+dmy(vzAb())+' an (§ 560 Abs. 4 BGB): Betriebskosten '+eur(nb)+' (bisher '+eur(m.vz_bk_mtl||0)+'), Heizkosten '+eur(nh)+' (bisher '+eur(m.vz_hk_mtl||0)+'). Die übrigen Bestandteile Ihrer Miete bleiben unverändert.');
@@ -510,7 +515,21 @@ function schreibenPdf(x){ const m=x.m, e=D.ein.find(z=>z.id===m.einheit_id)||{},
   return doc; }
 /* Mieterkonten für das Schreiben (neue Gesamtmiete) vorladen */
 const MKD={};
-async function mkVorladen(L){ const P=[...new Set(L.map(x=>x.m.mk_pid).filter(p=>p&&!(p in MKD)))]; if(!P.length) return;
+/* Ratenzahlungsantrag im Abrechnungsschreiben: je Nachzahlung ein persönlicher Link (QR-Code + Link), wiederverwendet bis ein Antrag gestellt ist */
+const RZ_BASE='https://wohntraum-os-3-0.vercel.app/ratenzahlung.html?t='; var RZT={};
+async function qrLaden(){ if(window.qrcode) return; await new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js'; sc.onload=res; sc.onerror=()=>rej(new Error('QR-Code-Bibliothek nicht ladbar.')); document.head.appendChild(sc); }); }
+function qrZeichnen(doc,url,x,y,mm){ const q=window.qrcode(0,'M'); q.addData(url); q.make(); const n=q.getModuleCount(), m=mm/n; doc.setFillColor(0,0,0); for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(q.isDark(r,c)) doc.rect(x+c*m,y+r*m,m+0.01,m+0.01,'F'); }
+async function rzVorladen(L){ const N=L.filter(x=>x&&x.saldo>0.005&&x.m&&!RZT[x.m.id]); if(!N.length) return;
+  try{ await qrLaden(); const bz=window.osBasiszins?(await window.osBasiszins(sb)).satz:1.52, o=D.o||{}, A=absenderVon(gesVon()), adr=[o.strasse,[o.plz,o.ort].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    for(const x of N){ const m=x.m, e=D.ein.find(z=>z.id===m.einheit_id)||{}, ref='bka:'+D.a.id+':'+m.id, auf=/gewerbe/i.test(m.notiz||'')?9:5;
+      const {data:alt}=await sb.from('rz_antraege').select('token,eingereicht').eq('bka_ref',ref).is('mahnung_datum',null).order('erstellt',{ascending:false}).limit(1);
+      let token=alt&&alt[0]&&!alt[0].eingereicht?alt[0].token:'';
+      const row={mieter:m.mieter||'',objekt:adr,wohnung:e.bezeichnung||'',anschrift:m.anschrift||[adr,e.bezeichnung].filter(Boolean).join(', '),glaeubiger:A.name||'',email:(mailAdressen(x)[0])||null,forderung:r2(x.saldo),basiszins:bz,zuschlag:auf,art:'bka',bka_ref:ref,pid:m.mk_pid||null,mahnung_nr:'Betriebskostenabrechnung '+JAHR,frist:zahlBis()};
+      if(token) await sb.from('rz_antraege').update(row).eq('token',token);
+      else { const a=new Uint8Array(18); crypto.getRandomValues(a); token=[...a].map(v=>v.toString(16).padStart(2,'0')).join(''); const {error}=await sb.from('rz_antraege').insert(Object.assign({token},row)); if(error) throw error; }
+      RZT[m.id]={url:RZ_BASE+token,basis:bz,auf}; } }
+  catch(e){ toast('Ratenzahlungslink nicht angelegt: '+(e.message||e),6000); } }
+async function mkVorladen(L){ await rzVorladen(L); const P=[...new Set(L.map(x=>x.m.mk_pid).filter(p=>p&&!(p in MKD)))]; if(!P.length) return;
   try{ const {data}=await sb.from('os_docs').select('pfad,data').eq('app','oc').in('pfad',P.map(p=>'mietkonten/'+p)); P.forEach(p=>MKD[p]=null); (data||[]).forEach(r=>{ MKD[r.pfad.slice(11)]=r.data||null; }); }catch(e){} }
 /* Mietstufe, die am Tag der Anpassung gilt, und daraus die neue Gesamtmiete */
 function mieteNeu(x,VN){ const mk=MKD[x.m.mk_pid]; if(!mk||!VN) return null; const ab=vzAb();
