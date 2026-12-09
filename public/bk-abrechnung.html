@@ -730,7 +730,12 @@ async function zeitraumSetzen(f,v){ if(!/^\d{4}-\d{2}-\d{2}$/.test(String(v||'')
   const von=f==='von'?v:D.a.zeitraum_von, bis=f==='bis'?v:D.a.zeitraum_bis; if(bis<von){ toast('Das Ende liegt vor dem Beginn.'); render(); return; }
   const {error}=await sb.from('bk_abrechnungen').update({zeitraum_von:von,zeitraum_bis:bis}).eq('id',D.a.id); if(error){ toast('Nicht gespeichert: '+error.message); return; }
   D.a.zeitraum_von=von; D.a.zeitraum_bis=bis; const g=ABR.find(y=>y.id===D.a.id); if(g){ g.zeitraum_von=von; g.zeitraum_bis=bis; }
-  toast('Abrechnungszeitraum: '+dmy(von)+' bis '+dmy(bis)+'. Mieter und Kosten werden auf diesen Zeitraum begrenzt.',6000); render(); }
+  /* Mietverhältnisse auf den neuen Zeitraum kürzen; gezahlte Vorauszahlungen (nicht von Hand geändert) aus dem Monatsbetrag neu rechnen */
+  const mvz=(mtl,v,b)=>{ let x=0; for(let m=v.slice(0,7); m<=b.slice(0,7); m=(Number(m.slice(5,7))===12?(Number(m.slice(0,4))+1)+'-01':m.slice(0,5)+String(Number(m.slice(5,7))+1).padStart(2,'0'))){ const ms=m+'-01', me=monEnde(m), s2=v>ms?v:ms, e2=b<me?b:me; if(e2>=s2) x+=(Number(mtl)||0)*tage(s2,e2)/tage(ms,me); } return r2(x); };
+  let nMv=0; for(const m of D.mvs||[]){ const v=m.von<von?von:m.von, b=(m.bis||bis)>bis?bis:(m.bis||bis); if(v===m.von&&b===m.bis) continue; if(b<v) continue;
+    const up={von:v,bis:b}; if(!m.geaendert&&m.art!=='leerstand'){ up.vz_bk_gezahlt=mvz(m.vz_bk_mtl,v,b); up.vz_hk_gezahlt=mvz(m.vz_hk_mtl,v,b); }
+    const {error:e2}=await sb.from('bk_mietverhaeltnisse').update(up).eq('id',m.id); if(!e2){ Object.assign(m,up); nMv++; } }
+  toast('Abrechnungszeitraum: '+dmy(von)+' bis '+dmy(bis)+'.'+(nMv?' '+nMv+' Mietverhältnis'+(nMv===1?'':'se')+' angepasst, Vorauszahlungen neu gerechnet – bitte prüfen.':'')+' Kosten werden auf diesen Zeitraum begrenzt.',7000); render(); }
 /* Belegmappe: Verzeichnis aller Belege plus die Belege selbst in einer PDF (für die Belegeinsicht) */
 async function pdfLibLaden(){ if(window.PDFLib) return; await new Promise((res,rej)=>{ const s=document.createElement('script'); s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'; s.onload=res; s.onerror=rej; document.head.appendChild(s); }); }
 async function belegmappe(btn){ const w=window.open('','_blank'); const alt=btn.textContent; btn.disabled=true;
