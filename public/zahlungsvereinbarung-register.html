@@ -165,12 +165,13 @@ function listeHTML(list){
   let h='<div class="scroll"><table style="min-width:900px"><thead><tr>'+th('mieter','Mieter',1)+th('art','Art',1)+th('objekt','Objekt · Whg',1)+th('status','Status',1)+'<th style="text-align:left">Rate '+MONATE[new Date().getMonth()]+' '+new Date().getFullYear()+'</th>'+th('forderung','Forderung')+'<th style="text-align:left">Anlagen</th><th></th></tr></thead><tbody>';
   h+=list.map(r=>{const c=calcOf(r);const ok=c&&!c.withSz.fail;const lz=ok?c.withSz.rows.length+' Raten':'—';const zi=ok?eur(c.withSz.totalZins):'—';const sz=(r.sonderzahlungen||[]).filter(s=>num(s.betrag)>0).length;
     const fk=(art,v)=>' style="text-align:left;cursor:pointer" title="Klick filtert nach diesem Wert, nochmal Klick hebt den Filter auf" onclick="zellFilter(\''+art+'\',this.dataset.v)" data-v="'+esc(v)+'"';
-    return '<tr><td'+fk('q',r.mieter||'')+'><b>'+esc(r.mieter||'')+'</b></td>'+'<td'+fk('art',r.art||'mietschulden')+'>'+artBadge(r.art)+'</td>'
+    const ant=r.status==='beantragt';
+    return '<tr'+(ant?' style="background:#fdf3dc;box-shadow:inset 4px 0 0 #b7791f"':'')+'><td'+fk('q',r.mieter||'')+'><b>'+esc(r.mieter||'')+'</b>'+(ant?'<div style="font-size:11px;font-weight:700;color:#8a5a00;margin-top:2px">Neuer Antrag – Vereinbarung erstellen</div>':'')+'</td>'+'<td'+fk('art',r.art||'mietschulden')+'>'+artBadge(r.art)+'</td>'
       +'<td'+fk('q',r.objekt||'')+'>'+esc((r.objekt||'')+(r.wohnung?' · '+r.wohnung:''))+'</td>'
       +'<td'+fk('status',r.status||'')+'>'+esc(r.status||'')+dsBadge(r)+'</td>'+'<td style="text-align:left">'+rateBadge(r)+'</td>'
       +'<td style="white-space:nowrap"><span style="cursor:pointer;font-weight:700" onclick="togF(\''+r.id+'\')" title="Details ein-/ausklappen"><span id="ft_'+r.id+'" style="color:var(--accent);font-size:11px;margin-right:5px">'+(OPENF.has(r.id)?'▾':'▸')+'</span>'+eur(Number(r.forderung)||0)+'</span></td>'
       +'<td style="text-align:left">'+(r.pdf_url?'<a class="pdf" href="'+esc(r.pdf_url)+'" target="_blank">PDF</a> ':'')+(r.schreiben||[]).filter(x=>x&&x.url).map(x=>'<a class="pdf" href="'+esc(x.url)+'" target="_blank" title="'+esc(x.name+' vom '+x.datum)+'">'+(x.typ==='dokument'?'Dok.':''+esc(['','Erinnerung','Mahnung','Inkasso'][x.stufe]||'Schreiben'))+' '+esc(new Date(x.datum+'T00:00:00').toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'}))+'</a> ').join('')+(r.asana_url?'<a class="pdf" href="'+esc(extUrl(r.asana_url))+'" target="_blank" rel="noopener">Asana öffnen</a>':'')+'</td>'
-      +'<td style="white-space:nowrap"><button class="btn" style="padding:4px 9px;font-size:12px" onclick="openDetail(\''+r.id+'\')" title="Vereinbarung öffnen: Details, Zahlungen, Dokumente">Öffnen</button> '
+      +'<td style="white-space:nowrap">'+(ant?'<button class="btn btn-accent" style="padding:4px 9px;font-size:12px" onclick="antragErstellen(\''+r.id+'\')" title="Vereinbarung mit Tilgungsplan aus dem Antrag erstellen, danach per DocuSign senden">Vereinbarung erstellen</button> ':'')+'<button class="btn" style="padding:4px 9px;font-size:12px" onclick="openDetail(\''+r.id+'\')" title="Vereinbarung öffnen: Details, Zahlungen, Dokumente">Öffnen</button> '
         +'<button class="btn" style="padding:4px 9px;font-size:12px" onclick="pdfVorgang(\''+r.id+'\')" title="Vorgang als PDF">PDF</button> '
         +'<button class="btn btn-accent" style="padding:4px 9px;font-size:12px" onclick="schreibenErstellen(\''+r.id+'\')">'+((r.mahnstufe||0)>=2?'Inkasso-Schreiben':(r.mahnstufe||0)===1?'Letzte Mahnung vor Inkasso':'Zahlungserinnerung')+'</button>'
         +((r.mahnstufe||0)?'<div style="font-size:10px;margin-top:2px;color:'+((r.mahnstufe||0)>=2?'var(--red)':'#9a6700')+'">'+(['','1. Zahlungserinnerung verschickt','Letzte Mahnung verschickt','Inkasso übergeben'][Math.min(r.mahnstufe||0,3)])+(r.letzte_mahnung?' · '+r.letzte_mahnung:'')+'</div>':'')
@@ -574,11 +575,22 @@ async function delDoc(id,idx){
 }
 /* Filtern durch Klick auf Mieter, Art, Objekt oder Status; Sortieren durch Klick auf die Spaltenüberschrift */
 var SORT={k:'',ab:false};
+/* Antrag des Mieters (über den Link in der Mahnung) in der Maske „Ratenzahlung erstellen“ öffnen, alles vorausgefüllt */
+async function antragErstellen(id){ const r=ROWS.find(x=>x.id===id); if(!r) return;
+  let a={}, kz='', jahr='', mail=''; try{ const {data}=await sb.from('rz_antraege').select('*').eq('zv_id',id).maybeSingle(); a=data||{}; }catch(e){}
+  const an=a.antrag||{}; mail=an.email||(String(r.notiz||'').match(/E-Mail: ([^\s·]+)/)||[])[1]||'';
+  try{ if(a.pid){ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','mietkonten/'+a.pid).maybeSingle(); kz=(data&&data.data&&data.data.obj)||''; } }catch(e){}
+  try{ const ab=String(r.bka_ref||'').split(':')[1]; if(ab){ const {data}=await sb.from('bk_abrechnungen').select('jahr').eq('id',ab).maybeSingle(); jahr=data&&data.jahr?String(data.jahr):''; } }catch(e){}
+  const ort=(String(r.objekt||'').match(/\d{5}\s+([^,]+)/)||[])[1]||'';
+  const q=new URLSearchParams({von:'antrag',zv:id,pid:a.pid||'',art:r.art==='kaution'?'kaution':r.art==='bka'?'bka':'miete',bka:r.bka_ref||'',bkajahr:jahr,mieter:r.mieter||'',whg:r.wohnung||'',objekt:r.objekt||'',obj:kz,glaeubiger:a.glaeubiger||String(r.notiz||'').replace(/^Gläubiger: ([^·]+).*$/,'$1').trim(),forderung:String(Number(r.forderung)||'').replace('.',','),rate:String(Number(r.rate)||'').replace('.',','),erste:r.start_datum||'',mail,anschrift:r.anschrift||'',ort,t:String(Date.now())});
+  (window.top||window).location.href='/vermietung/zahlungsvereinbarung?'+q.toString(); }
 function zellFilter(art,v){ const el=art==='art'?$('fArt'):art==='status'?$('fStatus'):$('q'); if(!el) return; el.value=(el.value===v)?'':v; render(); }
 function sortSetzen(k){ if(SORT.k===k) SORT.ab=!SORT.ab; else { SORT.k=k; SORT.ab=false; } render(); }
 function render(){
   const q=($('q').value||'').toLowerCase(), fs=$('fStatus').value, fa=$('fArt').value;
   const list=ROWS.filter(r=>(!fs||r.status===fs)&&(!fa||(r.art||'mietschulden')===fa)&&(!q||((r.mieter||'')+' '+(r.objekt||'')+' '+(r.wohnung||'')).toLowerCase().includes(q)));
+  /* ohne eigene Sortierung: neue Anträge zuerst, danach die zuletzt erfassten Vereinbarungen oben */
+  if(!SORT.k) list.sort((a,b)=>((b.status==='beantragt')-(a.status==='beantragt'))||String(b.created_at||'').localeCompare(String(a.created_at||'')));
   if(SORT.k){ const v=r=>SORT.k==='forderung'?(Number(r.forderung)||0):SORT.k==='objekt'?(r.objekt||'')+' '+(r.wohnung||''):SORT.k==='art'?(r.art||'mietschulden'):(r[SORT.k]||''); list.sort((a,b)=>{ const x=v(a),y=v(b); const c=typeof x==='number'?x-y:String(x).localeCompare(String(y),'de',{numeric:true}); return SORT.ab?-c:c; }); }
   $('cnt').textContent=list.length+' von '+ROWS.length;
   if(!list.length){$('list').innerHTML='<div style="color:var(--muted);padding:20px">Keine Vereinbarungen. Mit „+ Neue Vereinbarung" erfassen.</div>';renderKpis();return;}
