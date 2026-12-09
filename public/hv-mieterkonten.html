@@ -655,7 +655,7 @@ function compute(opt){ opt=opt||{}; const ZMAP={}, BU={};
     const bisF=addM(curM,2)+'-01'; for(const s of mk.soll||[]){ const m=s.m||(s.d||'').slice(0,7); const sd=s.d||m+'-01'; if(m<START||sd>bisF) continue; if(U&&sd>U) continue; /* nach dem Übernahme-Stichtag wird nur noch im OS gebucht */ if(s.art==='WARM_MIETE'&&osM.has(m)) continue; const fu=sd>today; if(s.art==='WARM_MIETE'&&!fu) mieteMonate.add(m);
       x.rows.push({id:s.id,d:s.d||m+'-01',t:(s.t||ART[s.art]||s.art),s:s.b>0?s.b:0,h:s.b<0?-s.b:0,src:s.src==='AUTO_SOLL'?'Nahaus (automatisch)':s.src==='TRANSACTION_ASSIGNMENT'?'Nahaus (aus Zahlung)':'Nahaus',k:s.art==='KAUTION',art:s.art,fut:fu}); }
     /* Mahngebühren und Mahnhistorie aus den Mahnläufen im OS */
-    x.mahn=[]; for(const k of Object.keys(MAHN).sort()){ const L=MAHN[k]; for(const p of Object.values(L.posten||{})){ if(p.pid!==mk.pid||p.storno||(U&&L.datum<=U)) continue; x.mahn.push({d:L.datum,stufe:p.stufe,nr:p.nr,b:p.betrag,frist:L.frist,zinsBis:p.zinsBis||'',art:p.art||'miete'});
+    x.mahn=[]; for(const k of Object.keys(MAHN).sort()){ const L=MAHN[k]; for(const p of Object.values(L.posten||{})){ if(p.pid!==mk.pid||p.storno||(U&&L.datum<=U)) continue; x.mahn.push({d:L.datum,stufe:p.stufe,nr:p.nr,b:p.betrag,frist:L.frist,zinsBis:p.zinsBis||'',art:p.art||'miete',bka:p.bka||''});
       if(p.zinsen>0) x.rows.push({id:'mz:'+p.nr,d:L.datum,t:'Verzugszinsen '+dmy(p.zinsVon)+' – '+dmy(p.zinsBis)+' ('+p.nr+')',s:p.zinsen,h:0,src:'Mahnlauf OS',art:'INTEREST_EXPENSES'});
       if(p.gebuehr>0) x.rows.push({id:'mg:'+p.nr,d:L.datum,t:'Mahngebühr '+p.stufe+' '+p.nr,s:p.gebuehr,h:0,src:'Mahnlauf OS',art:'DUNNING_FEES'}); } }
     /* fehlende Monatsmieten aus dem Mietvertrag ergänzen */
@@ -740,9 +740,9 @@ const dn=d=>Math.round(Date.parse(d)/864e5), dd=n=>new Date(n*864e5).toISOString
 /* Fälligkeit Miete: 3. Werktag des Monats (Mo–Fr), Verzug ab dem Folgetag */
 function verzugAb(o,art){ if(art==='WARM_MIETE'&&o.d.slice(8,10)==='01'){ let n=dn(o.d), w=0; for(;;){ const wd=new Date(n*864e5).getUTCDay(); if(wd>0&&wd<6){ w++; if(w===3) break; } n++; } return dd(n+1); } return dd(dn(o.d)+1); }
 function zinsBerechnung(x,bis){ const auf=x.mk.gewerbe?9:5; const art={}; for(const r of x.rows) if(r.id) art[r.id]=r.art||'';
-  let ab0=''; for(const m of (x.mahn||[])) if(m.zinsBis&&m.zinsBis>ab0) ab0=m.zinsBis; for(const r of x.rows) if(r.art==='INTEREST_EXPENSES'&&/^Nahaus/.test(r.src||'')&&r.d>ab0) ab0=r.d;
+  let ab0=''; for(const m of (x.mahn||[])) if(mrMahnArt(m)&&m.zinsBis&&m.zinsBis>ab0) ab0=m.zinsBis; for(const r of x.rows) if(r.art==='INTEREST_EXPENSES'&&/^Nahaus/.test(r.src||'')&&r.d>ab0) ab0=r.d;
   const start0=ab0?dd(dn(ab0)+1):''; const det=[]; let sum=0, von='';
-  for(const o of (x.op||[])){ if(o.d>mrFaell()) continue; const a=art[o.id]||''; if(a==='DUNNING_FEES'||a==='INTEREST_EXPENSES'||/zins|mahngeb/i.test(o.t)) continue;
+  for(const o of mrPosten(x)){ if(o.d>mrFaell()) continue; const a=art[o.id]||''; if(a==='DUNNING_FEES'||a==='INTEREST_EXPENSES'||/zins|mahngeb/i.test(o.t)) continue;
     let st=verzugAb(o,a); if(start0&&start0>st) st=start0; if(st>bis) continue; let z=0;
     for(let n=dn(st);n<=dn(bis);n++){ z+=o.b*(bzAm(dd(n))+auf)/100/365; }
     z=r2(z); if(z<=0) continue; sum+=z; if(!von||st<von) von=st; det.push({t:o.t,b:o.b,von:st,tage:dn(bis)-dn(st)+1,z}); }
@@ -755,8 +755,8 @@ const letzterLauf=()=>Object.keys(MAHN).sort().pop()||'';
 async function loadRegM(){ const sb=window.osSupabase; if(!sb) return; try{ const {data}=await sb.from('mahn_register').select('id,nummer,datum,objekt,we,empfaenger,mahnstufe,status,ausstand_art').order('nummer',{ascending:false}); REGM=data||[]; }catch(e){ REGM=[]; } REGload=true; render(); }
 const weKey=s=>uName(s).toLowerCase();
 /* letzte Mahnung je Mieter: Mahnläufe im OS + Einzelmahnungen aus dem Mahnregister */
-function alleMahnungen(x,art){ const L=(x.mahn||[]).filter(m=>!art||(m.art||'miete')===art).map(m=>({d:m.d,stufe:m.stufe,nr:m.nr,frist:m.frist,b:m.b,quelle:'Mahnlauf OS',art:m.art||'miete'})).concat((ed(x.mk).mahnungen||[]).map(m=>({d:m.d,stufe:m.stufe,nr:m.nr||'',frist:m.frist||'',b:m.b,warnung:m.warnung||'',url:m.url||'',quelle:m.quelle||'manuell'})));
-  for(const r of REGM){ if(/storniert|bezahlt|erledigt/i.test(r.status||'')) continue; if(art&&((/kaution/i.test(r.ausstand_art||'')?'kaution':'miete')!==art)) continue; if(String(r.objekt||'').toLowerCase()!==String(x.mk.obj).toLowerCase()||weKey(r.we)!==weKey(x.mk.einheit)) continue; const nr='MA-'+String(r.nummer).padStart(4,'0'); if(L.some(m=>m.nr===nr)) continue; L.push({d:r.datum,stufe:r.mahnstufe,nr,quelle:'Mahnregister'}); }
+function alleMahnungen(x,art){ const L=(x.mahn||[]).filter(m=>!art||((m.art||'miete')===art&&(art!=='bka'||m.bka===MR.bkaId))).map(m=>({d:m.d,stufe:m.stufe,nr:m.nr,frist:m.frist,b:m.b,quelle:'Mahnlauf OS',art:m.art||'miete'})).concat((art==='bka'?[]:ed(x.mk).mahnungen||[]).map(m=>({d:m.d,stufe:m.stufe,nr:m.nr||'',frist:m.frist||'',b:m.b,warnung:m.warnung||'',url:m.url||'',quelle:m.quelle||'manuell'})));
+  for(const r of REGM){ if(art==='bka') break; if(/storniert|bezahlt|erledigt/i.test(r.status||'')) continue; if(art&&((/kaution/i.test(r.ausstand_art||'')?'kaution':/betriebskost/i.test(r.ausstand_art||'')?'bka':'miete')!==art)) continue; if(String(r.objekt||'').toLowerCase()!==String(x.mk.obj).toLowerCase()||weKey(r.we)!==weKey(x.mk.einheit)) continue; const nr='MA-'+String(r.nummer).padStart(4,'0'); if(L.some(m=>m.nr===nr)) continue; L.push({d:r.datum,stufe:r.mahnstufe,nr,quelle:'Mahnregister'}); }
   return L.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:STUFEN.indexOf(a.stufe)-STUFEN.indexOf(b.stufe)); }
 function letzteMahnung(x,art){ const L=alleMahnungen(x,art);
   return L[L.length-1]||null; }
@@ -766,14 +766,21 @@ const mrKaution=()=>MR.art==='kaution';
 function nhZuL(mk,p){ const z=(ed(mk).nhZu||{})[p.id]; if(!z) return null; const L=Array.isArray(z)?z:[typeof z==='string'?{id:z}:z]; return L.map(a=>({id:a.id,b:a.b!=null?a.b:p.b})); }
 /* Stichtag der Fälligkeit: liegt das Briefdatum vor dem letzten Kontoauszug (Mahnung nachträglich erstellt), zählen nur Posten bis 5 Tage vor dem Briefdatum */
 const mrFaell=()=>{ const f=MR.datum?addD(MR.datum,-5):''; return f&&f<calc.faell?f:calc.faell; };
-const mrPosten=x=>(mrKaution()?x.opK:x.op)||[];
-const mrUeber=x=>mrKaution()?(x.ueberK||0):x.ueber;
-function mahnVorschlag(x){ const art=mrKaution()?'kaution':'miete'; const ue=mrPosten(x).filter(o=>o.d<=mrFaell()); const aelt=ue.length?ue[0].d:''; const lm=letzteMahnung(x,art); let st=STUFEN[0], grund='';
+/* Mahnarten: Mieten (ohne BK-Abrechnungen), Kautionen, eine einzelne BK-Nachzahlung (Mahnung nur aus dem Board Betriebskostenabrechnung) */
+const mrBka=()=>MR.art==='bka';
+const mrArtKey=()=>mrKaution()?'kaution':mrBka()?'bka':'miete';
+const mrMahnArt=m=>(m.art||'miete')===mrArtKey()&&(!mrBka()||m.bka===MR.bkaId);
+/* gehört ein Posten zu einer BK-Nachzahlung? Die Nachzahlung selbst oder Mahngebühr/Zinsen aus einer BKA-Mahnung. Gibt die BKA-ID zurück */
+function bkaVon(id){ id=String(id||''); if(/^bka:/.test(id)) return id; const m=id.match(/^m[gz]:(.+)$/); if(!m) return '';
+  for(const L of Object.values(MAHN)){ const p=(L.posten||{})[m[1]]; if(p) return p.art==='bka'?(p.bka||''):''; } return ''; }
+const mrPosten=x=>(mrKaution()?x.opK:mrBka()?(x.op||[]).filter(o=>bkaVon(o.id)===MR.bkaId):(x.op||[]).filter(o=>!bkaVon(o.id)))||[];
+const mrUeber=x=>mrKaution()?(x.ueberK||0):r2(mrPosten(x).filter(o=>o.d<=calc.faell).reduce((a,o)=>a+o.b,0));
+function mahnVorschlag(x){ const art=mrArtKey(); const ue=mrPosten(x).filter(o=>o.d<=mrFaell()); const aelt=ue.length?ue[0].d:''; const lm=letzteMahnung(x,art); let st=STUFEN[0], grund='';
   /* höchste Mahnstufe seit dem ältesten überfälligen Posten bestimmt die nächste Stufe */
   const seit=alleMahnungen(x,art).filter(m=>aelt&&m.d>=aelt); if(seit.length){ const i=Math.max(0,...seit.map(m=>STUFEN.indexOf(m.stufe))); st=STUFEN[Math.min(STUFEN.length-1,i+1)]; }
   const fr=alleMahnungen(x,art).map(m=>m.frist||'').filter(f=>f&&f>=MR.datum).sort().pop()||'';
   const zv=(ed(x.mk).raten||[]).length, ms=mahnsperre(x.mk), za=Number(ed(x.mk).zahltAm)||0;
-  if(ms) grund='Mahnsperre: '+(ms.grund||'ohne Grund'); else if(za&&Number(MR.datum.slice(8,10))<=za+2&&mrPosten(x).filter(o=>o.d<=mrFaell()&&o.d.slice(0,7)<MR.datum.slice(0,7)).length===0) grund=ed(x.mk).mahnHinweis||('zahlt am '+za+'. des Monats'); else if(mrUeber(x)<MR.min) grund='unter Mindestbetrag'; else if(fr) grund='Zahlungsfrist der letzten Mahnung läuft bis '+dmy(fr); else if(lm&&Date.parse(MR.datum)-Date.parse(lm.d)<10*864e5) grund='zuletzt gemahnt am '+dmy(lm.d); else if(zv) grund='Ratenzahlung hinterlegt';
+  if(ms) grund='Mahnsperre: '+(ms.grund||'ohne Grund'); else if(!mrBka()&&za&&Number(MR.datum.slice(8,10))<=za+2&&mrPosten(x).filter(o=>o.d<=mrFaell()&&o.d.slice(0,7)<MR.datum.slice(0,7)).length===0) grund=ed(x.mk).mahnHinweis||('zahlt am '+za+'. des Monats'); else if(mrUeber(x)<MR.min) grund='unter Mindestbetrag'; else if(fr) grund='Zahlungsfrist der letzten Mahnung läuft bis '+dmy(fr); else if(lm&&Date.parse(MR.datum)-Date.parse(lm.d)<10*864e5) grund='zuletzt gemahnt am '+dmy(lm.d); else if(zv) grund='Ratenzahlung hinterlegt';
   return {st,lm,grund,aelt}; }
 /* Mahnsperre: aktiv, solange kein Ende gesetzt oder das Ende nicht erreicht ist */
 function mahnsperre(mk){ const s=ed(mk).mahnsperre; if(!s||!s.aktiv) return null; if(s.bis&&s.bis<today) return null; return s; }
@@ -794,7 +801,7 @@ function mahnstandCard(x){ const mk=ed(x.mk), lm=letzteMahnung(x), ms=mahnsperre
   h+='<details><summary>Mahnungen ('+L.length+')</summary>'+(L.length?'<table class="mini">'+L.map(m=>'<tr><td>'+esc(dmy(m.d))+'</td><td>'+esc(m.stufe)+(m.nr?' '+esc(m.nr):'')+(m.warnung?' <span class="pill bad">'+esc(m.warnung)+'</span>':'')+(m.frist?'<div class="sub">Frist '+esc(dmy(m.frist))+'</div>':'')+'</td><td class="n">'+(m.b?eur(m.b):'')+'</td><td class="sub">'+esc(m.quelle||'manuell')+(m.url?' · <a href="'+esc(m.url)+'" target="_blank">PDF</a>':'')+'</td><td>'+(m.os&&canWrite?(((MAHN[m.d]||{}).posten||{})[m.nr]?mahnMailZelle(m.d,MAHN[m.d].posten[m.nr])+' ':'')+'<button class="ghost small" data-mzx="'+esc(m.d+'|'+m.nr)+'">zurücknehmen</button>':m.i!=null&&!/^Nahaus/.test(m.quelle||'')?'<button class="ghost small" data-mnx="'+m.i+'">entfernen</button>':'')+'</td></tr>').join('')+'</table>':'<div class="sub">Noch keine Mahnung.</div>')
     +'<div class="trow"><input type="date" id="mn-d" value="'+esc(today)+'"><input type="text" id="mn-b" placeholder="Betrag €" style="width:100px"><select id="mn-st">'+STUFEN.map(s2=>'<option>'+s2+'</option>').join('')+'</select><button class="ghost small" data-mnadd="1">Mahnung nachtragen</button></div></details>';
   return h+'</div>'; }
-function mahnListe(){ if(!calc) calc=compute(); return Object.values(calc.res).filter(x=>x.aktiv&&mrUeber(x)>0.5).sort((a,b)=>mrUeber(b)-mrUeber(a)); }
+function mahnListe(){ if(!calc) calc=compute(); return Object.values(calc.res).filter(x=>(mrBka()?x.mk.pid===MR.bkaPid:x.aktiv)&&mrUeber(x)>0.5).sort((a,b)=>mrUeber(b)-mrUeber(a)); }
 function monBox(all){ const L=all.filter(x=>x.aktiv).map(x=>({x,m:monOffen(x)})).filter(y=>y.m.soll>0.005), O=L.filter(y=>y.m.offen>0.005), sum=O.reduce((a,y)=>a+y.m.offen,0);
   return '<button class="kpi kbtn'+(M.st==='monat'?' on':'')+'" data-mst="'+(M.st==='monat'?'aktiv':'monat')+'" title="Klick zeigt die Mieter, deren Miete für '+esc(monName())+' noch offen ist"><div class="l">Mieten '+esc(monName())+' offen</div><div class="v">'+O.length+' von '+L.length+'</div><div class="s">zusammen '+eur(sum)+'</div></button>'; }
 function mahnBox(){ const lt=laufTermin(), ll=letzterLauf(), faellig=!ll||ll<lt;
@@ -819,7 +826,7 @@ function bkaZeilen(){ const out=[]; if(!calc) calc=compute();
     for(const r of x.rows){ if(!/^bka:/.test(r.id||'')) continue; const pa=String(r.id).split(':'), abr=(BKA.abr||{})[pa[1]]||{}, mv=(BKA.mvs||{})[pa[2]]||{}, z=mv.zustellung||{}, man=E[r.id]||{}, so=(mk.sollOS||[]).find(q=>q.id===r.id)||{};
       const y={x,r,id:r.id,pid:mk.pid,obj:mk.obj,einheit:uName(mk.einheit),mieter:ed(mk).mieter||'',jahr:abr.jahr?String(abr.jahr):'',typ:r.s>0?'Nachzahlung':'Guthaben',betrag:r.s>0?r.s:r.h,faellig:r.d,pdf:(mv.schreiben_datei&&mv.schreiben_datei.od)||'',pdfAm:mv.schreiben_am||'',vers:z.art&&!/nicht/i.test(z.art)?z.art+(z.datum?' am '+dmy(z.datum):''):(z.art||''),man};
       if(y.typ==='Nachzahlung'){ y.offen=r.offen==null?r.s:r.offen; y.bez=r2(r.s-y.offen);
-        const lm=(x.mahn||[]).filter(m=>m.d>=r.d&&m.art!=='kaution').sort((a,b)=>a.d.localeCompare(b.d)).pop(); y.lm=lm||null;
+        const lm=(x.mahn||[]).filter(m=>m.art==='bka'&&m.bka===r.id).sort((a,b)=>a.d.localeCompare(b.d)).pop(); y.lm=lm||null;
         if(y.offen<=0.005){ y.st='bezahlt'; y.stx='bezahlt'; }
         else if(r.fut){ y.st='nicht faellig'; y.stx='noch nicht fällig'; }
         else if(lm&&lm.frist&&lm.frist>=today){ y.st='gemahnt'; y.stx=lm.stufe+' am '+dmy(lm.d)+', Frist '+dmy(lm.frist); }
@@ -863,13 +870,13 @@ function renderBka(){ if(!BKA.abr){ return '<div class="dtop"><div><div class="d
   h+='<div class="tablewrap"><table class="mlist"><thead><tr>'+th('jahr','Jahr')+th('obj','Objekt')+'<th>Einheit</th>'+th('mieter','Mieter')+th('typ','Ergebnis')+th('betrag','Betrag','n')+th('vers','versendet')+th('faellig','fällig')+th('bez','bezahlt','n')+th('offen','offen','n')+th('status','Status')+'<th>Schreiben</th><th></th></tr></thead><tbody>';
   for(const y of L){ const gh=y.typ==='Guthaben', cls=y.st==='mahnbar'?'neg':y.st==='auszuzahlen'?'bkgut':/bezahlt|ausgezahlt|verrechnet/.test(y.st)?'pos':''; const k=esc(y.pid+'|'+y.id);
     let akt='<button class="ghost small" data-bkakonto="'+esc(y.pid)+'">Mieterkonto</button>';
-    if(y.st==='mahnbar') akt='<button class="primary small" data-bkamahn="'+esc(y.pid)+'">Mahnen</button> '+akt;
+    if(y.st==='mahnbar') akt='<button class="primary small" data-bkamahnb="'+k+'">Mahnen</button> '+akt;
     if(y.typ==='Guthaben'){ if(y.st==='auszuzahlen'){ const vz=bkaVZ(y); akt+=' <input type="date" data-bkaausd="'+k+'" title="ausgezahlt am" style="width:135px"> <button class="ghost small" data-bkaaus="'+k+'">ausgezahlt</button> <button class="ghost small" data-bkaverr="'+k+'">verrechnet</button>'
         +'<div class="bkavz"><span>Verwendungszweck: '+esc(vz)+'</span> <button class="ghost small" data-kopier="'+esc(vz)+'">kopieren</button></div>'; }
       else if(y.man.ausgezahlt||y.man.verrechnet) akt+=(y.man.verrechnet?' <button class="ghost small" data-bkainfo="'+k+'" title="Mail an den Mieter mit Aufstellung der verrechneten Posten (PDF) als Entwurf im Mieterkonto">'+(y.man.info?'Info erneut':'Info an Mieter')+'</button>':'')+' <button class="ghost small" data-bkareset="'+k+'">zurücksetzen</button>'; }
     h+='<tr'+(gh?' class="bkgh"':'')+'><td>'+esc(y.jahr)+'</td><td><b>'+esc(y.obj)+'</b></td><td>'+esc(y.einheit)+'</td><td class="wrapc">'+esc(y.mieter)+'</td><td><span class="bkpill '+(gh?'gh':'nz')+'">'+esc(y.typ)+'</span></td><td class="n'+(gh?' bkgut':'')+'">'+(gh?'+ ':'')+eur(y.betrag)+'</td><td class="sub">'+esc(y.vers||'–')+'</td><td>'+esc(dmy(y.faellig))+'</td><td class="n">'+(y.typ==='Nachzahlung'?eur(y.bez):'–')+'</td><td class="n '+cls+'">'+(y.offen>0.005?eur(y.offen):'–')+'</td><td class="'+cls+' bkst" data-bkastz="'+esc(y.st)+'" title="Klick filtert nach diesem Status">'+esc(y.stx)+'</td><td>'+(y.pdf?'<button class="ghost small" data-bkapdf="'+esc(y.pdf)+'" title="Schreiben vom '+esc(dmy(String(y.pdfAm).slice(0,10)))+'">PDF öffnen</button>':'<span class="sub">kein PDF</span>')+'</td><td style="white-space:nowrap">'+akt+'</td></tr>'; }
   if(!L.length) h+='<tr><td colspan="13" class="empty">Keine Abrechnungen für diesen Filter.</td></tr>';
-  h+='</tbody></table></div><div class="note">Mahnen öffnet den Mahnlauf nur für diesen Mieter. Dort wählst du Mahnstufe und Versand (E-Mail, Post, Einwurf-Einschreiben, Bote). Die Mahnung enthält alle überfälligen Posten des Mieters und steht danach im Mahnregister und im Mieterkonto. Guthaben gelten als ausgezahlt, wenn eine passende Auszahlung in den Kontoauszügen gefunden wird oder ihr sie hier eintragt.</div>';
+  h+='</tbody></table></div><div class="note">Mahnen erstellt eine Mahnung nur für diese Nachzahlung: die nächste Stufe (Zahlungserinnerung, 1., 2., 3. Mahnung) ist vorgewählt, die Frist beträgt 2 Wochen, die Abrechnung wird als Kopie angehängt. Den Versand wählst du vor dem Erstellen. Die Mahnung steht danach im Mahnregister und im Mieterkonto. Guthaben gelten als ausgezahlt, wenn eine passende Auszahlung in den Kontoauszügen gefunden wird oder ihr sie hier eintragt.</div>';
   return h; }
 /* Info an den Mieter: Guthaben aus der BK-Abrechnung wurde mit offenen Posten verrechnet.
    Erstellt eine Aufstellung (PDF, auch in die Mieterakte) und legt im Mieterkonto einen Mail-Entwurf mit Anhang an; gesendet wird erst nach Prüfung. */
@@ -909,6 +916,9 @@ async function bkaVerrInfo(k){ const i=k.indexOf('|'), pid=k.slice(0,i), id=k.sl
 function bkaMarke(k,feld,datum){ const i=k.indexOf('|'), pid=k.slice(0,i), id=k.slice(i+1), mk=MK[pid]; if(!mk) return; const neu=Object.assign({},ed(mk).bka||{});
   if(feld==='reset') delete neu[id]; else neu[id]={[feld]:datum||today,von:ICH||''};
   saveEdit(pid,{bka:neu},feld==='reset'?'Vermerk entfernt.':'Gespeichert.',feld==='reset'?'BK-Guthaben: Vermerk entfernt':'BK-Guthaben '+(feld==='ausgezahlt'?'ausgezahlt am ':'verrechnet am ')+dmy(datum||today)); }
+/* Mahnung einer BK-Nachzahlung (nur aus dem Board): nächste Stufe, Frist 2 Wochen, Abrechnung als Anlage */
+function bkaMahnenBka(pid,id){ MR.bkaId=id; MR.bkaPid=pid; mahnOpen=true; modal=false; mahnInit('bka'); if(MR.sel[pid]===undefined){ mahnOpen=false; MR.art='miete'; toast('Diese Nachzahlung ist zurzeit nicht überfällig (Zahlungen bis '+dmy(calc.stich)+').',6000); render(); return; }
+  MR.sel[pid]=true; if(!REGload) loadRegM(); render(); }
 function bkaMahnen(pid){ mahnOpen=true; modal=false; mahnInit(); if(MR.sel[pid]===undefined){ mahnOpen=false; toast('Für diesen Mieter ist zurzeit nichts überfällig (Zahlungen bis '+dmy(calc.stich)+').',6000); render(); return; }
   for(const k in MR.sel) MR.sel[k]=false; MR.sel[pid]=true; MR.q=ed(MK[pid]).mieter||''; if(!REGload) loadRegM(); render(); }
 document.addEventListener('click',e=>{ const c=e.target.closest('th[data-bkasort],td[data-bkastz]'); if(!c) return; if(c.dataset.bkasort){ if(BKA.sk===c.dataset.bkasort) BKA.sab=!BKA.sab; else { BKA.sk=c.dataset.bkasort; BKA.sab=false; } } else { BKA.st=BKA.st===c.dataset.bkastz?'':c.dataset.bkastz; } render(); });
@@ -919,6 +929,7 @@ document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t
   if(d.bkaopen){ bkaOpen=true; if(!BKA.abr) bkaLaden(); render(); return; }
   if(d.bkaclose){ if(/[?&]nur=1/.test(location.search)&&window.parent!==window){ window.parent.postMessage({bkaClose:1},'*'); return; } bkaOpen=false; render(); return; }
   if(d.bkamahn){ bkaMahnen(d.bkamahn); return; }
+  if(d.bkamahnb){ const i=d.bkamahnb.indexOf('|'); bkaMahnenBka(d.bkamahnb.slice(0,i),d.bkamahnb.slice(i+1)); return; }
   if(d.bkakonto){ M.sel=d.bkakonto; modal=true; render(); return; }
   if(d.bkaaus){ const i=[...document.querySelectorAll('input[data-bkaausd]')].find(z=>z.dataset.bkaausd===d.bkaaus); if(!i||!i.value){ toast('Bitte das Datum der Auszahlung eintragen.'); return; } bkaMarke(d.bkaaus,'ausgezahlt',i.value); return; }
   if(d.bkaverr){ bkaMarke(d.bkaverr,'verrechnet',today); return; }
@@ -949,7 +960,7 @@ function mahnZustellnachweis(k){ const i=k.indexOf('|'), datum=k.slice(0,i), nr=
   feld('Name des Boten',112); feld('Datum',50); feld('Uhrzeit',35); feld('Ort des Einwurfs',112); y+=6; feld('Unterschrift Bote',112);
   window.open(URL.createObjectURL(doc.output('blob')),'_blank'); }
 
-function mahnInit(art){ MR.art=art||'miete'; MR.datum=MR.datum&&art?MR.datum:today; MR.frist=MR.frist&&art?MR.frist:addD(today,10); MR.sel={}; MR.stufe={}; MR.vs={}; MR.done=null; MR.q='';
+function mahnInit(art){ MR.art=art||'miete'; if(MR.art!=='bka'){ MR.bkaId=''; MR.bkaPid=''; } MR.datum=MR.datum&&art&&art!=='bka'?MR.datum:today; MR.frist=art==='bka'?addD(today,14):MR.frist&&art?MR.frist:addD(today,10); MR.sel={}; MR.stufe={}; MR.vs={}; MR.done=null; MR.q='';
   for(const x of mahnListe()){ const v=mahnVorschlag(x); MR.sel[x.mk.pid]=!v.grund; MR.stufe[x.mk.pid]=v.st; } }
 function renderMahn(){ const L=mahnListe(); const q=norm(MR.q);
   let h='<div class="dtop"><div><div class="dname">Mahnlauf</div></div></div><button data-mahnclose="1">Schließen</button></div>';
@@ -958,7 +969,8 @@ function renderMahn(){ const L=mahnListe(); const q=norm(MR.q);
       +'<table class="mini"><thead><tr><th>Nr.</th><th>Mieter</th><th>Stufe</th><th class="n">Betrag</th><th></th><th>E-Mail</th></tr></thead><tbody>'+D.list.map(y=>{ const p=((MAHN[D.datum]||{}).posten||{})[y.nr]; return '<tr><td>'+esc(y.nr)+'</td><td>'+esc(y.obj+' '+uName(y.einheit)+' · '+y.name)+'</td><td>'+esc(y.stufe)+'</td><td class="n">'+eur(y.betrag)+'</td><td>'+(y.url?'<a href="'+esc(y.url)+'" target="_blank">PDF</a>':'')+'</td><td>'+(p?mahnMailZelle(D.datum,p):'')+'</td></tr>'; }).join('')+'</tbody></table>'
       +'<div class="acts" style="margin-top:8px"><button class="primary small" data-mmailalle="'+esc(D.datum)+'"'+(MR.busy?' disabled':'')+'>'+(MR.busy?esc(MR.busy):'Alle mit Versand per E-Mail senden')+'</button><span class="sub">Schreiben per Post, Einschreiben oder Bote über „PDF“ drucken.</span></div></div>';
     return h; }
-  { const all=Object.values(calc.res).filter(x=>x.aktiv), nM=all.filter(x=>x.ueber>0.5).length, nK=all.filter(x=>(x.ueberK||0)>0.5).length;
+  if(mrBka()) h+='<div class="note">Mahnung für die Nachzahlung aus der Betriebskostenabrechnung. Gemahnt wird nur diese Nachzahlung, die Abrechnung wird als Kopie angehängt. Zahlungsfrist: 2 Wochen.</div>';
+  else { const all=Object.values(calc.res).filter(x=>x.aktiv), nM=all.filter(x=>r2((x.op||[]).filter(o=>!bkaVon(o.id)&&o.d<=calc.faell).reduce((a,o)=>a+o.b,0))>0.5).length, nK=all.filter(x=>(x.ueberK||0)>0.5).length;
     h+='<div class="seg" style="display:inline-flex;margin:0 0 10px"><button data-mrart="miete" class="'+(mrKaution()?'':'on')+'">Mieten ('+nM+')</button><button data-mrart="kaution" class="'+(mrKaution()?'on':'')+'">Kautionen ('+nK+')</button></div>'; }
   { const lf=MAHN[MR.datum], np=lf?Object.values(lf.posten||{}).length:0;
     if(np) h+='<div class="note warnbox">Für den '+esc(dmy(MR.datum))+' gibt es schon einen Mahnlauf mit '+np+' Schreiben. Zurücknehmen entfernt die Schreiben (PDF), die Ablage in den Mieterakten, die Einträge im Mahnregister sowie Mahngebühren und Zinsen. Danach kannst du den Mahnlauf neu erstellen. <button class="ghost small" data-mrzurueck="'+esc(MR.datum)+'"'+(MR.busy?' disabled':'')+'>Mahnlauf vom '+esc(dmy(MR.datum))+' zurücknehmen</button>'
@@ -970,7 +982,7 @@ function renderMahn(){ const L=mahnListe(); const q=norm(MR.q);
     +'<details><summary>Neuen Basiszinssatz eintragen</summary><div class="sub">Die Bundesbank gibt ihn zum 1. Januar und 1. Juli bekannt. Zuletzt hinterlegt: ab '+esc(dmy(bzl[0]))+' '+fnum.format(bzl[1])+' %.</div><label class="fl inl">gültig ab<input type="date" id="bz-ab"></label><label class="fl inl">Satz in %<input type="text" id="bz-satz" style="width:80px"></label><button class="ghost small" data-bzsave="1">Speichern</button></details></div>';
   h+='<div class="tbar"><label class="fl inl">Briefdatum<input type="date" id="mr-datum" value="'+esc(MR.datum)+'"></label><label class="fl inl">Zahlungsfrist<input type="date" id="mr-frist" value="'+esc(MR.frist)+'"></label><label class="fl inl">Mindestbetrag (€)<input type="text" id="mr-min" value="'+esc(fnum.format(MR.min))+'" style="width:80px"></label>'
     +'<input type="search" id="mr-q" placeholder="Mieter, Objekt" value="'+esc(MR.q)+'" autocomplete="off"><button class="ghost small" data-mrall="1">alle auswählen</button><button class="ghost small" data-mrnone="1">keine</button></div>';
-  h+='<div class="tablewrap"><table class="mlist"><thead><tr><th></th><th>Objekt</th><th>Einheit</th><th>Mieter</th><th>Zahler</th><th class="n">'+(mrKaution()?'Kaution offen':'Miete überfällig')+'</th><th>ältester Posten</th><th>letzte Mahnung</th><th>Mahnstufe</th><th>Versand</th><th class="n">Zinsen + Gebühr</th><th>Hinweis</th></tr></thead><tbody>';
+  h+='<div class="tablewrap"><table class="mlist"><thead><tr><th></th><th>Objekt</th><th>Einheit</th><th>Mieter</th><th>Zahler</th><th class="n">'+(mrKaution()?'Kaution offen':mrBka()?'Nachzahlung offen':'Miete überfällig')+'</th><th>ältester Posten</th><th>letzte Mahnung</th><th>Mahnstufe</th><th>Versand</th><th class="n">Zinsen + Gebühr</th><th>Hinweis</th></tr></thead><tbody>';
   let n=0,sum=0;
   for(const x of L){ const pid=x.mk.pid, v=mahnVorschlag(x), on=!!MR.sel[pid]; if(q&&!norm(ed(x.mk).mieter+' '+x.mk.obj+' '+x.mk.einheit).includes(q)) continue;
     const st=MR.stufe[pid]||v.st, geb=st===STUFEN[0]?0:MAHNGEB, Z=(st===STUFEN[0]||mrKaution())?null:zinsBerechnung(x,MR.datum), zs=Z?Z.sum:0; if(on){ n++; sum+=mrUeber(x)+geb+zs; }
@@ -986,7 +998,7 @@ function mahnBrief(x,st,nr){ const mk=ed(x.mk), o=objekte.find(q=>q.kz===x.mk.ob
   const iban=(ib&&ib.iban)||(kt&&kt.iban)||''; const geb=st===STUFEN[0]?0:MAHNGEB; const posten=mrPosten(x).filter(o2=>o2.d<=mrFaell()).map(o2=>({d:o2.d,t:o2.t,b:o2.b,id:o2.id}));
   /* offene Nachzahlungen aus der BK-Abrechnung: das Abrechnungsschreiben wird der Mahnung als Kopie angehängt */
   const bka=[...new Set(posten.map(p0=>(String(p0.id||'').match(/bka:[^:]+:([0-9a-f-]{36})/)||[])[1]).filter(Boolean))];
-  const kau=mrKaution(); const Z=geb&&!kau?zinsBerechnung(x,MR.datum):null; if(Z&&Z.sum>0) posten.push({d:MR.datum,t:'Verzugszinsen '+fnum.format(Z.satz)+' % p.a. bis '+dmy(Z.bis),b:Z.sum});
+  const kau=mrKaution(), bkaM=mrBka(); const Z=geb&&!kau?zinsBerechnung(x,MR.datum):null; if(Z&&Z.sum>0) posten.push({d:MR.datum,t:'Verzugszinsen '+fnum.format(Z.satz)+' % p.a. bis '+dmy(Z.bis),b:Z.sum});
   if(geb) posten.push({d:MR.datum,t:'Mahngebühr '+st,b:geb});
   const sum=r2(posten.reduce((a,y)=>a+y.b,0)); const adr=(ADR[x.mk.obj]||'|').split('|'); const name=mk.mieter||'';
   const vz=[x.mk.obj,uName(x.mk.einheit),String(name).replace(/\s+/g,' ').trim()].filter(Boolean).join(' ');
@@ -1002,9 +1014,10 @@ function mahnBrief(x,st,nr){ const mk=ed(x.mk), o=objekte.find(q=>q.kz===x.mk.ob
   else { a='trotz mehrfacher Aufforderung'+(lm?' – zuletzt mit unserer '+lm.stufe+' vom '+dmy(lm.d)+' –':'')+' sind folgende Beträge aus Ihrem Mietverhältnis weiterhin offen:'; b='Wir setzen Ihnen hiermit eine letzte Frist zur Zahlung des offenen Betrags von '+eur(sum)+' bis zum '+F+' auf folgendes Konto:'; }
   let tail=(Z&&Z.sum>0?'Die Verzugszinsen betragen '+(Z.auf)+' Prozentpunkte über dem jeweiligen Basiszinssatz (§ 288 BGB) und sind für jeden offenen Betrag ab Eintritt des Verzugs bis zum '+dmy(Z.bis)+' berechnet. Für die Zeit danach behalten wir uns weitere Zinsen vor.\n\n':'')+raten;
   if(kau){ a=a.replace('folgende Beträge aus Ihrem Mietverhältnis','folgende Beträge der vereinbarten Mietkaution'); if(st===STUFEN[0]) a='bei der Durchsicht Ihres Mieterkontos ist uns aufgefallen, dass die vereinbarte Mietkaution noch nicht vollständig bei uns eingegangen ist:'; }
-  if(st===STUFEN[2]) tail+=kau?'\n\nWir weisen darauf hin, dass ein Rückstand mit der Mietkaution in Höhe von zwei Nettokaltmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann (§ 569 Abs. 2a BGB). Weitere Schritte behalten wir uns ausdrücklich vor.':'\n\nWir weisen darauf hin, dass ein Zahlungsrückstand in Höhe von zwei Monatsmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann. Weitere Schritte behalten wir uns ausdrücklich vor.';
+  if(bkaM){ const bj=(String((posten.find(p0=>/^bka:/.test(p0.id||''))||{}).t||'').match(/20\d\d/)||[''])[0]; a=a.replace(/folgende Beträge aus Ihrem Mietverhältnis/,'folgende Beträge aus Ihrer Betriebskostenabrechnung'+(bj?' '+bj:'')); if(st===STUFEN[0]) a='bei der Durchsicht Ihres Mieterkontos ist uns aufgefallen, dass die Nachzahlung aus Ihrer Betriebskostenabrechnung'+(bj?' '+bj:'')+' noch nicht bei uns eingegangen ist:'; }
+  if(st===STUFEN[2]&&!bkaM) tail+=kau?'\n\nWir weisen darauf hin, dass ein Rückstand mit der Mietkaution in Höhe von zwei Nettokaltmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann (§ 569 Abs. 2a BGB). Weitere Schritte behalten wir uns ausdrücklich vor.':'\n\nWir weisen darauf hin, dass ein Zahlungsrückstand in Höhe von zwei Monatsmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann. Weitere Schritte behalten wir uns ausdrücklich vor.';
   if(st===STUFEN[3]) tail+='\n\nSollte der Betrag nicht fristgerecht bei uns eingehen, sehen wir uns gezwungen, ohne weitere Ankündigung rechtliche Schritte einzuleiten, insbesondere die Kündigung des Mietverhältnisses und die gerichtliche Geltendmachung unserer Forderung. Die dadurch entstehenden Kosten gehen zu Ihren Lasten.';
-  return {nr,st,inh,name,anschrift:[adr[0]+(x.mk.einheit&&!/efh/i.test(x.mk.einheit)?', '+uName(x.mk.einheit):''),adr[1]].filter(Boolean),betreff:st+' · '+x.mk.obj+' '+uName(x.mk.einheit)+(kau?' · offene Mietkaution':' · offene Mietforderungen'),kopf,a,posten,sum,b,konto,tail,gl,gruss:'Mit freundlichen Grüßen\n'+inh,geb,zins:Z&&Z.sum>0?Z:null,bka,anlage:bka.length?'Anlage: Kopie der Betriebskostenabrechnung'+(bka.length>1?'en':''):''}; }
+  return {nr,st,inh,name,anschrift:[adr[0]+(x.mk.einheit&&!/efh/i.test(x.mk.einheit)?', '+uName(x.mk.einheit):''),adr[1]].filter(Boolean),betreff:st+' · '+x.mk.obj+' '+uName(x.mk.einheit)+(kau?' · offene Mietkaution':bkaM?' · Nachzahlung Betriebskostenabrechnung':' · offene Mietforderungen'),kopf,a,posten,sum,b,konto,tail,gl,gruss:'Mit freundlichen Grüßen\n'+inh,geb,zins:Z&&Z.sum>0?Z:null,bka,anlage:bka.length?'Anlage: Kopie der Betriebskostenabrechnung'+(bka.length>1?'en':''):''}; }
 /* Briefkopf nach DIN 5008 Form B (Fensterumschlag DL/C6-5): Briefkopf oben, Rücksendezeile und Vermerk ab 45 mm, Anschrift ab 63 mm bis 90 mm, Faltmarken bei 105 mm und 210 mm, Lochmarke bei 148,5 mm */
 function dinBrief(doc,inh,vermerk,mailAn,zeilen){ const L=25,R=185;
   doc.setDrawColor(150); doc.setLineWidth(0.2); doc.line(4,105,8,105); doc.line(4,210,8,210); doc.line(4,148.5,10,148.5); doc.setDrawColor(0);
@@ -1041,7 +1054,7 @@ async function mitBkaAnlage(B,doc){ B.anlFehlt=[]; if(!B.bka||!B.bka.length) ret
   catch(e){ B.anlFehlt.push(e.message||String(e)); return doc.output('blob'); } }
 /* Mahnlauf eines Tages zurücknehmen: PDFs, Ablage in der Mieterakte, Mahnregister und Mahnlauf (mit Gebühren und Zinsen) entfernen */
 /* Dateiname nach Schema: Objekt_WE_NACHNAME Vorname_Datum_Stufe_Miete|Kaution_Betrag€ */
-const mahnDatei=(mk,datum,stufe,art,betrag)=>odSafe(aktenName(mk)+'_'+datum+'_'+stufe+'_'+(art==='kaution'?'Kaution':'Miete')+'_'+fnum.format(betrag||0)+'€')+'.pdf';
+const mahnDatei=(mk,datum,stufe,art,betrag)=>odSafe(aktenName(mk)+'_'+datum+'_'+stufe+'_'+(art==='kaution'?'Kaution':art==='bka'?'BKA':'Miete')+'_'+fnum.format(betrag||0)+'€')+'.pdf';
 /* frühere Ablage im OS (Mahnungen vor der Umstellung auf OneDrive) */
 const mahnAkte=(mk,datum,p)=>docBase(mk)+'/'+enc('03 Miete & Zahlungen/Mahnungen')+'/'+enc(aktenName(mk)+'_'+datum+'_'+p.stufe+' '+p.nr+'.pdf').replace(/\//g,'_');
 /* Mahnung per Mail an den Mieter senden: PDF aus der Mieterakte als Anhang, Mail im Mieterkonto hinterlegt */
@@ -1104,20 +1117,20 @@ async function mahnlaufStarten(){ const sb=window.osSupabase; if(!sb||!db||!canW
   for(let i=0;i<L.length;i++){ const x=L[i], st=MR.stufe[x.mk.pid]||STUFEN[0]; MR.busy='Erstelle '+(i+1)+' von '+L.length+' …'; render();
     nummer++; const nr='MA-'+String(nummer).padStart(4,'0'); const B=mahnBrief(x,st,nr); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?mieterMails(x.mk).join(', '):''; MRPDF.push(B);
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBrief(doc,B); const blob=await mitBkaAnlage(B,doc); B.pdf=blob; if(B.anlFehlt.length) done.fehler.push(nr+': BK-Abrechnung nicht angehängt ('+B.anlFehlt.join('; ')+')');
-    const fn=mahnDatei(x.mk,MR.datum,st,mrKaution()?'kaution':'miete',B.sum); let url=null;
+    const fn=mahnDatei(x.mk,MR.datum,st,mrArtKey(),B.sum); let url=null;
     const up=await sb.storage.from('mahnungen').upload(Date.now()+'_'+enc(fn).replace(/\//g,'_'),blob,{contentType:'application/pdf',upsert:true});
     if(up.error) done.fehler.push(nr+': PDF-Upload '+up.error.message); else url=sb.storage.from('mahnungen').getPublicUrl((up.data&&up.data.path)||'').data.publicUrl;
     /* in die Mieterakte: OneDrive-Mieterordner, sonst Ablage im OS */
     let akte=null; try{ const ab=await akteAblegen(x.mk,'03 Miete & Zahlungen/Mahnungen',fn,blob,'application/pdf'); akte=ab.od?{od:{id:ab.od.id,name:ab.od.name||fn}}:{pfad:ab.pfad}; }catch(e){ done.fehler.push(nr+': Ablage in der Mieterakte '+(e.message||e)); }
-    const row={nummer,datum:MR.datum,empfaenger:B.name,anschrift:B.anschrift.join('\n'),objekt:x.mk.obj,we:uName(x.mk.einheit),betrag:B.sum,mahnstufe:st,ausstand_art:mrKaution()?'Kaution':'Miete',eigentum_status:'Eigentümer',ampel:{gruen:'grün',gelb:'gelb',rot:'rot'}[ampel(x)]||'gelb',in_zv:!!(ed(x.mk).raten||[]).length,betreff:B.betreff,text:briefText(B),frist:MR.frist,status:'Erstellt',pdf_url:url,pdf_name:fn};
+    const row={nummer,datum:MR.datum,empfaenger:B.name,anschrift:B.anschrift.join('\n'),objekt:x.mk.obj,we:uName(x.mk.einheit),betrag:B.sum,mahnstufe:st,ausstand_art:mrKaution()?'Kaution':mrBka()?'Betriebskosten':'Miete',eigentum_status:'Eigentümer',ampel:{gruen:'grün',gelb:'gelb',rot:'rot'}[ampel(x)]||'gelb',in_zv:!!(ed(x.mk).raten||[]).length,betreff:B.betreff,text:briefText(B),frist:MR.frist,status:'Erstellt',pdf_url:url,pdf_name:fn};
     const res=await sb.from('mahn_register').insert(row).select(); let regId=null;
     if(res.error) done.fehler.push(nr+': Register '+res.error.message); else { regId=res.data&&res.data[0]&&res.data[0].id; if(regId) await sb.from('mahn_historie').insert({register_id:regId,typ:'Erstellt',notiz:'Sammelmahnung '+nr+' vom '+dmy(MR.datum)+' ('+eur(B.sum)+')',mahnstufe:st}); }
-    lauf.posten[nr]={pid:x.mk.pid,art:mrKaution()?'kaution':'miete',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand};
+    lauf.posten[nr]={pid:x.mk.pid,art:mrArtKey(),bka:mrBka()?MR.bkaId:'',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand};
     done.list.push({nr,obj:x.mk.obj,einheit:x.mk.einheit,name:B.name,stufe:st,betrag:B.sum,url}); }
   MAHN=Object.assign({},MAHN,{[MR.datum]:lauf}); calc=null;
   await queue('mahnlaeufe/'+MR.datum,()=>db.doc('mahnlaeufe/'+MR.datum).set(lauf));
   MR.busy=false; MR.done=done; loadRegM(); render(); toast(done.list.length+' Mahnungen erstellt.'); }
-async function sammelPdf(){ if(!MRPDF.length||!window.jspdf) return; const fn='WT_'+MR.datum+'_Sammelmahnung '+(mrKaution()?'Kautionen':'Mieten')+'.pdf';
+async function sammelPdf(){ if(!MRPDF.length||!window.jspdf) return; const fn='WT_'+MR.datum+'_Sammelmahnung '+(mrKaution()?'Kautionen':mrBka()?'BKA':'Mieten')+'.pdf';
   if(!MRPDF.some(B=>B.pdf&&B.bka&&B.bka.length)){ const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); MRPDF.forEach((B,i)=>{ if(i) doc.addPage(); drawBrief(doc,B); }); doc.save(fn); return; }
   try{ await pdfLibLaden(); const out=await PDFLib.PDFDocument.create();
     for(const B of MRPDF){ let bytes; if(B.pdf) bytes=new Uint8Array(await B.pdf.arrayBuffer()); else { const d0=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBrief(d0,B); bytes=d0.output('arraybuffer'); }
