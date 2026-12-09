@@ -807,8 +807,11 @@ function monBox(all){ const L=all.filter(x=>x.aktiv).map(x=>({x,m:monOffen(x)}))
 function mahnBox(){ const lt=laufTermin(), ll=letzterLauf(), faellig=!ll||ll<lt;
   return '<button class="kpi kbtn'+(faellig?' kueber':'')+'" data-mahnopen="1"><div class="l">Sammelmahnung</div><div class="v">'+esc(dmy(faellig?lt:naechsterTermin()))+'</div></button>'; }
 /* Versandart der Mahnung: E-Mail, Post, Einwurf-Einschreiben, Bote */
-const MVERSAND=['E-Mail','Post','Einwurf-Einschreiben','Bote / Briefkasten'];
-const mrVersand=x=>MR.vs[x.mk.pid]||(mieterMails(x.mk).length?'E-Mail':'Post');
+const MVERSAND=['E-Mail','Post','Einwurf-Einschreiben','Bote / in den Briefkasten eingeworfen'];
+/* Versand vorbelegen: bei BKA-Mahnungen so, wie die Abrechnung zugestellt wurde, sonst E-Mail (wenn hinterlegt) oder Post */
+function bkaVersandArt(){ const mv=(BKA.mvs||{})[String(MR.bkaId||'').split(':')[2]]||{}, a=String((mv.zustellung||{}).art||'');
+  return /mail/i.test(a)?'E-Mail':/einschreiben/i.test(a)?'Einwurf-Einschreiben':/briefkasten|bote/i.test(a)?MVERSAND[3]:/post/i.test(a)?'Post':''; }
+const mrVersand=x=>MR.vs[x.mk.pid]||(mrBka()&&bkaVersandArt())||(mieterMails(x.mk).length?'E-Mail':'Post');
 const mVermerk=v=>v==='E-Mail'?'Per E-Mail':v==='Einwurf-Einschreiben'?'Einwurf-Einschreiben':/bote/i.test(v||'')?'Durch Boten':'';
 /* ---------- Betriebskostenabrechnungen: Übersicht Nachzahlungen und Guthaben ---------- */
 var bkaOpen=false, BKA={jahr:'',obj:'',st:'',q:'',abr:null,mvs:null,busy:false,sk:'',sab:false};
@@ -987,7 +990,7 @@ function renderMahn(){ const L=mahnListe(); const q=norm(MR.q);
   for(const x of L){ const pid=x.mk.pid, v=mahnVorschlag(x), on=!!MR.sel[pid]; if(q&&!norm(ed(x.mk).mieter+' '+x.mk.obj+' '+x.mk.einheit).includes(q)) continue;
     const st=MR.stufe[pid]||v.st, geb=st===STUFEN[0]?0:MAHNGEB, Z=(st===STUFEN[0]||mrKaution())?null:zinsBerechnung(x,MR.datum), zs=Z?Z.sum:0; if(on){ n++; sum+=mrUeber(x)+geb+zs; }
     h+='<tr class="'+(on?'':'mut')+'"><td><input type="checkbox" data-mrsel="'+esc(pid)+'"'+(on?' checked':'')+'></td><td><b>'+esc(x.mk.obj)+'</b></td><td>'+esc(uName(x.mk.einheit))+'</td><td class="wrapc">'+esc(ed(x.mk).mieter||'')+'</td><td class="sub">'+esc(String(ed(x.mk).zahler||x.zahlerAuto||'').replace(/ \(.*\)$/,''))+'</td><td class="n neg"><b>'+eur(mrUeber(x))+'</b></td><td>'+esc(dmy(v.aelt))+'</td><td class="sub">'+(v.lm?esc(v.lm.stufe+' · '+dmy(v.lm.d))+(v.lm.b?'<div>'+eur(v.lm.b)+'</div>':''):'–')+'</td>'
-      +'<td><select data-mrst="'+esc(pid)+'">'+STUFEN.map(s=>'<option'+(s===st?' selected':'')+'>'+s+'</option>').join('')+'</select></td><td><input list="dl-mvs" data-mrvs="'+esc(pid)+'" value="'+esc(mrVersand(x))+'" style="width:170px"></td><td class="n" title="'+esc(Z?Z.det.map(d=>d.t+': '+eur(d.b)+' × '+d.tage+' Tage = '+eur(d.z)).join('\n'):'')+'">'+(geb?eur(zs)+' + '+eur(geb):'–')+'</td><td class="sub">'+esc(v.grund)+'</td></tr>'; }
+      +'<td><select data-mrst="'+esc(pid)+'">'+STUFEN.map(s=>'<option'+(s===st?' selected':'')+'>'+s+'</option>').join('')+'</select></td><td><input list="dl-mvs" class="mfsel" data-mrvs="'+esc(pid)+'" value="'+esc(mrVersand(x))+'" style="width:170px"></td><td class="n" title="'+esc(Z?Z.det.map(d=>d.t+': '+eur(d.b)+' × '+d.tage+' Tage = '+eur(d.z)).join('\n'):'')+'">'+(geb?eur(zs)+' + '+eur(geb):'–')+'</td><td class="sub">'+esc(v.grund)+'</td></tr>'; }
   h+='<datalist id="dl-mvs">'+MVERSAND.map(v=>'<option value="'+esc(v)+'">').join('')+'</datalist>';
   if(!L.length) h+='<tr><td colspan="12" class="empty">'+(mrKaution()?'Keine offenen Kautionen.':'Keine überfälligen Mieten – kein Mahnlauf nötig.')+'</td></tr>';
   h+='</tbody></table></div><div class="acts" style="margin-top:10px"><button class="primary" data-mrgo="1"'+(n&&!MR.busy?'':' disabled')+'>'+(MR.busy?esc(MR.busy):n+' Mahnung'+(n===1?'':'en')+' erstellen ('+eur(sum)+')')+'</button><span class="sub">'+(mrKaution()?'Ab der 1. Mahnung ist die Mahngebühr im Betrag enthalten und wird als Sollstellung gebucht.':'Ab der 1. Mahnung sind Mahngebühr und Verzugszinsen im Betrag enthalten und werden als Sollstellung gebucht.')+'</span></div>';
