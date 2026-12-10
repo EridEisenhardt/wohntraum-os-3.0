@@ -85,13 +85,14 @@ let OPEN={};
 function toggle(k){OPEN[k]=!OPEN[k];const c=document.querySelector('[data-k="'+CSS.escape(k)+'"]');if(c)c.classList.toggle('open',OPEN[k]);}
 
 async function load(){
-  const [no,mv,fi,wz,fk,ap]=await Promise.all([
+  const [no,mv,fi,wz,fk,ap,mf]=await Promise.all([
     sb.from('nahaus_objekte').select('id,kuerzel,eigentuemer,einheiten_gesamt,verkaufsdatum,archiviert,geloescht').eq('geloescht',false),
     sb.from('nahaus_mietverhaeltnisse').select('property_id,kaltmiete,is_current'),
     sb.from('fc_finanzierungen').select('objekt,richtung,zinssatz,zinszahlung,tilgung,rate,rate_intervall,restschuld,betrag,konzernintern,aktiv'),
     sb.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv'),
     sb.from('firmenkonten').select('gesellschaft'),
-    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten')
+    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
+    sb.from('monatswechsel_fixkosten').select('quell_objekt,betrag,aktiv').eq('aktiv',true)
   ]);
   const zah=(wz.error?[]:wz.data||[]).filter(z=>z.aktiv!==false);
   const firmen=(fk.error?[]:fk.data||[]).map(f=>f.gesellschaft).filter(Boolean);
@@ -111,16 +112,20 @@ async function load(){
     kennung:o.kuerzel, eigentuemer:o.eigentuemer||'(ohne Gesellschaft)',
     status:o.verkaufsdatum?'verkauft':'',
     wohn_einheiten:Number(o.einheiten_gesamt)||0,
-    _miete:(mietByProp[o.id]||0)*12, _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _pos:[]
+    _miete:(mietByProp[o.id]||0)*12, _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _ausgaben:0, _pos:[]
   }));
   // Objekte, die nur im Portfolio stehen (nicht in Nahaus), als Fallback ergänzen (z. B. V11, K10)
   const haveKz=new Set(objs.map(o=>norm(o.kennung)));
   (ap.error?[]:ap.data||[]).forEach(p=>{ if(!p.kennung||haveKz.has(norm(p.kennung)))return;
     objs.push({kennung:p.kennung, eigentuemer:p.eigentuemer||'(ohne Gesellschaft)', status:p.status||'',
-      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:Number(p.kaltmiete_ist)||0, _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _pos:[]}); });
+      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:Number(p.kaltmiete_ist)||0, _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _ausgaben:0, _pos:[]}); });
 
   // Objektkürzel-Menge
   const objByCode={}; objs.forEach(o=>{ objByCode[norm(o.kennung)]=o; });
+
+  // Ausgaben je Objekt aus Monatswechsel-Fixkosten (Gesamtbetrag inkl. Bankrate) × 12
+  const fixByObj={}; (mf.error?[]:mf.data||[]).forEach(f=>{ const k=norm(f.quell_objekt); if(!k||!objByCode[k])return; fixByObj[k]=(fixByObj[k]||0)+(Number(f.betrag)||0); });
+  objs.forEach(o=>{ const mon=fixByObj[norm(o.kennung)]||0; o._ausgaben=mon*12; o._fixLueckig=(o._ausgaben < (Number(o._bank)||0)) || (o._ausgaben>0 && o._ausgaben<1200) || o._ausgaben===0; });
 
   // Firmen-Registry: name → {display, objs:[], firmakosten}
   const REG={};
@@ -138,7 +143,7 @@ async function load(){
     if(!a) return;
     const oc=norm(z.objekt);
     const o=objByCode[oc];
-    if(o){ o._betrieb+=a; o._pos.push({z:z.zweck||z.objekt,a}); }
+    if(o){ /* Objektkosten kommen jetzt aus Monatswechsel-Fixkosten – hier nicht doppelt zählen */ }
     else {
       // Firmenebene: nach gesellschaft, sonst nach objekt-Label
       const r=reg(z.gesellschaft||z.objekt||'(ohne Gesellschaft)');
@@ -152,11 +157,11 @@ async function load(){
   // Back-Office-Umlage (Deckungsbeitrag) je Objekt = Ø je Einheit/Monat × 12 × Wohnungen
   const avgJe=await renderDeckungsbeitrag();
   const dbPa=(Number(avgJe)||0)*12;
-  objs.forEach(o=>{ o._umlage=dbPa*(Number(o.wohn_einheiten)||0); o._gesName=o.eigentuemer||''; o._cf=o._miete-o._betrieb-o._bank-(o._umlage||0); });
+  objs.forEach(o=>{ o._umlage=dbPa*(Number(o.wohn_einheiten)||0); o._gesName=o.eigentuemer||''; o._cf=o._miete-o._ausgaben-(o._umlage||0); });
 
   // Ebene-II Kennzahlen
   const rows=Object.values(REG).map(r=>{
-    r.objektCF=r.objs.reduce((s,o)=>s+(o._miete-o._betrieb-o._bank-(o._umlage||0)),0);
+    r.objektCF=r.objs.reduce((s,o)=>s+(o._miete-o._ausgaben-(o._umlage||0)),0);
     r.cf=r.objektCF-r.firmakosten;
     r.miete=r.objs.reduce((s,o)=>s+o._miete,0);
     r.betrieb=r.objs.reduce((s,o)=>s+o._betrieb,0);
@@ -169,9 +174,9 @@ async function load(){
   renderOverview(rows);
   renderCards(rows);
   $('note').innerHTML='<b>Datenquellen &amp; Annahmen:</b> Miete = <b>Kaltmiete p.a. aus den aktuellen Mietverträgen</b> (Nahaus-Mietverhältnisse, nur laufende Verträge, nicht warm). '
-    +'Betriebs-/Nebenkosten je Objekt = aktive <b>wiederkehrende Zahlungen</b> (auf p.a. hochgerechnet nach Turnus), verknüpft über das Objektkürzel. '
-    +'Bankrate = <b>Kapitaldienst p.a.</b> (Zins + Tilgung) aus den <b>Finanzierungen</b> (fc_finanzierungen, ohne konzerninterne Darlehen). '
-    +'Objekte, Eigentümer &amp; Einheitenzahl aus den <b>Nahaus-Objektdaten</b>. '
+    +'Ausgaben je Objekt = <b>Monatswechsel-Fixkosten</b> (aktiver Gesamtbetrag je Objekt × 12) — darin ist die <b>Bankrate bereits enthalten</b>, daher keine separate Darlehenszeile. '
+    +'Objekte mit auffällig niedrigem/fehlendem Monatswechsel-Betrag sind mit „⚠ Fixkosten unvollständig" markiert (Cashflow dort zu positiv). '
+    +'Objekte, Eigentümer &amp; Einheitenzahl aus den <b>Nahaus-Objektdaten</b> (nicht vorhandene wie V11/K10 als Portfolio-Fallback). Firmenkosten je Gesellschaft weiter aus wiederkehrenden Zahlungen. '
     +'Firmenkosten (Allgemeinkosten / Umlage Hausverwaltung / Back-Office) liegen auf <b>Gesellschaftsebene</b> (wiederkehrende Zahlungen ohne Objektbezug) und werden vom Gesellschafts-Cashflow abgezogen. '
     +'Gesellschafts-Cashflow = Σ Objekt-Cashflows − Firmenkosten. Personalkosten-Matrix und Gruppen-Fixkosten sind in dieser Version noch nicht enthalten.';
 }
@@ -227,7 +232,7 @@ function renderUeber(rows){
   alle.sort((a,b)=>(b._cf||0)-(a._cf||0)); // bestes Ergebnis links
   h+='<div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:#6b7280;font-weight:700;margin:0 0 7px">Ebene III · Immobilien</div>'
     +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px">'
-    +alle.map(o=>{const cf=o._miete-o._betrieb-o._bank-(o._umlage||0);return '<div style="background:var(--card,#fff);border:1px solid #e6e8ec;border-radius:10px;padding:10px 10px;text-align:center">'
+    +alle.map(o=>{const cf=o._miete-o._ausgaben-(o._umlage||0);return '<div style="background:var(--card,#fff);border:1px solid #e6e8ec;border-radius:10px;padding:10px 10px;text-align:center">'
       +'<div style="font-size:24px;line-height:1">🏠</div>'
       +'<div style="font-size:12px;font-weight:700;margin-top:3px">'+esc(o.kennung)+(/verkauft/i.test(o.status||'')?' <span style="color:#c0392b">↘</span>':'')+'</div>'
       +'<div style="font-size:14px;font-weight:800;color:'+col(cf)+';margin-top:2px">'+eur(cf)+'</div></div>';}).join('')+'</div>';
@@ -247,12 +252,12 @@ function renderOverview(rows){
 
 function objBlock(o){
   const uml=o._umlage||0;
-  const cf=o._miete-o._betrieb-o._bank-uml;
+  const cf=o._miete-o._ausgaben-uml;
   const we=Number(o.wohn_einheiten)||0;
-  return '<div class="objrow"><div class="ot"><span>🏠 '+esc(o.kennung)+(o._gesName?' <span style="font-weight:400;color:#9aa1ab;font-size:11px">· '+esc(o._gesName)+'</span>':'')+(/verkauft/i.test(o.status||'')?' <span class="pill" style="background:#fdecec;color:#c0392b">verkauft</span>':'')+'</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>'
+  const lueck=o._fixLueckig?' <span class="pill" style="background:#fff4d6;color:#946200" title="Monatswechsel-Fixkosten für dieses Objekt unvollständig gepflegt – Cashflow zu positiv">⚠ Fixkosten unvollständig</span>':'';
+  return '<div class="objrow"><div class="ot"><span>🏠 '+esc(o.kennung)+(o._gesName?' <span style="font-weight:400;color:#9aa1ab;font-size:11px">· '+esc(o._gesName)+'</span>':'')+(/verkauft/i.test(o.status||'')?' <span class="pill" style="background:#fdecec;color:#c0392b">verkauft</span>':'')+lueck+'</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>'
     +'<div class="line"><span>+ Miete (kalt) p.a.</span><span class="v">'+eur(o._miete)+'</span></div>'
-    +'<div class="line"><span>− Betriebs-/Nebenkosten p.a.</span><span class="v">'+(o._betrieb?('−'+eur(o._betrieb)):'0 €')+'</span></div>'
-    +'<div class="line"><span>− Bankrate p.a. (Zins + Tilgung)</span><span class="v">'+(o._bank?('−'+eur(o._bank)):'0 €')+'</span></div>'
+    +'<div class="line"><span>− Fixkosten p.a. (Monatswechsel, inkl. Bankrate)</span><span class="v">'+(o._ausgaben?('−'+eur(o._ausgaben)):'0 €')+'</span></div>'
     +'<div class="line"><span>− Deckungsbeitrag / Back-Office p.a.'+(we?' ('+we+' Whg.)':'')+'</span><span class="v">'+(uml?('−'+eur(uml)):'0 €')+'</span></div>'
     +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div></div>';
 }
