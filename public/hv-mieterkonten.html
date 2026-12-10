@@ -773,7 +773,7 @@ const mrKaution=()=>MR.art==='kaution';
 /* im OS geänderte Zuordnung einer Nahaus-Zahlung: {id,b}, nur eine ID, oder Liste [{id,b},…] für eine Zahlung auf mehrere Sollstellungen */
 function nhZuL(mk,p){ const z=(ed(mk).nhZu||{})[p.id]; if(!z) return null; const L=Array.isArray(z)?z:[typeof z==='string'?{id:z}:z]; return L.map(a=>({id:a.id,b:a.b!=null?a.b:p.b})); }
 /* Stichtag der Fälligkeit: liegt das Briefdatum vor dem letzten Kontoauszug (Mahnung nachträglich erstellt), zählen nur Posten bis 5 Tage vor dem Briefdatum */
-const mrFaell=()=>{ const f=MR.datum?addD(MR.datum,-5):''; return f&&f<calc.faell?f:calc.faell; };
+const mrFaell=()=>{ if(mrBka()) return MR.datum||today; /* BKA: mahnbar ab dem Zahlungsziel im Schreiben, ohne Karenz */ const f=MR.datum?addD(MR.datum,-5):''; return f&&f<calc.faell?f:calc.faell; };
 /* Mahnarten: Mieten (ohne BK-Abrechnungen), Kautionen, eine einzelne BK-Nachzahlung (Mahnung nur aus dem Board Betriebskostenabrechnung) */
 const mrBka=()=>MR.art==='bka';
 const mrArtKey=()=>mrKaution()?'kaution':mrBka()?'bka':'miete';
@@ -782,13 +782,13 @@ const mrMahnArt=m=>(m.art||'miete')===mrArtKey()&&(!mrBka()||m.bka===MR.bkaId);
 function bkaVon(id){ id=String(id||''); if(/^bka:/.test(id)) return id; const m=id.match(/^m[gz]:(.+)$/); if(!m) return '';
   for(const L of Object.values(MAHN)){ const p=(L.posten||{})[m[1]]; if(p) return p.art==='bka'?(p.bka||''):''; } return ''; }
 const mrPosten=x=>(mrKaution()?x.opK:mrBka()?(x.op||[]).filter(o=>bkaVon(o.id)===MR.bkaId):(x.op||[]).filter(o=>!bkaVon(o.id)))||[];
-const mrUeber=x=>mrKaution()?(x.ueberK||0):r2(mrPosten(x).filter(o=>o.d<=calc.faell).reduce((a,o)=>a+o.b,0));
+const mrUeber=x=>mrKaution()?(x.ueberK||0):r2(mrPosten(x).filter(o=>o.d<=(mrBka()?mrFaell():calc.faell)).reduce((a,o)=>a+o.b,0));
 function mahnVorschlag(x){ const art=mrArtKey(); const ue=mrPosten(x).filter(o=>o.d<=mrFaell()); const aelt=ue.length?ue[0].d:''; const lm=letzteMahnung(x,art); let st=STUFEN[0], grund='';
   /* höchste Mahnstufe seit dem ältesten überfälligen Posten bestimmt die nächste Stufe */
   const seit=alleMahnungen(x,art).filter(m=>aelt&&m.d>=aelt); if(seit.length){ const i=Math.max(0,...seit.map(m=>STUFEN.indexOf(m.stufe))); st=STUFEN[Math.min(STUFEN.length-1,i+1)]; }
   const fr=alleMahnungen(x,art).map(m=>m.frist||'').filter(f=>f&&f>=MR.datum).sort().pop()||'';
   const zv=(ed(x.mk).raten||[]).filter(id=>{ const z=ZV.find(q=>q.id===id); if(!z) return !mrBka(); if(/abgeschlossen|erledigt|storn/i.test(z.status||'')) return false; return mrBka()?z.bka_ref===MR.bkaId:!(z.art==='bka'&&z.bka_ref); }).length, ms=mahnsperre(x.mk), za=Number(ed(x.mk).zahltAm)||0;
-  if(ms) grund='Mahnsperre: '+(ms.grund||'ohne Grund'); else if(!mrBka()&&za&&Number(MR.datum.slice(8,10))<=za+2&&mrPosten(x).filter(o=>o.d<=mrFaell()&&o.d.slice(0,7)<MR.datum.slice(0,7)).length===0) grund=ed(x.mk).mahnHinweis||('zahlt am '+za+'. des Monats'); else if(mrUeber(x)<MR.min) grund='unter Mindestbetrag'; else if(fr) grund='Zahlungsfrist der letzten Mahnung läuft bis '+dmy(fr); else if(lm&&Date.parse(MR.datum)-Date.parse(lm.d)<10*864e5) grund='zuletzt gemahnt am '+dmy(lm.d); else if(zv) grund='Ratenzahlung hinterlegt';
+  if(ms&&!mrBka()) grund='Mahnsperre: '+(ms.grund||'ohne Grund'); else if(!mrBka()&&za&&Number(MR.datum.slice(8,10))<=za+2&&mrPosten(x).filter(o=>o.d<=mrFaell()&&o.d.slice(0,7)<MR.datum.slice(0,7)).length===0) grund=ed(x.mk).mahnHinweis||('zahlt am '+za+'. des Monats'); else if(mrUeber(x)<MR.min) grund='unter Mindestbetrag'; else if(fr) grund='Zahlungsfrist der letzten Mahnung läuft bis '+dmy(fr); else if(lm&&Date.parse(MR.datum)-Date.parse(lm.d)<10*864e5) grund='zuletzt gemahnt am '+dmy(lm.d); else if(zv) grund='Ratenzahlung hinterlegt';
   return {st,lm,grund,aelt}; }
 /* Mahnsperre: aktiv, solange kein Ende gesetzt oder das Ende nicht erreicht ist */
 function mahnsperre(mk){ const s=ed(mk).mahnsperre; if(!s||!s.aktiv) return null; if(s.bis&&s.bis<today) return null; return s; }
@@ -842,7 +842,7 @@ function bkaZeilen(){ const out=[]; if(!calc) calc=compute();
         else if((y.zv=bkaRaten(r.id))){ y.st='raten'; y.stx='offen · Ratenzahlung '+(y.zv.status==='beantragt'?'beantragt':'vereinbart')+(y.zv.rate?' ('+eur(y.zv.rate)+' monatlich'+(y.zv.start_datum?' ab '+dmy(y.zv.start_datum):'')+')':''); }
         else if(r.fut){ y.st='nicht faellig'; y.stx='noch nicht fällig'; }
         else if(lm&&lm.frist&&lm.frist>=today){ y.st='gemahnt'; y.stx=lm.stufe+' am '+dmy(lm.d)+', Frist '+dmy(lm.frist); }
-        else if(mahnsperre(mk)){ y.st='gesperrt'; y.stx='Mahnsperre'; }
+        /* die Mahnsperre gilt nur für Mietzahlungen, nicht für die Betriebskostenabrechnung */
         else { y.st='mahnbar'; y.stx=lm?'mahnbar (zuletzt '+lm.stufe+' am '+dmy(lm.d)+')':'fällig, mahnbar'; } }
       else { const a=man.ausgezahlt?null:bkaAuszahlung(mk,r,so.am); y.offen=0; y.bez=0;
         if(man.ausgezahlt){ y.st='ausgezahlt'; y.stx='ausgezahlt am '+dmy(man.ausgezahlt)+(man.von?' (eingetragen von '+man.von+')':''); }
