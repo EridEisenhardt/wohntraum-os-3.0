@@ -285,7 +285,11 @@ function ergebnis(){ const pv=D.a.zeitraum_von, pb=D.a.zeitraum_bis, T=tage(pv,p
     if(va&&x.aktuell&&x.tage>0){ x.vorBk=Math.ceil(x.bk*T/x.tage/12); x.vorHk=Math.ceil(x.hk*T/x.tage/12); } }
   return R; }
 /* Zahlungsziel für Nachzahlungen: festes Datum je Abrechnung (Vorschlag: heute + 30 Tage) */
-const zahlBis=()=>((EINST.zahlbis||{})[D&&D.a&&D.a.id])||new Date(Date.now()+30*864e5).toISOString().slice(0,10);
+/* Briefdatum je Abrechnung (leer = heute), z. B. wenn Schreiben schon gedruckt wurden und nachträglich abgelegt werden */
+const briefDatum=()=>((EINST.briefdatum||{})[D&&D.a&&D.a.id])||new Date().toISOString().slice(0,10);
+async function briefDatumSetzen(inp){ const t=inp.value.trim(); if(!t){ const bd=Object.assign({},EINST.briefdatum||{}); delete bd[D.a.id]; EINST.briefdatum=bd; await einstSpeichern(); toast('Briefdatum: heute.'); render(); return; } const v=datIso(t); if(!v){ toast('Bitte das Datum als TT.MM.JJJJ eingeben, z. B. 10.12.2026.'); inp.focus(); return; }
+  EINST.briefdatum=Object.assign({},EINST.briefdatum||{},{[D.a.id]:v}); await einstSpeichern(); toast('Briefdatum: '+dmy(v)+'.'); render(); }
+const zahlBis=()=>((EINST.zahlbis||{})[D&&D.a&&D.a.id])||new Date(new Date(briefDatum()+'T12:00:00').getTime()+30*864e5).toISOString().slice(0,10);
 async function zahlBisSetzen(inp){ const v=datIso(inp.value); if(!v){ toast('Bitte das Datum als TT.MM.JJJJ eingeben, z. B. 15.12.2026.'); inp.focus(); return; }
   EINST.zahlbis=Object.assign({},EINST.zahlbis||{},{[D.a.id]:v}); await einstSpeichern(); toast('Zahlungsziel: '+dmy(v)+'.'); render(); }
 const briefE=()=>Object.assign({bank:{},guthaben:'ueberweisen',unterschrift:''},EINST.brief||{});
@@ -435,6 +439,7 @@ function ergHtml(){ if(ABSD===null){ absLaden(); } if(KONTEN===null) kontenLaden
   h+='<div class="card"><b>Angaben für die Schreiben</b><div class="fg" style="margin-top:8px">'
     +'<label class="fl">Absender<input value="'+esc(A.name||gesVon())+'" disabled></label>'
     +'<label class="fl">Konto für Nachzahlungen<input list="dl-konten" data-wahl="1" value="'+esc(kontoObj()?kontoLabel(kontoObj()):'')+'" placeholder="Konto wählen" onchange="kontoSetzen(this)"><datalist id="dl-konten">'+(KONTEN||[]).filter(k=>k.ges===gesVon()&&k.obj!=='__aus').sort((a,b)=>(b.obj===D.o.kz)-(a.obj===D.o.kz)||a.name.localeCompare(b.name,'de')).map(k=>'<option value="'+esc(kontoLabel(k))+'">').join('')+'</datalist></label>'
+    +'<label class="fl">Briefdatum<input value="'+esc((EINST.briefdatum||{})[D.a.id]?dmy(briefDatum()):'')+'" placeholder="heute ('+esc(dmy(briefDatum()))+')" onchange="briefDatumSetzen(this)"></label>'
     +'<label class="fl">Nachzahlung zahlbar bis<input value="'+esc(dmy(zahlBis()))+'" placeholder="TT.MM.JJJJ" onchange="zahlBisSetzen(this)"></label>'
     +'<label class="fl">Guthaben<input list="dl-gut" data-wahl="1" value="'+(B.guthaben==='verrechnen'?'mit der nächsten Miete verrechnen':'überweisen')+'" onchange="briefSetzen(\'guthaben\',this.value)"><datalist id="dl-gut"><option value="überweisen"><option value="mit der nächsten Miete verrechnen"></datalist></label>'
     +'<label class="fl">Neue Vorauszahlung<input list="dl-vzab" data-wahl="1" value="'+esc(vzKeine()?'keine Anpassung':'ab '+dmyL(vzAb()))+'" placeholder="Datum oder keine Anpassung" onchange="vzAbSetzen(this.value)"><datalist id="dl-vzab"><option value="keine Anpassung"><option value="ab '+esc(dmyL(new Date(new Date().getFullYear(),new Date().getMonth()+2,1,12).toISOString().slice(0,10)))+'"></datalist></label>'
@@ -459,7 +464,7 @@ const odSafe=s=>String(s||'').replace(/[\/\\:*?"<>|]+/g,'-').replace(/\s+/g,' ')
 function dateiNameMv(m){ const e=D.ein.find(z=>z.id===m.einheit_id)||{}; const p=String(m.mieter||'').split(/,| und /)[0].trim().split(/\s+/); const nn=p.length>1?p[p.length-1].toUpperCase()+' '+p.slice(0,-1).join(' '):(p[0]||'').toUpperCase();
   return odSafe(D.o.kz+'_'+String(e.bezeichnung||'').replace(/\s+/g,'')+'_'+nn+'_'+new Date().toISOString().slice(0,10)+'_Betriebskostenabrechnung '+JAHR)+'.pdf'; }
 function schreibenPdf(x){ const m=x.m, e=D.ein.find(z=>z.id===m.einheit_id)||{}, o=D.o, B=briefE(), A=absenderVon(gesVon()), pv=D.a.zeitraum_von, pb=D.a.zeitraum_bis, T=tage(pv,pb);
-  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}), L=25, R=185; let y=20; const heute=new Date().toISOString().slice(0,10);
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}), L=25, R=185; let y=20; const heute=briefDatum();
   const need=n=>{ if(y+n>272){ doc.addPage(); y=25; } };
   doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.setTextColor(20); doc.text(A.name||'',R,y,{align:'right'});
   doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90); doc.text([A.strasse,A.ort].filter(Boolean).join(' · '),R,y+5,{align:'right'}); doc.text('E-Mail: '+(A.mail||'hausverwaltung@andersmacher.info'),R,y+9,{align:'right'});
