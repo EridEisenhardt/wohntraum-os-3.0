@@ -52,6 +52,10 @@ tr.tot td{font-weight:800;border-top:2px solid var(--text);background:var(--surf
 </div>
 <div class="wrap">
   <div class="sec">
+    <div class="sec-t"><span class="badge">Überblick</span> Ergebnis über 3 Ebenen</div>
+    <div id="ueber"></div>
+  </div>
+  <div class="sec">
     <div class="sec-t"><span class="badge">Deckungsbeitrag</span> Verwaltungskosten je Wohnung (Back-Office-Umlage)</div>
     <div id="db"></div>
   </div>
@@ -60,7 +64,7 @@ tr.tot td{font-weight:800;border-top:2px solid var(--text);background:var(--surf
     <div id="ov"></div>
   </div>
   <div class="sec">
-    <div class="sec-t"><span class="badge">Ebene II + III</span> Gesellschaften &amp; Immobilien (aufklappen)</div>
+    <div class="sec-t"><span class="badge">Ebene III</span> Immobilien · je Objekt (bestes Ergebnis links)</div>
     <div id="cards"></div>
   </div>
   <div class="note" id="note"></div>
@@ -82,7 +86,7 @@ function toggle(k){OPEN[k]=!OPEN[k];const c=document.querySelector('[data-k="'+C
 
 async function load(){
   const [ap,wz,fk]=await Promise.all([
-    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur'),
+    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
     sb.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv'),
     sb.from('firmenkonten').select('gesellschaft')
   ]);
@@ -126,17 +130,23 @@ async function load(){
   // Firmen ohne Objekte/Kosten aus firmenkonten ergänzen
   firmen.forEach(f=>reg(f));
 
+  // Back-Office-Umlage (Deckungsbeitrag) je Objekt = Ø je Einheit/Monat × 12 × Wohnungen
+  const avgJe=await renderDeckungsbeitrag();
+  const dbPa=(Number(avgJe)||0)*12;
+  objs.forEach(o=>{ o._umlage=dbPa*(Number(o.wohn_einheiten)||0); o._gesName=o.eigentuemer||''; o._cf=o._miete-o._betrieb-o._bank-(o._umlage||0); });
+
   // Ebene-II Kennzahlen
   const rows=Object.values(REG).map(r=>{
-    r.objektCF=r.objs.reduce((s,o)=>s+(o._miete-o._betrieb-o._bank),0);
+    r.objektCF=r.objs.reduce((s,o)=>s+(o._miete-o._betrieb-o._bank-(o._umlage||0)),0);
     r.cf=r.objektCF-r.firmakosten;
     r.miete=r.objs.reduce((s,o)=>s+o._miete,0);
     r.betrieb=r.objs.reduce((s,o)=>s+o._betrieb,0);
     r.bank=r.objs.reduce((s,o)=>s+o._bank,0);
+    r.umlage=r.objs.reduce((s,o)=>s+(o._umlage||0),0);
     return r;
   }).sort((a,b)=>b.cf-a.cf);
 
-  renderDeckungsbeitrag();
+  renderUeber(rows);
   renderOverview(rows);
   renderCards(rows);
   $('note').innerHTML='<b>Datenquellen &amp; Annahmen:</b> Miete = <b>Kaltmiete p.a.</b> aus Assetmanagement-Portfolio (nicht warm). '
@@ -173,7 +183,35 @@ async function renderDeckungsbeitrag(){
       ${MON.map((_,i)=>cell(i,r=>eur2(Number(r.kosten_je_einheit)))).join('')}
       <td class="r"><b>${eur2(avgJeEinheit)}</b></td><td class="r"><b>${eur2(avgJeEinheit*12)}</b></td></tr>
     </tbody></table></div>
-    <div class="note" style="margin-top:10px"><b>Deckungsbeitrag je Wohnung:</b> die Verwaltungskosten (Back-Office), die jede Einheit pro Monat trägt — Ø <b>${eur2(avgJeEinheit)}</b> (${abg.length} abgeschlossene Monate, ${einh} Einheiten, Garagen ausgenommen). Verwaltungskosten gesamt Jahr: ${eur(jahrGes)}. Quelle: Verwaltungskosten-Artefakt, gespeichert in gf_backoffice_umlage.</div>`;
+    <div class="note" style="margin-top:10px"><b>Deckungsbeitrag je Wohnung:</b> die Verwaltungskosten (Back-Office), die jede Einheit pro Monat trägt — Ø <b>${eur2(avgJeEinheit)}</b> (${abg.length} abgeschlossene Monate, ${einh} Einheiten, Garagen ausgenommen). Verwaltungskosten gesamt Jahr: ${eur(jahrGes)}. Jahreswert je Wohnung: <b>${eur2(avgJeEinheit*12)}</b> — wird unten je Objekt × Anzahl Wohnungen als „− Deckungsbeitrag / Back-Office" vom Cashflow abgezogen. Quelle: gf_backoffice_umlage.</div>`;
+  return avgJeEinheit;
+}
+function gesSym(name){const n=(name||'').toLowerCase(); if(/eric eisenhardt/.test(n)&&!/gmbh|immobilien/.test(n))return '👤'; if(/privat/.test(n))return '🏦'; if(/allgemein/.test(n))return '🧾'; return '🏢';}
+function renderUeber(rows){
+  const box=document.getElementById('ueber'); if(!box)return;
+  const col=v=>v<0?'#c0392b':'#1a7f37';
+  const akt=rows; // alle Gesellschaften zeigen (auch 0 €, z. B. Fly with Aly, E&A Wohninvest)
+  const ges=rows.reduce((s,r)=>s+r.cf,0);
+  let h='<div style="display:flex;justify-content:flex-start;margin:4px 0 16px">'
+    +'<div style="background:var(--card,#fff);border:2px solid #185fa5;border-radius:16px;padding:16px 30px;text-align:center;min-width:280px;box-shadow:0 2px 6px #0000000d">'
+    +'<div style="font-size:38px;line-height:1">🏛️</div>'
+    +'<div style="font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#6b7280;font-weight:700;margin-top:6px">Gruppe · Gesamt-Cashflow p.a.</div>'
+    +'<div style="font-size:28px;font-weight:800;color:'+col(ges)+';margin-top:2px">'+eur(ges)+'</div></div></div>';
+  h+='<div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:#6b7280;font-weight:700;margin:0 0 7px">Ebene II · Gesellschaften</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:10px;margin-bottom:16px">'
+    +akt.map(r=>'<div style="background:var(--card,#fff);border:1px solid #e6e8ec;border-radius:12px;padding:12px 14px">'
+      +'<div style="font-size:24px;line-height:1">'+gesSym(r.display)+'</div>'
+      +'<div style="font-size:12px;font-weight:600;margin-top:4px;line-height:1.25">'+esc(r.display)+(r.objs.length?' <span style="color:#9aa1ab;font-weight:400">· '+r.objs.length+' Obj.</span>':'')+'</div>'
+      +'<div style="font-size:18px;font-weight:800;color:'+col(r.cf)+';margin-top:3px">'+eur(r.cf)+' <span style="font-size:11px;color:#9aa1ab;font-weight:500">p.a.</span></div></div>').join('')+'</div>';
+  const alle=[]; rows.forEach(r=>r.objs.forEach(o=>alle.push(o)));
+  alle.sort((a,b)=>(b._cf||0)-(a._cf||0)); // bestes Ergebnis links
+  h+='<div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:#6b7280;font-weight:700;margin:0 0 7px">Ebene III · Immobilien</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px">'
+    +alle.map(o=>{const cf=o._miete-o._betrieb-o._bank-(o._umlage||0);return '<div style="background:var(--card,#fff);border:1px solid #e6e8ec;border-radius:10px;padding:10px 10px;text-align:center">'
+      +'<div style="font-size:24px;line-height:1">🏠</div>'
+      +'<div style="font-size:12px;font-weight:700;margin-top:3px">'+esc(o.kennung)+(/verkauft/i.test(o.status||'')?' <span style="color:#c0392b">↘</span>':'')+'</div>'
+      +'<div style="font-size:14px;font-weight:800;color:'+col(cf)+';margin-top:2px">'+eur(cf)+'</div></div>';}).join('')+'</div>';
+  box.innerHTML=h;
 }
 function renderOverview(rows){
   let tCF=0,tOb=0,tFk=0;
@@ -188,31 +226,23 @@ function renderOverview(rows){
 }
 
 function objBlock(o){
-  const cf=o._miete-o._betrieb-o._bank;
-  return '<div class="objrow"><div class="ot"><span>'+esc(o.kennung)+(/verkauft/i.test(o.status||'')?' <span class="pill" style="background:#fdecec;color:#c0392b">verkauft</span>':'')+'</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>'
+  const uml=o._umlage||0;
+  const cf=o._miete-o._betrieb-o._bank-uml;
+  const we=Number(o.wohn_einheiten)||0;
+  return '<div class="objrow"><div class="ot"><span>🏠 '+esc(o.kennung)+(o._gesName?' <span style="font-weight:400;color:#9aa1ab;font-size:11px">· '+esc(o._gesName)+'</span>':'')+(/verkauft/i.test(o.status||'')?' <span class="pill" style="background:#fdecec;color:#c0392b">verkauft</span>':'')+'</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>'
     +'<div class="line"><span>+ Miete (kalt) p.a.</span><span class="v">'+eur(o._miete)+'</span></div>'
     +'<div class="line"><span>− Betriebs-/Nebenkosten p.a.</span><span class="v">'+(o._betrieb?('−'+eur(o._betrieb)):'0 €')+'</span></div>'
     +'<div class="line"><span>− Bankrate p.a. (Zins + Tilgung)</span><span class="v">'+(o._bank?('−'+eur(o._bank)):'0 €')+'</span></div>'
+    +'<div class="line"><span>− Deckungsbeitrag / Back-Office p.a.'+(we?' ('+we+' Whg.)':'')+'</span><span class="v">'+(uml?('−'+eur(uml)):'0 €')+'</span></div>'
     +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div></div>';
 }
 
 function renderCards(rows){
-  $('cards').innerHTML=rows.map(r=>{
-    const open=!!OPEN[r.key];
-    let body='';
-    if(r.objs.length){
-      body+='<div style="padding:2px 6px 0"><div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin:4px 4px">Immobilien</div>'
-        +r.objs.slice().sort((a,b)=>(a.kennung||'').localeCompare(b.kennung||'')).map(objBlock).join('')+'</div>';
-    }
-    if(r.firmakosten){
-      const pos=r.firmaPos.slice().sort((a,b)=>b.a-a.a).slice(0,12).map(p=>'<div class="line"><span>− '+esc(p.z)+'</span><span class="v">−'+eur(p.a)+'</span></div>').join('');
-      body+='<div class="objrow"><div class="ot"><span>Firmenkosten (Allgemein / Umlage HV / Back-Office)</span><span class="neg">−'+eur(r.firmakosten)+'</span></div>'+pos+(r.firmaPos.length>12?'<div class="line" style="color:var(--muted)">… '+(r.firmaPos.length-12)+' weitere</div>':'')+'</div>';
-    }
-    if(!r.objs.length && !r.firmakosten) body='<div class="empty">Keine Immobilien und keine erfassten Kosten für diese Gesellschaft.</div>';
-    return '<div class="card'+(open?' open':'')+'" data-k="'+esc(r.key)+'">'
-      +'<div class="card-h" onclick="toggle(\''+r.key.replace(/'/g,"\\'")+'\')"><span class="chev">▶</span><span class="nm">'+esc(r.display)+(r.objs.length?' <span class="pill">'+r.objs.length+' Obj.</span>':'')+'</span><span class="cf '+cls(r.cf)+'">'+eur(r.cf)+' p.a.</span></div>'
-      +'<div class="card-b">'+body+'</div></div>';
-  }).join('');
+  const objs=[]; rows.forEach(r=>r.objs.forEach(o=>objs.push(o)));
+  objs.sort((a,b)=>(b._cf||0)-(a._cf||0)); // bestes Ergebnis links, schlechtestes rechts
+  if(!objs.length){$('cards').innerHTML='<div class="empty">Keine Immobilien erfasst.</div>';return;}
+  $('cards').innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px">'
+    +objs.map(objBlock).join('')+'</div>';
 }
 load();
 </script>
