@@ -45,6 +45,36 @@ tr.tot td{font-weight:800;border-top:2px solid var(--text);background:var(--surf
 .dbtab tr.r3 td{background:#f2effe;font-weight:600}
 /* WTR-OS-FULLWIDTH */
 .wrap,.main,.layout,main{max-width:none!important;margin-left:0!important;margin-right:0!important}
+.rep-btn{font-size:11.5px;font-weight:600;color:var(--accent);background:#eef3fb;border:1px solid #d6e4f7;border-radius:7px;padding:4px 9px;cursor:pointer}
+.rep-btn:hover{background:#e2edfb}
+.rep-ov{position:fixed;inset:0;background:#0006;display:none;z-index:1000;overflow:auto;padding:24px}
+.rep-ov.show{display:block}
+.rep-doc{background:#fff;max-width:900px;margin:0 auto;border-radius:12px;box-shadow:0 10px 40px #0004;padding:30px 34px}
+.rep-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid var(--text);padding-bottom:12px;margin-bottom:6px}
+.rep-top h2{font-size:20px}
+.rep-top .sub{font-size:12px;color:var(--muted);margin-top:3px}
+.rep-acts{display:flex;gap:8px}
+.rep-acts button{font-size:12px;font-weight:600;border-radius:8px;padding:7px 13px;cursor:pointer;border:1px solid var(--line);background:#fff}
+.rep-acts .pr{background:var(--accent);color:#fff;border-color:var(--accent)}
+.rep-sec{margin-top:20px}
+.rep-sec h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);margin-bottom:6px;border-left:3px solid var(--accent);padding-left:8px}
+.rep-t{width:100%;border-collapse:collapse;font-size:13px}
+.rep-t th,.rep-t td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right}
+.rep-t th:first-child,.rep-t td:first-child{text-align:left}
+.rep-t th{font-size:10px;text-transform:uppercase;color:var(--muted);background:var(--surf2)}
+.rep-t tr.sum td{font-weight:800;border-top:2px solid var(--text);background:var(--surf2)}
+.rep-t .q{font-size:11px;color:var(--muted)}
+.rep-fin td,.rep-fin th{white-space:nowrap}
+.rep-res{display:flex;justify-content:space-between;align-items:center;margin-top:18px;padding:14px 18px;border:2px solid var(--text);border-radius:10px;font-size:17px;font-weight:800}
+.rep-foot{font-size:10.5px;color:var(--muted);margin-top:20px;border-top:1px solid var(--line);padding-top:10px;line-height:1.5}
+.rep-warn{background:#fff6da;border:1px solid #f0d98a;color:#8a6400;border-radius:8px;padding:9px 12px;font-size:12px;margin-top:12px}
+@media print{
+  body *{visibility:hidden}
+  .rep-ov,.rep-ov *{visibility:visible}
+  .rep-ov{position:absolute;inset:auto;background:#fff;padding:0}
+  .rep-doc{box-shadow:none;max-width:none;margin:0;padding:0}
+  .rep-acts{display:none}
+}
 </style></head><body>
 <div class="hdr">
   <div class="hdr-title">💶 Cashflow-Übersicht</div>
@@ -69,6 +99,7 @@ tr.tot td{font-weight:800;border-top:2px solid var(--text);background:var(--surf
   </div>
   <div class="note" id="note"></div>
 </div>
+<div class="rep-ov" id="repOv" onclick="if(event.target===this)closeReport()"><div class="rep-doc" id="repDoc"></div></div>
 <script>
 const sb=window.supabase.createClient('https://jqzxctfqvcwbctpjksvg.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpxenhjdGZxdmN3YmN0cGprc3ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxMzA0MzIsImV4cCI6MjA5NzcwNjQzMn0.RKIbZxJdusKWWPjBJqlxZ8e1m8So02UslOg55YRsn3o');
 const $=id=>document.getElementById(id);
@@ -88,7 +119,7 @@ async function load(){
   const [no,mv,fi,wz,fk,ap,mf,mkm]=await Promise.all([
     sb.from('nahaus_objekte').select('id,kuerzel,eigentuemer,einheiten_gesamt,verkaufsdatum,archiviert,geloescht').eq('geloescht',false),
     sb.from('nahaus_mietverhaeltnisse').select('property_id,kaltmiete,is_current'),
-    sb.from('fc_finanzierungen').select('objekt,richtung,zinssatz,zinszahlung,tilgung,rate,rate_intervall,restschuld,betrag,konzernintern,aktiv'),
+    sb.from('fc_finanzierungen').select('objekt,richtung,zinssatz,zinszahlung,tilgung,rate,rate_intervall,restschuld,betrag,konzernintern,aktiv,geber,zinsbindung_bis,naechste_faelligkeit'),
     sb.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv'),
     sb.from('firmenkonten').select('gesellschaft'),
     sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
@@ -283,6 +314,98 @@ function objBlock(o){
     +'<div class="line"><span>− Deckungsbeitrag / Back-Office p.a.'+(we?' ('+we+' Whg.)':'')+'</span><span class="v">'+(uml?('−'+eur(uml)):'0 €')+'</span></div>'
     +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div>'
     +'<div style="margin-top:7px;text-align:right"><button class="rep-btn" onclick="openReport(\''+esc(norm(o.kennung))+'\')">📄 Detail-Report / Bank-Nachweis</button></div></div>';
+}
+
+// ---------- Detail-Report / Bank-Nachweis je Objekt ----------
+const eur2b=n=>(n==null||isNaN(n))?'—':Number(n).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const INTL={monatlich:'monatlich',zweimonatlich:'alle 2 Monate',vierteljaehrlich:'vierteljährlich',quartalsweise:'quartalsweise',halbjaehrlich:'halbjährlich','halbjährlich':'halbjährlich',jaehrlich:'jährlich','jährlich':'jährlich'};
+function finPa(f,FIV){ const z=(Number(f.zinssatz)||0)/100; if(f.tilgung==='Rate'&&Number(f.rate)>0) return Number(f.rate)*(12/(FIV[f.rate_intervall]||1)); if(f.zinszahlung==='laufend'&&z>0) return (Number(f.restschuld!=null?f.restschuld:f.betrag)||0)*z; return 0; }
+function closeReport(){ const o=$('repOv'); if(o)o.classList.remove('show'); }
+function openReport(code){
+  const R=window.REP; if(!R){alert('Daten noch nicht geladen.');return;}
+  const o=R.objByCode[code]; if(!o){alert('Objekt nicht gefunden.');return;}
+  const FIV=R.fiv||{};
+  const we=Number(o.wohn_einheiten)||0;
+  const miete=o._miete||0, neben=o._nebenko||0, ausg=o._ausgaben||0, uml=o._umlage||0, bankErg=o._bankErg||0;
+  const cf=miete-ausg-uml;
+  const mkm=R.mkmByCode[code];
+  // Einnahmen-Quelle
+  let mieteQ='';
+  if(o._mieteQuelle==='snapshot'&&mkm){ mieteQ='Mieterkonten-Snapshot · '+(Number(mkm.kaltmiete_monat)||0).toLocaleString('de-DE')+' €/Monat × 12 · '+(mkm.einheiten_vermietet||'?')+' vermietete Einheiten · Stand '+(mkm.stand||'—'); }
+  else if(o._mieteQuelle==='nahaus'){ mieteQ='Nahaus-Mietverträge (aktuell) · Summe Kaltmiete × 12 (kein Mieterkonten-Snapshot vorhanden)'; }
+  else { mieteQ='Portfolio Assetmanagement (kaltmiete_ist) · kein Mieterkonten-Snapshot vorhanden'; }
+  // Nahaus-Verträge als Beleg
+  const contracts=(R.contractsByCode[code]||[]);
+  // Finanzierungen (Bank-Nachweis)
+  const fins=(R.finByCode[code]||[]);
+  const bankSum=fins.reduce((s,f)=>s+finPa(f,FIV),0);
+  // Monatswechsel-Positionen
+  const mfs=(R.mfByCode[code]||[]);
+  const mwMon=mfs.reduce((s,f)=>s+(Number(f.betrag)||0),0);
+  const mwPa=mwMon*12;
+
+  let h='';
+  h+='<div class="rep-top"><div><h2>Objekt-Report · '+esc(o.kennung)+'</h2>'
+    +'<div class="sub">'+esc(o._gesName||'—')+' · '+we+' Wohneinheiten · Stand '+new Date().toLocaleDateString('de-DE')+'</div></div>'
+    +'<div class="rep-acts"><button class="pr" onclick="window.print()">🖨️ Drucken / PDF</button><button onclick="closeReport()">Schließen</button></div></div>';
+
+  // EINNAHMEN
+  h+='<div class="rep-sec"><h3>Einnahmen p.a.</h3><table class="rep-t">'
+    +'<thead><tr><th>Position</th><th>Betrag p.a.</th><th>Quelle</th></tr></thead><tbody>'
+    +'<tr><td>Kaltmiete</td><td class="pos">'+eur(miete)+'</td><td class="q">'+esc(mieteQ)+'</td></tr>'
+    +'<tr><td>Nebenkosten / Umlagen (BK/HK, Strom, WLAN …)</td><td>'+eur(neben)+'</td><td class="q">durchlaufend (umgelegt), nicht im Ergebnis'+(mkm?' · Warm−Kalt aus Snapshot':'')+'</td></tr>'
+    +'</tbody></table>';
+  if(contracts.length){
+    const cSum=contracts.reduce((s,m)=>s+(Number(m.kaltmiete)||0),0);
+    h+='<details style="margin-top:6px"><summary style="font-size:11.5px;color:var(--accent);cursor:pointer">Beleg: '+contracts.length+' aktive Mietverträge (Nahaus) · Σ '+eur2b(cSum)+'/Monat</summary>'
+      +'<table class="rep-t" style="margin-top:4px"><thead><tr><th>Vertrag</th><th>Kaltmiete/Monat</th></tr></thead><tbody>'
+      +contracts.map((m,i)=>'<tr><td>#'+(i+1)+'</td><td>'+eur2b(Number(m.kaltmiete)||0)+'</td></tr>').join('')
+      +'<tr class="sum"><td>Σ Kaltmiete/Monat</td><td>'+eur2b(cSum)+'</td></tr></tbody></table></details>';
+  }
+  h+='</div>';
+
+  // BANK-NACHWEIS
+  h+='<div class="rep-sec"><h3>Kapitaldienst / Bankrate (Nachweis)</h3>';
+  if(fins.length){
+    h+='<div style="overflow:auto"><table class="rep-t rep-fin"><thead><tr><th>Darlehensgeber</th><th>Darlehensbetrag</th><th>Restschuld</th><th>Zinssatz</th><th>Zinsbindung bis</th><th>Rate</th><th>Intervall</th><th>Kapitaldienst p.a.</th></tr></thead><tbody>'
+      +fins.map(f=>{const pa=finPa(f,FIV); const zb=f.zinsbindung_bis?new Date(f.zinsbindung_bis).toLocaleDateString('de-DE'):'—';
+        return '<tr><td>'+esc(f.geber||'—')+'</td>'
+        +'<td>'+eur(Number(f.betrag)||0)+'</td><td>'+eur(Number(f.restschuld)||0)+'</td>'
+        +'<td>'+((Number(f.zinssatz)||0).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:3}))+' %</td>'
+        +'<td class="q">'+zb+'</td>'
+        +'<td>'+(Number(f.rate)>0?eur2b(f.rate):'—')+'</td><td class="q">'+esc(INTL[f.rate_intervall]||f.rate_intervall||'—')+'</td>'
+        +'<td class="neg">'+eur(pa)+'</td></tr>';}).join('')
+      +'<tr class="sum"><td colspan="7">Σ Kapitaldienst p.a.</td><td>'+eur(bankSum)+'</td></tr></tbody></table></div>';
+  } else { h+='<div class="q" style="font-size:12px;color:var(--muted)">Keine aktive Finanzierung für dieses Objekt hinterlegt.</div>'; }
+  h+='</div>';
+
+  // AUSGABEN
+  h+='<div class="rep-sec"><h3>Ausgaben p.a.</h3><table class="rep-t">'
+    +'<thead><tr><th>Position</th><th>Betrag p.a.</th><th>Quelle</th></tr></thead><tbody>';
+  if(mfs.length){
+    mfs.forEach(f=>{ h+='<tr><td>'+esc(f.bezeichnung||f.empfaenger||'Monatswechsel')+(f.empfaenger&&f.bezeichnung?' · '+esc(f.empfaenger):'')+'</td>'
+      +'<td class="neg">'+eur((Number(f.betrag)||0)*12)+'</td>'
+      +'<td class="q">'+esc(f.zahlungsart||'—')+(f.quell_konto?' · '+esc(f.quell_konto):'')+(f.periode?' · '+esc(f.periode):'')+'</td></tr>'; });
+  } else {
+    h+='<tr><td>Monatswechsel-Fixkosten</td><td>0 €</td><td class="q">keine Positionen hinterlegt</td></tr>';
+  }
+  if(bankErg>0){ h+='<tr><td>Bankrate (ergänzt aus Finanzierungen)</td><td class="neg">'+eur(bankErg)+'</td><td class="q">im Monatswechsel nicht enthalten → ergänzt</td></tr>'; }
+  h+='<tr class="sum"><td>Σ Fixkosten (inkl. Bankrate)</td><td>'+eur(ausg)+'</td><td></td></tr>';
+  h+='<tr><td>Deckungsbeitrag / Back-Office'+(we?' ('+we+' Whg.)':'')+'</td><td class="neg">'+eur(uml)+'</td>'
+    +'<td class="q">Ø '+eur2b(R.avgJe)+' je Einheit/Monat × 12 × '+we+' Whg.</td></tr>';
+  h+='</tbody></table></div>';
+
+  // ERGEBNIS
+  h+='<div class="rep-res"><span>= Cashflow-Ergebnis p.a.</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>';
+  h+='<div class="q" style="font-size:12px;color:var(--muted);margin-top:8px;text-align:right">Kaltmiete '+eur(miete)+' − Fixkosten '+eur(ausg)+' − Back-Office '+eur(uml)+' = '+eur(cf)+'</div>';
+
+  if(o._fixLueckig){ h+='<div class="rep-warn">⚠ Die Monatswechsel-Betriebskosten dieses Objekts sind dünn/unvollständig gepflegt — die Betriebskosten (außer Bankrate) sind hier vermutlich zu niedrig, das Ergebnis dadurch zu positiv. Vor einer Bank-Vorlage bitte prüfen und ergänzen.</div>'; }
+
+  h+='<div class="rep-foot"><b>Datenquellen:</b> Kaltmiete & Nebenkosten = Mieterkonten-Snapshot (Fallback Nahaus/Portfolio). Kapitaldienst = fc_finanzierungen (Darlehen, Restschuld, Zinssatz, Rate). Fixkosten = monatswechsel_fixkosten (aktive Positionen × 12). Deckungsbeitrag = gf_backoffice_umlage (Ø je Einheit/Monat × Wohnungen). '
+    +'Nebenkosten/Umlagen sind durchlaufende Posten und nicht Teil des Cashflow-Ergebnisses. Erstellt am '+new Date().toLocaleString('de-DE')+' · Wohn(T)raum OS.</div>';
+
+  $('repDoc').innerHTML=h;
+  $('repOv').classList.add('show');
 }
 
 function renderCards(rows){
