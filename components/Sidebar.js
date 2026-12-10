@@ -271,17 +271,16 @@ export const NAV = [
   ] },
 ]
 
-// Rechte-Knoten aus der Navigation: jede Kategorie (Gruppe) + jede Unterkategorie (Eintrag) einzeln.
+// Rechte-Knoten aus der Navigation: genau die Kategorien im Bereich Verwalto (wie im Menü) mit ihren Unterkategorien.
+// Den Bereich Eric sieht nur der Admin, er ist deshalb nicht freigebbar.
 const NODE_ADMIN_ONLY = (mod) => mod === 'nutzer' || mod === 'mahnprozess' || mod === 'privat'
 export function permNodes() {
   const nodes = []
   NAV.forEach((n) => {
-    if (n.type === 'group') {
+    if (n.type === 'group' && String(n.key || '').startsWith('v-')) {
       const adminOnly = n.key === 'eric-privat'
       nodes.push({ key: 'cat:' + n.key, label: n.label, level: 0, adminOnly })
       ;(n.items || []).forEach((it) => nodes.push({ key: 'sub:' + it.href, label: it.label, level: 1, adminOnly, parent: 'cat:' + n.key }))
-    } else if (n.type === 'link' && n.mod) {
-      nodes.push({ key: 'lnk:' + n.href, label: n.label, level: 0, adminOnly: NODE_ADMIN_ONLY(n.mod) })
     }
   })
   return nodes
@@ -371,14 +370,14 @@ export default function Sidebar({ user, demo, onLogout, role, perms }) {
   const roleOwnsBereich = (n) => !!role && gbOf(n) === role
   const canSeeItem = (n, it) => {
     if (demo || isAdmin) return true
+    // Nur Admins sehen den Bereich Eric; alle anderen Rollen sehen nur freigegebene Verwalto-Kategorien
+    if (bereichOf(n) === 'eric') return false
     if (String(n.key || '').startsWith('v-')) {
-      // "offen"-Platzhalter nur zeigen, wenn keine Rechte-Einschränkung greift (nicht für eingeschränkte Rollen)
-      if (it.offen && !perms) return true
-      // Direkte Freigabe (z. B. aus der Nutzerverwaltung: sub:/hausverwaltung/stoerungen) hat Vorrang
+      if (!perms) return !!it.offen
+      // Freigabe der Unterkategorie hat Vorrang, sonst gilt die Freigabe der Kategorie
       const directKey = 'sub:' + it.href
       if (has(directKey)) return on(directKey)
-      const h = it.perm || it.href
-      return NAV.some((g) => g.type === 'group' && !String(g.key).startsWith('v-') && g.items.some((x) => x.href === h && canSeeItem(g, x)))
+      return on('cat:' + n.key)
     }
     if (n.key === 'eric-privat') return isAdmin
     if (roleOwnsBereich(n)) return true
@@ -387,8 +386,10 @@ export default function Sidebar({ user, demo, onLogout, role, perms }) {
     return has(key) ? on(key) : on(n.mod)
   }
   const canSee = (n) => {
+    if (!(demo || isAdmin) && bereichOf(n) === 'eric') return false
     if (n.type === 'group') {
       if (demo || isAdmin) return true
+      if (String(n.key || '').startsWith('v-')) return (n.items || []).some((it) => canSeeItem(n, it))
       if (n.key === 'eric-privat') return isAdmin
       if (roleOwnsBereich(n)) return true
       if (!perms) return true

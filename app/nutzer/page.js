@@ -75,20 +75,26 @@ export default function NutzerPage() {
     load()
   }
 
-  async function togglePerm(modul, level) {
-    if (!isAdmin || selRole === 'admin') return
-    const cur = permMap[modul] || { role: selRole, modul, sehen: false, lesen: false, schreiben: false, bearbeiten: false, loeschen: false }
-    const next = { ...cur, [level]: !cur[level] }
-    // Abhängigkeiten: höhere Rechte setzen Sehen/Lesen voraus
-    if (next[level]) {
+  // Rechte setzen: Abhängigkeiten (höhere Rechte setzen Sehen/Lesen voraus); bei einer Kategorie gilt die Änderung auch für alle Unterkategorien
+  function mitRecht(cur, level, wert) {
+    const next = { ...cur, [level]: wert }
+    if (wert) {
       if (level !== 'sehen') next.sehen = true
       if (['schreiben', 'bearbeiten', 'loeschen'].includes(level)) next.lesen = true
     }
     if (level === 'sehen' && !next.sehen) { next.lesen = next.schreiben = next.bearbeiten = next.loeschen = false }
     if (level === 'lesen' && !next.lesen) { next.schreiben = next.bearbeiten = next.loeschen = false }
-    setPermMap((m) => ({ ...m, [modul]: next }))
+    return next
+  }
+  async function togglePerm(modul, level) {
+    if (!isAdmin || selRole === 'admin') return
+    const leer = (m) => permMap[m] || { role: selRole, modul: m, sehen: false, lesen: false, schreiben: false, bearbeiten: false, loeschen: false }
+    const wert = !leer(modul)[level]
+    const ziele = [modul].concat(modul.startsWith('cat:') ? permNodes().filter((n) => n.parent === modul).map((n) => n.key) : [])
+    const L = ziele.map((m) => ({ ...mitRecht(leer(m), level, wert), role: selRole, modul: m }))
+    setPermMap((m) => { const n = { ...m }; L.forEach((x) => { n[x.modul] = x }); return n })
     setPermBusy(true)
-    const { error } = await supabase.from('app_permissions').upsert(next, { onConflict: 'role,modul' })
+    const { error } = await supabase.from('app_permissions').upsert(L, { onConflict: 'role,modul' })
     setPermBusy(false)
     if (error) { setMsg('Fehler beim Speichern: ' + error.message); loadPerms(selRole) }
   }
@@ -147,15 +153,17 @@ export default function NutzerPage() {
       <div className="card" style={{ marginTop: 18 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
           <h2 style={{ margin: 0 }}>Rechte je Rolle</h2>
-          <select value={selRole} onChange={(e) => setSelRole(e.target.value)} style={{ maxWidth: 240 }}>
-            {APP_ROLES.map((r) => <option key={r} value={r}>{appRoleLabel[r]}</option>)}
+          <select value={selRole} onChange={(e) => setSelRole(e.target.value)} style={{ maxWidth: 280 }}>
+            {APP_ROLES.filter((r) => r !== 'gast').map((r) => <option key={r} value={r}>{'Rolle: ' + appRoleLabel[r]}</option>)}
+            {rows.filter((p) => p.role === 'gast').map((p) => <option key={p.id} value={'user:' + p.id}>{'Gast: ' + (p.full_name || p.email)}</option>)}
           </select>
           {permBusy && <span className="sub">speichert…</span>}
         </div>
-        <p className="sub" style={{ marginTop: 0 }}>{appRoleDesc[selRole]}</p>
+        <p className="sub" style={{ marginTop: 0 }}>{selRole.startsWith('user:') ? 'Rechte nur für diesen Gast. Jeder Gast bekommt seine eigenen Freigaben.' : appRoleDesc[selRole]}</p>
+        <p className="sub" style={{ marginTop: 0 }}>Den Bereich Eric sieht nur der Admin. Alle anderen sehen im Bereich Verwalto nur die Kategorien und Unterkategorien, die hier freigegeben sind. Ein Häkchen bei der Kategorie gilt auch für alle Unterkategorien.</p>
 
         {selRole === 'admin' ? (
-          <p className="sub">Die Geschäftsführung (Admin) hat immer Vollzugriff auf alle Module. Diese Rolle ist nicht einschränkbar.</p>
+          <p className="sub">Der Admin hat immer Vollzugriff auf Verwalto und Eric. Diese Rolle ist nicht einschränkbar.</p>
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table className="tbl" style={{ minWidth: 620 }}>
@@ -166,13 +174,13 @@ export default function NutzerPage() {
                 </tr>
               </thead>
               <tbody>
-                {permNodes().map((m) => {
+                {permNodes().map((m, i) => {
                   const p = permMap[m.key] || {}
                   const isSub = m.level === 1
                   return (
-                    <tr key={m.key}>
+                    <tr key={m.key + i}>
                       <td style={{ paddingLeft: isSub ? 26 : undefined }}>
-                        {isSub ? <span style={{ color: 'var(--muted)', marginRight: 6 }}>↳</span> : null}
+                        
                         <b style={{ fontWeight: isSub ? 500 : 700 }}>{m.label}</b>
                         {m.adminOnly ? <span className="badge" style={{ marginLeft: 6 }}>nur Admin</span> : null}
                       </td>

@@ -51,7 +51,8 @@ export default function AppShell({ children }) {
       if (cancelled) return
       setRole(r)
       if (r === 'admin' || !r) { setPerms(null); return }
-      const { data: pr } = await supabase.from('app_permissions').select('*').eq('role', r)
+      // Gast: Rechte gelten für diese eine Person (role = 'user:<id>'), alle anderen Rollen: Rechte der Rolle
+      const { data: pr } = await supabase.from('app_permissions').select('*').eq('role', r === 'gast' ? 'user:' + session.user.id : r)
       if (cancelled) return
       const map = {}
       ;(pr || []).forEach((p) => { map[p.modul] = p })
