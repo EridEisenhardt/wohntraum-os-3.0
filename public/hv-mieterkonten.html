@@ -1897,6 +1897,12 @@ async function snapshotOP(){
     const summe=r2(rk.reduce((s,x)=>s+x.saldo,0));
     const laufend=r2(rk.filter(x=>x.aktiv).reduce((s,x)=>s+x.saldo,0));
     await sb.from('mieterkonto_snapshot').upsert({datum:today,summe,summe_laufend:laufend,summe_beendet:r2(summe-laufend),n:rk.length,posten,generated_at:new Date().toISOString()},{onConflict:'datum'});
+    // Kaltmiete-Rollroll je Objekt aus den aktuellen Mietverträgen (Quelle für die Cashflow-Übersicht)
+    const mByObj={};
+    for(const x of Object.values(calc.res)){ if(!x.aktiv) continue; const mk=x.mk, o=mk.obj||''; if(!o) continue; const st=stufeAt(mk,curM); if(!st) continue;
+      const g=(mByObj[o]=mByObj[o]||{kalt:0,warm:0,n:0}); g.kalt+=Number(st.kalt||0); g.warm+=Number(st.total||0); g.n++; }
+    const mRows=Object.keys(mByObj).map(o=>({objekt:o,kaltmiete_monat:r2(mByObj[o].kalt),warmmiete_monat:r2(mByObj[o].warm),einheiten_vermietet:mByObj[o].n,stand:today,generated_at:new Date().toISOString()}));
+    if(mRows.length) await sb.from('mieterkonto_miete_snapshot').upsert(mRows,{onConflict:'objekt'});
   }catch(e){}
 }
 /* ---------- Erlöse je Mietverhältnis und Monat (Quelle für das Objekt-Controlling) ----------

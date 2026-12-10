@@ -85,15 +85,18 @@ let OPEN={};
 function toggle(k){OPEN[k]=!OPEN[k];const c=document.querySelector('[data-k="'+CSS.escape(k)+'"]');if(c)c.classList.toggle('open',OPEN[k]);}
 
 async function load(){
-  const [no,mv,fi,wz,fk,ap,mf]=await Promise.all([
+  const [no,mv,fi,wz,fk,ap,mf,mkm]=await Promise.all([
     sb.from('nahaus_objekte').select('id,kuerzel,eigentuemer,einheiten_gesamt,verkaufsdatum,archiviert,geloescht').eq('geloescht',false),
     sb.from('nahaus_mietverhaeltnisse').select('property_id,kaltmiete,is_current'),
     sb.from('fc_finanzierungen').select('objekt,richtung,zinssatz,zinszahlung,tilgung,rate,rate_intervall,restschuld,betrag,konzernintern,aktiv'),
     sb.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv'),
     sb.from('firmenkonten').select('gesellschaft'),
     sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
-    sb.from('monatswechsel_fixkosten').select('quell_objekt,betrag,aktiv').eq('aktiv',true)
+    sb.from('monatswechsel_fixkosten').select('quell_objekt,betrag,aktiv').eq('aktiv',true),
+    sb.from('mieterkonto_miete_snapshot').select('objekt,kaltmiete_monat')
   ]);
+  // Kaltmiete je Objekt aus den Mieterkonten (aktuelle Mietverträge inkl. OS-Mietänderungen); Fallback: Nahaus
+  const mkKalt={}; (mkm.error?[]:mkm.data||[]).forEach(r=>{ if(r.objekt!=null) mkKalt[norm(r.objekt)]=(Number(r.kaltmiete_monat)||0)*12; });
   const zah=(wz.error?[]:wz.data||[]).filter(z=>z.aktiv!==false);
   const firmen=(fk.error?[]:fk.data||[]).map(f=>f.gesellschaft).filter(Boolean);
 
@@ -112,13 +115,13 @@ async function load(){
     kennung:o.kuerzel, eigentuemer:o.eigentuemer||'(ohne Gesellschaft)',
     status:o.verkaufsdatum?'verkauft':'',
     wohn_einheiten:Number(o.einheiten_gesamt)||0,
-    _miete:(mietByProp[o.id]||0)*12, _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _ausgaben:0, _pos:[]
+    _miete:(mkKalt[norm(o.kuerzel)] ?? (mietByProp[o.id]||0)*12), _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _ausgaben:0, _pos:[]
   }));
   // Objekte, die nur im Portfolio stehen (nicht in Nahaus), als Fallback ergänzen (z. B. V11, K10)
   const haveKz=new Set(objs.map(o=>norm(o.kennung)));
   (ap.error?[]:ap.data||[]).forEach(p=>{ if(!p.kennung||haveKz.has(norm(p.kennung)))return;
     objs.push({kennung:p.kennung, eigentuemer:p.eigentuemer||'(ohne Gesellschaft)', status:p.status||'',
-      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:Number(p.kaltmiete_ist)||0, _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _ausgaben:0, _pos:[]}); });
+      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:(mkKalt[norm(p.kennung)] ?? (Number(p.kaltmiete_ist)||0)), _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _ausgaben:0, _pos:[]}); });
 
   // Objektkürzel-Menge
   const objByCode={}; objs.forEach(o=>{ objByCode[norm(o.kennung)]=o; });
@@ -173,7 +176,7 @@ async function load(){
   renderUeber(rows);
   renderOverview(rows);
   renderCards(rows);
-  $('note').innerHTML='<b>Datenquellen &amp; Annahmen:</b> Miete = <b>Kaltmiete p.a. aus den aktuellen Mietverträgen</b> (Nahaus-Mietverhältnisse, nur laufende Verträge, nicht warm). '
+  $('note').innerHTML='<b>Datenquellen &amp; Annahmen:</b> Miete = <b>Kaltmiete p.a. aus den aktuellen Mietverträgen der Mieterkonten</b> (Snapshot je Objekt, inkl. im OS geänderter Mieten; Fallback Nahaus). Der Snapshot wird beim Öffnen der Mieterkonten-Seite aktualisiert. '
     +'Ausgaben je Objekt = <b>Monatswechsel-Fixkosten</b> (aktiver Gesamtbetrag je Objekt × 12) — darin ist die <b>Bankrate bereits enthalten</b>, daher keine separate Darlehenszeile. '
     +'Objekte mit auffällig niedrigem/fehlendem Monatswechsel-Betrag sind mit „⚠ Fixkosten unvollständig" markiert (Cashflow dort zu positiv). '
     +'Objekte, Eigentümer &amp; Einheitenzahl aus den <b>Nahaus-Objektdaten</b> (nicht vorhandene wie V11/K10 als Portfolio-Fallback). Firmenkosten je Gesellschaft weiter aus wiederkehrenden Zahlungen. '
