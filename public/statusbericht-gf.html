@@ -409,6 +409,27 @@ async function loadOffenePosten(){
     '</tbody></table>';
 }
 async function loadLeerstand(){
+  if(!$('leerKpis'))return;
+  // Primär: Mieterkonten-Snapshot (gleiche Definition wie in den Mieterkonten: „kein laufendes Mietverhältnis")
+  const sr=await sb.from('mieterkonto_snapshot').select('datum,leer_n,leerstand').order('datum',{ascending:false}).limit(1);
+  const snap=(sr.error||!sr.data||!sr.data.length)?null:sr.data[0];
+  if(snap && Array.isArray(snap.leerstand)){
+    const leer=snap.leerstand;
+    const heute=snap.datum?snap.datum.split('-').reverse().join('.'):'';
+    $('leerKpis').innerHTML=`<div class="kpi"><div class="l">Wohnungen ohne laufendes Mietverhältnis · Stand ${heute}</div><div class="v" style="color:var(--danger)">${snap.leer_n!=null?snap.leer_n:leer.length}</div><div class="h">aus den Mieterkonten</div></div>`;
+    const byObj={}; leer.forEach(u=>{(byObj[u.obj||'—']=byObj[u.obj||'—']||[]).push(u);});
+    const keys=Object.keys(byObj).sort((a,b)=>byObj[b].length-byObj[a].length||a.localeCompare(b));
+    if(!leer.length){ $('leerListe').innerHTML='<div class="note" style="margin:0">Keine leerstehenden Wohnungen. 🎉</div>'; return; }
+    $('leerListe').innerHTML='<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>'+
+      ['Objekt','Leer','Einheiten (Vormieter)'].map((h,i)=>`<th style="text-align:${i===1?'center':'left'};padding:7px 14px;color:var(--muted);font-size:10.5px;text-transform:uppercase;border-bottom:1px solid var(--line)">${h}</th>`).join('')+'</tr></thead><tbody>'+
+      keys.map(kz=>{const arr=byObj[kz];return `<tr><td style="padding:7px 14px;font-weight:700;border-bottom:1px solid var(--bord2)">${esc(kz)}</td>
+        <td style="padding:7px 14px;text-align:center;font-weight:800;color:var(--danger);border-bottom:1px solid var(--bord2)">${arr.length}</td>
+        <td style="padding:7px 14px;border-bottom:1px solid var(--bord2)">${arr.map(u=>esc(u.einheit||'—')+(u.vormieter?` <span style="color:var(--muted)">· ${esc(u.vormieter)}</span>`:'')).join('<br>')}</td></tr>`;}).join('')+
+      `<tr><td style="padding:9px 14px;text-align:right;font-weight:700;border-top:2px solid var(--line)">Summe</td><td style="padding:9px 14px;text-align:center;font-weight:800;color:var(--danger);border-top:2px solid var(--line)">${snap.leer_n!=null?snap.leer_n:leer.length}</td><td style="border-top:2px solid var(--line)"></td></tr>`+
+      '</tbody></table>';
+    return;
+  }
+  // Fallback: aus Nahaus berechnen (falls noch kein Mieterkonten-Snapshot mit Leerstand vorliegt)
   const KAT={APARTMENT:'Wohnung',RESIDENTIAL_UNIT:'Wohnung',COMMERCIAL:'Gewerbe',COMMERCIAL_UNIT:'Gewerbe',GARAGE:'Garage',PARKING:'Stellplatz',PARKING_SPACE:'Stellplatz',OUTDOOR_PARKING:'Stellplatz',OFFICE:'Büro',STORAGE:'Lager'};
   const [un,ob,mv]=await Promise.all([
     sb.from('nahaus_einheiten').select('id,property_id,w_id_text,label,kategorie_typ'),
