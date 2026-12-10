@@ -170,9 +170,12 @@ export async function POST(req) {
       await Promise.all(GRUPPEN.map(async g => {
         const objs = ((await kinder(GEB + '/' + g)) || []).filter(o => o.ordner)
         await Promise.all(objs.map(async o => {
-          const w = wunsch.find(([, n]) => norm(o.name) === n); if (!w) return
-          const basis = GEB + '/' + g + '/' + o.name
-          out[w[0]] = { basis, gruppe: g, top: ((await kinder(basis)) || []).filter(x => x.ordner).map(x => x.name) }
+          // genauer Name (z. B. „W48“) oder verkauftes Objekt („zz_W48_verkauft 2025-10-08“); der genaue Name hat Vorrang
+          const on = norm(o.name), w = wunsch.find(([, n]) => on === n) || wunsch.find(([, n]) => on.startsWith('zz' + n + 'verkauft'))
+          if (!w || (out[w[0]] && !out[w[0]].verkauft)) return
+          const verkauft = on !== w[1], basis = GEB + '/' + g + '/' + o.name
+          const eintrag = { basis, gruppe: g, verkauft, top: ((await kinder(basis)) || []).filter(x => x.ordner).map(x => x.name) }
+          if (!out[w[0]] || (out[w[0]].verkauft && !verkauft)) out[w[0]] = eintrag
         }))
       }))
       return antwort({ objekte: out })
