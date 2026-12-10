@@ -82,7 +82,7 @@ function toggle(k){OPEN[k]=!OPEN[k];const c=document.querySelector('[data-k="'+C
 
 async function load(){
   const [ap,wz,fk]=await Promise.all([
-    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur'),
+    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
     sb.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv'),
     sb.from('firmenkonten').select('gesellschaft')
   ]);
@@ -126,17 +126,22 @@ async function load(){
   // Firmen ohne Objekte/Kosten aus firmenkonten ergänzen
   firmen.forEach(f=>reg(f));
 
+  // Back-Office-Umlage (Deckungsbeitrag) je Objekt = Ø je Einheit/Monat × 12 × Wohnungen
+  const avgJe=await renderDeckungsbeitrag();
+  const dbPa=(Number(avgJe)||0)*12;
+  objs.forEach(o=>{ o._umlage=dbPa*(Number(o.wohn_einheiten)||0); });
+
   // Ebene-II Kennzahlen
   const rows=Object.values(REG).map(r=>{
-    r.objektCF=r.objs.reduce((s,o)=>s+(o._miete-o._betrieb-o._bank),0);
+    r.objektCF=r.objs.reduce((s,o)=>s+(o._miete-o._betrieb-o._bank-(o._umlage||0)),0);
     r.cf=r.objektCF-r.firmakosten;
     r.miete=r.objs.reduce((s,o)=>s+o._miete,0);
     r.betrieb=r.objs.reduce((s,o)=>s+o._betrieb,0);
     r.bank=r.objs.reduce((s,o)=>s+o._bank,0);
+    r.umlage=r.objs.reduce((s,o)=>s+(o._umlage||0),0);
     return r;
   }).sort((a,b)=>b.cf-a.cf);
 
-  renderDeckungsbeitrag();
   renderOverview(rows);
   renderCards(rows);
   $('note').innerHTML='<b>Datenquellen &amp; Annahmen:</b> Miete = <b>Kaltmiete p.a.</b> aus Assetmanagement-Portfolio (nicht warm). '
@@ -188,11 +193,14 @@ function renderOverview(rows){
 }
 
 function objBlock(o){
-  const cf=o._miete-o._betrieb-o._bank;
+  const uml=o._umlage||0;
+  const cf=o._miete-o._betrieb-o._bank-uml;
+  const we=Number(o.wohn_einheiten)||0;
   return '<div class="objrow"><div class="ot"><span>'+esc(o.kennung)+(/verkauft/i.test(o.status||'')?' <span class="pill" style="background:#fdecec;color:#c0392b">verkauft</span>':'')+'</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>'
     +'<div class="line"><span>+ Miete (kalt) p.a.</span><span class="v">'+eur(o._miete)+'</span></div>'
     +'<div class="line"><span>− Betriebs-/Nebenkosten p.a.</span><span class="v">'+(o._betrieb?('−'+eur(o._betrieb)):'0 €')+'</span></div>'
     +'<div class="line"><span>− Bankrate p.a. (Zins + Tilgung)</span><span class="v">'+(o._bank?('−'+eur(o._bank)):'0 €')+'</span></div>'
+    +'<div class="line"><span>− Deckungsbeitrag / Back-Office p.a.'+(we?' ('+we+' Whg.)':'')+'</span><span class="v">'+(uml?('−'+eur(uml)):'0 €')+'</span></div>'
     +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div></div>';
 }
 
