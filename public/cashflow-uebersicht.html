@@ -92,11 +92,11 @@ async function load(){
     sb.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv'),
     sb.from('firmenkonten').select('gesellschaft'),
     sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
-    sb.from('monatswechsel_fixkosten').select('quell_objekt,betrag,aktiv').eq('aktiv',true),
-    sb.from('mieterkonto_miete_snapshot').select('objekt,kaltmiete_monat,warmmiete_monat')
+    sb.from('monatswechsel_fixkosten').select('quell_objekt,betrag,aktiv,bezeichnung,empfaenger,zahlungsart,quell_konto,periode').eq('aktiv',true),
+    sb.from('mieterkonto_miete_snapshot').select('objekt,kaltmiete_monat,warmmiete_monat,einheiten_vermietet,stand')
   ]);
   // Kaltmiete je Objekt aus den Mieterkonten (aktuelle Mietverträge inkl. OS-Mietänderungen); Fallback: Nahaus
-  const mkKalt={}, mkNeben={}; (mkm.error?[]:mkm.data||[]).forEach(r=>{ if(r.objekt==null)return; const kalt=Number(r.kaltmiete_monat)||0, warm=Number(r.warmmiete_monat)||0; mkKalt[norm(r.objekt)]=kalt*12; mkNeben[norm(r.objekt)]=Math.max(0,(warm-kalt))*12; });
+  const mkKalt={}, mkNeben={}, mkmByCode={}; (mkm.error?[]:mkm.data||[]).forEach(r=>{ if(r.objekt==null)return; const kalt=Number(r.kaltmiete_monat)||0, warm=Number(r.warmmiete_monat)||0; const k=norm(r.objekt); mkKalt[k]=kalt*12; mkNeben[k]=Math.max(0,(warm-kalt))*12; mkmByCode[k]=r; });
   const zah=(wz.error?[]:wz.data||[]).filter(z=>z.aktiv!==false);
   const firmen=(fk.error?[]:fk.data||[]).map(f=>f.gesellschaft).filter(Boolean);
 
@@ -115,13 +115,15 @@ async function load(){
     kennung:o.kuerzel, eigentuemer:o.eigentuemer||'(ohne Gesellschaft)',
     status:o.verkaufsdatum?'verkauft':'',
     wohn_einheiten:Number(o.einheiten_gesamt)||0,
-    _miete:(mkKalt[norm(o.kuerzel)] ?? (mietByProp[o.id]||0)*12), _nebenko:(mkNeben[norm(o.kuerzel)]||0), _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _ausgaben:0, _pos:[]
+    _miete:(mkKalt[norm(o.kuerzel)] ?? (mietByProp[o.id]||0)*12), _nebenko:(mkNeben[norm(o.kuerzel)]||0), _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _ausgaben:0, _pos:[],
+    _mieteQuelle:(mkKalt[norm(o.kuerzel)]!=null?'snapshot':'nahaus'), _propId:o.id
   }));
   // Objekte, die nur im Portfolio stehen (nicht in Nahaus), als Fallback ergänzen (z. B. V11, K10)
   const haveKz=new Set(objs.map(o=>norm(o.kennung)));
   (ap.error?[]:ap.data||[]).forEach(p=>{ if(!p.kennung||haveKz.has(norm(p.kennung)))return;
     objs.push({kennung:p.kennung, eigentuemer:p.eigentuemer||'(ohne Gesellschaft)', status:p.status||'',
-      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:(mkKalt[norm(p.kennung)] ?? (Number(p.kaltmiete_ist)||0)), _nebenko:(mkNeben[norm(p.kennung)]||0), _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _ausgaben:0, _pos:[]}); });
+      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:(mkKalt[norm(p.kennung)] ?? (Number(p.kaltmiete_ist)||0)), _nebenko:(mkNeben[norm(p.kennung)]||0), _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _ausgaben:0, _pos:[],
+      _mieteQuelle:(mkKalt[norm(p.kennung)]!=null?'snapshot':'portfolio'), _propId:null}); });
 
   // Objektkürzel-Menge
   const objByCode={}; objs.forEach(o=>{ objByCode[norm(o.kennung)]=o; });
@@ -180,6 +182,14 @@ async function load(){
     r.umlage=r.objs.reduce((s,o)=>s+(o._umlage||0),0);
     return r;
   }).sort((a,b)=>b.cf-a.cf);
+
+  // ---- Report-Datenbasis je Objekt bereitstellen (für Detail-Report / Bank-Nachweis) ----
+  const idToCode={}; (no.error?[]:no.data||[]).forEach(o=>{ if(o.id!=null&&o.kuerzel) idToCode[o.id]=o.kuerzel; });
+  const finByCode={}, mfByCode={}, contractsByCode={};
+  (fi.error?[]:fi.data||[]).forEach(f=>{ if(f.aktiv===false||f.konzernintern===true||f.richtung!=='aufgenommen'||!f.objekt)return; const k=norm(f.objekt); (finByCode[k]=finByCode[k]||[]).push(f); });
+  (mf.error?[]:mf.data||[]).forEach(f=>{ const k=norm(f.quell_objekt); if(!k||!objByCode[k])return; (mfByCode[k]=mfByCode[k]||[]).push(f); });
+  (mv.error?[]:mv.data||[]).forEach(m=>{ if(!m.is_current)return; const code=idToCode[m.property_id]; if(!code)return; const k=norm(code); (contractsByCode[k]=contractsByCode[k]||[]).push(m); });
+  window.REP={ objByCode, finByCode, mfByCode, contractsByCode, mkmByCode, avgJe:(Number(avgJe)||0), fiv:FIV };
 
   renderUeber(rows);
   renderOverview(rows);
@@ -271,7 +281,8 @@ function objBlock(o){
     +'<div class="line"><span style="color:#9aa1ab">+ Nebenkosten/Umlagen p.a. <span title="BK/HK, Strom, WLAN usw. – was der Mieter zusätzlich zur Kaltmiete zahlt. Durchlaufend (umgelegt), daher nicht im Cashflow-Ergebnis.">ℹ︎</span></span><span class="v" style="color:#9aa1ab">'+((o._nebenko||0)?eur(o._nebenko):'0 €')+'</span></div>'
     +'<div class="line"><span>− Fixkosten p.a. (Monatswechsel, inkl. Bankrate)'+((o._bankErg||0)>0?' <span class="pill" style="background:#e8f0fe;color:#1a56b0" title="Bankrate war im Monatswechsel nicht enthalten und wurde aus den Finanzierungen ergänzt: '+eur(o._bankErg)+' p.a.">Bankrate ergänzt</span>':'')+'</span><span class="v">'+(o._ausgaben?('−'+eur(o._ausgaben)):'0 €')+'</span></div>'
     +'<div class="line"><span>− Deckungsbeitrag / Back-Office p.a.'+(we?' ('+we+' Whg.)':'')+'</span><span class="v">'+(uml?('−'+eur(uml)):'0 €')+'</span></div>'
-    +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div></div>';
+    +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div>'
+    +'<div style="margin-top:7px;text-align:right"><button class="rep-btn" onclick="openReport(\''+esc(norm(o.kennung))+'\')">📄 Detail-Report / Bank-Nachweis</button></div></div>';
 }
 
 function renderCards(rows){
