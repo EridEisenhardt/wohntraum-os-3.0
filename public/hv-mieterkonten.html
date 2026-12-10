@@ -2011,7 +2011,9 @@ const ampelDot=(a,big)=>'<span class="adot'+(big?' big':'')+'" style="background
 /* ---------- Stammdaten-Abfrage: Anschreiben mit QR-Code je Objekt, Angaben der Mieter im Mieterkonto bestätigen ---------- */
 const SD_BASE='https://wohntraum-os-3-0.vercel.app/stammdaten.html?t=';
 let SD=[], SDzeit=0, SDbusy=false;
-async function loadSD(){ const sb=window.osSupabase; if(!sb) return; SDzeit=Date.now(); const {data,error}=await sb.from('sd_anfragen').select('id,token,pid,erstellt,status,daten,eingereicht,bearbeitet').order('erstellt',{ascending:false}); if(!error){ SD=data||[]; render(); } }
+/* gespeichert in mieterselbstauskunft mit art 'stammdaten' (karte_id 'sd:<pid>', damit sie nicht in der Neuvermietung erscheinen) */
+async function loadSD(){ const sb=window.osSupabase; if(!sb) return; SDzeit=Date.now(); const {data,error}=await sb.from('mieterselbstauskunft').select('id,token,status,daten,vorbelegt,created_at,eingegangen_at,entscheidung').eq('art','stammdaten').order('created_at',{ascending:false});
+  if(!error){ SD=(data||[]).map(r=>({id:r.id,token:r.token,pid:(r.vorbelegt||{}).pid,erstellt:r.created_at,status:r.entscheidung||r.status,daten:r.daten,eingereicht:r.eingegangen_at})); render(); } }
 window.addEventListener('focus',()=>{ if(Date.now()-SDzeit>20000) loadSD(); });
 const sdNeu=pid=>SD.find(a=>a.pid===pid&&a.status==='eingegangen'), sdOffen=pid=>SD.find(a=>a.pid===pid&&a.status==='offen');
 function sdToken(){ const a=new Uint8Array(18); crypto.getRandomValues(a); return [...a].map(v=>v.toString(16).padStart(2,'0')).join(''); }
@@ -2037,8 +2039,8 @@ async function sdSerienbrief(){ const sb=window.osSupabase; if(!sb||!canWrite){ 
     const L0=Object.values(calc.res).filter(x=>x.mk.obj===M.obj&&x.aktiv&&!x.mk.extern).sort((a,b)=>String(uName(a.mk.einheit)).localeCompare(String(uName(b.mk.einheit)),'de',{numeric:true}));
     if(!L0.length){ toast('Keine laufenden Mietverhältnisse in '+M.obj+'.'); return; }
     const adr=(ADR[M.obj]||'|').split('|'), neu=[], B=[];
-    for(const x of L0){ const mk=ed(x.mk); let a=sdOffen(x.mk.pid); if(!a){ a={token:sdToken(),pid:x.mk.pid,objekt:adr.filter(Boolean).join(', '),wohnung:uName(x.mk.einheit)||'',mieter:mk.mieter||''}; neu.push(a); } B.push({x,mk,token:a.token}); }
-    if(neu.length){ const {error}=await sb.from('sd_anfragen').insert(neu); if(error) throw error; }
+    for(const x of L0){ const mk=ed(x.mk); let a=sdOffen(x.mk.pid); if(!a){ a={token:sdToken(),art:'stammdaten',karte_id:'sd:'+x.mk.pid,bezeichnung:'Stammdaten '+x.mk.obj+' '+uName(x.mk.einheit),vorbelegt:{typ:'stammdaten',pid:x.mk.pid,objekt:adr.filter(Boolean).join(', '),wohnung:uName(x.mk.einheit)||'',mieter:mk.mieter||''}}; neu.push(a); } B.push({x,mk,token:a.token}); }
+    if(neu.length){ const {error}=await sb.from('mieterselbstauskunft').insert(neu); if(error) throw error; }
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}), L=25, R=185, heute=isoHeute(), fr=new Date(); fr.setDate(fr.getDate()+21); const frist=fr.getFullYear()+'-'+String(fr.getMonth()+1).padStart(2,'0')+'-'+String(fr.getDate()).padStart(2,'0');
     B.forEach((b,i)=>{ if(i) doc.addPage(); const inh=briefInhaber(b.x.mk), url=SD_BASE+b.token;
       let y=dinBrief(doc,inh,'','',[b.mk.mieter||'',adr[0]+(b.x.mk.einheit&&!/efh/i.test(b.x.mk.einheit)?', '+uName(b.x.mk.einheit):''),adr[1]]);
@@ -2062,7 +2064,7 @@ document.addEventListener('click',async e=>{ const t=e.target.closest('button[da
   const sb=window.osSupabase; if(!sb||!canWrite){ toast('Nur Lesezugriff.'); return; }
   const a=SD.find(q=>q.id===(t.dataset.sdok||t.dataset.sdweg)); if(!a) return;
   if(t.dataset.sdweg){ if(t.dataset.sure!=='1'){ t.dataset.sure='1'; t.textContent='wirklich verwerfen?'; return; }
-    const {error}=await sb.from('sd_anfragen').update({status:'verworfen',bearbeitet:new Date().toISOString()}).eq('id',a.id); if(error){ toast('Fehler: '+error.message); return; }
+    const {error}=await sb.from('mieterselbstauskunft').update({entscheidung:'verworfen',entschieden_at:new Date().toISOString(),entschieden_von:ICH||null}).eq('id',a.id); if(error){ toast('Fehler: '+error.message); return; }
     histLog(a.pid,'Änderung','Angaben des Mieters aus der Stammdaten-Abfrage verworfen'); await loadSD(); toast('Verworfen.'); return; }
   const mkx=MK[a.pid]; if(!mkx){ toast('Mieterkonto nicht gefunden.'); return; } const mk=ed(mkx);
   const sel=[...document.querySelectorAll('input[data-sdf]:checked')].map(c=>c.dataset.sdf); if(!sel.length){ toast('Bitte mindestens ein Feld auswählen.'); return; }
@@ -2070,7 +2072,7 @@ document.addEventListener('click',async e=>{ const t=e.target.closest('button[da
   sel.forEach(k=>{ const [l,n]=V[k]; patch[k]=k==='personen'?(n===''?null:+n):n; diff.push(l+': '+(sdAlt(mkx,k)||'–')+' → '+(n||'–')); });
   if('betreuer' in patch){ const altB=String(mk.betreuer||'').trim(), neuB=String(patch.betreuer||'').trim(); if(altB!==neuB){ patch.betreuerSeit=neuB?isoHeute():''; if(altB) patch.betreuerAlt=[{name:altB,von:mk.betreuerSeit||'',bis:isoHeute()}].concat(mk.betreuerAlt||[]); } }
   t.disabled=true; saveEdit(a.pid,patch,'Angaben übernommen.','Angaben des Mieters (Stammdaten-Abfrage) übernommen – '+diff.join('; '));
-  const {error}=await sb.from('sd_anfragen').update({status:'uebernommen',bearbeitet:new Date().toISOString()}).eq('id',a.id); if(error) toast('Übernommen, aber Status nicht gespeichert: '+error.message); await loadSD(); });
+  const {error}=await sb.from('mieterselbstauskunft').update({entscheidung:'uebernommen',entschieden_at:new Date().toISOString(),entschieden_von:ICH||null}).eq('id',a.id); if(error) toast('Übernommen, aber Status nicht gespeichert: '+error.message); await loadSD(); });
 function saveEdit(pid,patch,msg,log){ if(log!==false&&(log||msg)) { const tx=String(log||msg).replace(/\.$/,''); histLog(pid,/^Ticket/.test(tx)?'Ticket':'Änderung',tx); } EDIT=Object.assign({},EDIT,{[pid]:Object.assign({},EDIT[pid]||{},patch)}); applyBis(); calc=null; render(); saveStamm('mietkonten-edit',{e:EDIT}).then(()=>msg&&toast(msg)); }
 /* ---------- Sollstellungslauf ---------- */
 const nextMon=()=>addM(curM,1);

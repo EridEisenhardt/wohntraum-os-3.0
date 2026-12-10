@@ -1,5 +1,5 @@
 // Öffentliche Schnittstelle für die Stammdaten-Abfrage (QR-Code im Anschreiben an die Mieter, ohne Anmeldung).
-// Geprüft wird über den Link-Schlüssel in der Datenbank (sd_formular / sd_einreichen).
+// Gespeichert in mieterselbstauskunft (art 'stammdaten'); geprüft über den Link-Schlüssel (selbstauskunft_formular / selbstauskunft_senden).
 // Die Angaben landen als Vorschlag im Mieterkonto; dort werden sie bestätigt und übernommen.
 import { antwort } from '../_lib/auth'
 import { graph, graphBereit } from '../_lib/graph'
@@ -31,10 +31,11 @@ export async function POST(req) {
   try {
     const b = await req.json().catch(() => ({}))
     const token = kurz(b.t, 80)
-    if (b.aktion === 'laden') {
-      const d = await rpc('sd_formular', { p_token: token })
-      return d ? antwort({ ok: true, d }) : antwort({ ok: false, error: 'Dieser Link ist ungültig.' }, 404)
-    }
+    const f = token.length >= 20 ? await rpc('selbstauskunft_formular', { p_token: token }) : null
+    const v = f && f.vorbelegt
+    if (!v || v.typ !== 'stammdaten') return antwort({ ok: false, error: 'Dieser Link ist ungültig.' }, 404)
+    const d = { mieter: v.mieter || '', objekt: v.objekt || '', wohnung: v.wohnung || '', pid: v.pid || '', status: f.status }
+    if (b.aktion === 'laden') return antwort({ ok: true, d: { mieter: d.mieter, objekt: d.objekt, wohnung: d.wohnung, status: d.status } })
     if (b.aktion === 'senden') {
       if (b.website) return antwort({ ok: true }) // Spamschutz (verstecktes Feld)
       const m = personen(b.mieter, true), w = personen(b.weitere, true)
@@ -47,7 +48,8 @@ export async function POST(req) {
       }
       if (!m.length || m.some(p => !p.geb) || (!daten.telefon && !daten.email) || (daten.email && !mailOk(daten.email)) || (daten.betreuung && !(daten.betreuer && daten.betreuer.name)) || !daten.datenschutz)
         return antwort({ ok: false, error: 'Bitte alle Pflichtfelder ausfüllen.' }, 400)
-      const d = await rpc('sd_einreichen', { p_token: token, p_daten: daten })
+      if (d.status !== 'offen') return antwort({ ok: false, error: 'Ihre Angaben liegen uns bereits vor. Änderungen bitte an hausverwaltung@andersmacher.info.' }, 400)
+      await rpc('selbstauskunft_senden', { p_token: token, p_daten: daten, p_unterschrift: null })
       const we = [d.objekt, d.wohnung].filter(Boolean).join(', ')
       let hinweis = ''
       if (!graphBereit().length) {
@@ -58,7 +60,7 @@ export async function POST(req) {
         }
         try {
           const pz = p => p.name + (p.geb ? ' (geb. ' + dmy(p.geb) + ')' : '')
-          await mail(POSTFACH(), 'Neue Mieterdaten eingegangen: ' + (d.mieter || '') + ' · ' + we, 'Über den QR-Code im Anschreiben hat ein Mieter seine Daten aktualisiert' + (d.erneut ? ' (erneut gesendet, ersetzt die vorherigen Angaben)' : '') + '.\n\n'
+          await mail(POSTFACH(), 'Neue Mieterdaten eingegangen: ' + (d.mieter || '') + ' · ' + we, 'Über den QR-Code im Anschreiben hat ein Mieter seine Daten aktualisiert' + '.\n\n'
             + 'Mietverhältnis (laut OS): ' + (d.mieter || '') + ' · ' + we
             + '\n\nMieter: ' + m.map(pz).join(', ') + '\nTelefon: ' + (daten.telefon || '–') + '\nE-Mail: ' + (daten.email || '–')
             + '\nWeitere Personen im Haushalt: ' + (w.length ? w.map(pz).join(', ') : 'keine') + '\nPersonen insgesamt: ' + daten.personen
