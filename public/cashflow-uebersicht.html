@@ -128,7 +128,15 @@ async function load(){
 
   // Ausgaben je Objekt aus Monatswechsel-Fixkosten (Gesamtbetrag inkl. Bankrate) × 12
   const fixByObj={}; (mf.error?[]:mf.data||[]).forEach(f=>{ const k=norm(f.quell_objekt); if(!k||!objByCode[k])return; fixByObj[k]=(fixByObj[k]||0)+(Number(f.betrag)||0); });
-  objs.forEach(o=>{ const mon=fixByObj[norm(o.kennung)]||0; o._ausgaben=mon*12; o._fixLueckig=(o._ausgaben < (Number(o._bank)||0)) || (o._ausgaben>0 && o._ausgaben<1200) || o._ausgaben===0; });
+  objs.forEach(o=>{ const mwPa=(fixByObj[norm(o.kennung)]||0)*12; const bank=Number(o._bank)||0;
+    // Bankrate ergänzen, falls der Monatswechsel sie offensichtlich nicht enthält (MW < Bankrate p.a.)
+    const bankFehlt = mwPa < bank && bank>0;
+    o._bankErg = bankFehlt ? bank : 0;
+    o._ausgaben = mwPa + (bankFehlt?bank:0);
+    // geschätzter Betriebskosten-Anteil (ohne Bankrate) – zu dünn → weiter als unvollständig markieren
+    const opPa = bankFehlt ? mwPa : Math.max(0, mwPa - bank);
+    o._fixLueckig = (o._ausgaben===0) || (opPa>0 && opPa<1200) || (opPa===0 && !bankFehlt && bank===0);
+  });
 
   // Firmen-Registry: name → {display, objs:[], firmakosten}
   const REG={};
@@ -261,7 +269,7 @@ function objBlock(o){
   return '<div class="objrow"><div class="ot"><span>🏠 '+esc(o.kennung)+(o._gesName?' <span style="font-weight:400;color:#9aa1ab;font-size:11px">· '+esc(o._gesName)+'</span>':'')+(/verkauft/i.test(o.status||'')?' <span class="pill" style="background:#fdecec;color:#c0392b">verkauft</span>':'')+lueck+'</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>'
     +'<div class="line"><span>+ Miete (kalt) p.a.</span><span class="v">'+eur(o._miete)+'</span></div>'
     +'<div class="line"><span style="color:#9aa1ab">+ Nebenkosten/Umlagen p.a. <span title="BK/HK, Strom, WLAN usw. – was der Mieter zusätzlich zur Kaltmiete zahlt. Durchlaufend (umgelegt), daher nicht im Cashflow-Ergebnis.">ℹ︎</span></span><span class="v" style="color:#9aa1ab">'+((o._nebenko||0)?eur(o._nebenko):'0 €')+'</span></div>'
-    +'<div class="line"><span>− Fixkosten p.a. (Monatswechsel, inkl. Bankrate)</span><span class="v">'+(o._ausgaben?('−'+eur(o._ausgaben)):'0 €')+'</span></div>'
+    +'<div class="line"><span>− Fixkosten p.a. (Monatswechsel, inkl. Bankrate)'+((o._bankErg||0)>0?' <span class="pill" style="background:#e8f0fe;color:#1a56b0" title="Bankrate war im Monatswechsel nicht enthalten und wurde aus den Finanzierungen ergänzt: '+eur(o._bankErg)+' p.a.">Bankrate ergänzt</span>':'')+'</span><span class="v">'+(o._ausgaben?('−'+eur(o._ausgaben)):'0 €')+'</span></div>'
     +'<div class="line"><span>− Deckungsbeitrag / Back-Office p.a.'+(we?' ('+we+' Whg.)':'')+'</span><span class="v">'+(uml?('−'+eur(uml)):'0 €')+'</span></div>'
     +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div></div>';
 }
