@@ -124,7 +124,7 @@ async function load(){
     sb.from('firmenkonten').select('gesellschaft'),
     sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
     sb.from('monatswechsel_fixkosten').select('quell_objekt,betrag,aktiv,bezeichnung,empfaenger,zahlungsart,quell_konto,periode').eq('aktiv',true),
-    sb.from('mieterkonto_miete_snapshot').select('objekt,kaltmiete_monat,warmmiete_monat,einheiten_vermietet,stand')
+    sb.from('mieterkonto_miete_snapshot').select('objekt,kaltmiete_monat,warmmiete_monat,bk_monat,hk_monat,strom_monat,sonst_monat,others_json,einheiten_vermietet,stand')
   ]);
   // Kaltmiete je Objekt aus den Mieterkonten (aktuelle Mietverträge inkl. OS-Mietänderungen); Fallback: Nahaus
   const mkKalt={}, mkNeben={}, mkmByCode={}; (mkm.error?[]:mkm.data||[]).forEach(r=>{ if(r.objekt==null)return; const kalt=Number(r.kaltmiete_monat)||0, warm=Number(r.warmmiete_monat)||0; const k=norm(r.objekt); mkKalt[k]=kalt*12; mkNeben[k]=Math.max(0,(warm-kalt))*12; mkmByCode[k]=r; });
@@ -352,9 +352,25 @@ function openReport(code){
   // EINNAHMEN
   h+='<div class="rep-sec"><h3>Einnahmen p.a.</h3><table class="rep-t">'
     +'<thead><tr><th>Position</th><th>Betrag p.a.</th><th>Quelle</th></tr></thead><tbody>'
-    +'<tr><td>Kaltmiete</td><td class="pos">'+eur(miete)+'</td><td class="q">'+esc(mieteQ)+'</td></tr>'
-    +'<tr><td>Nebenkosten / Umlagen (BK/HK, Strom, WLAN …)</td><td>'+eur(neben)+'</td><td class="q">durchlaufend (umgelegt), nicht im Ergebnis'+(mkm?' · Warm−Kalt aus Snapshot':'')+'</td></tr>'
-    +'</tbody></table>';
+    +'<tr><td>Kaltmiete</td><td class="pos">'+eur(miete)+'</td><td class="q">'+esc(mieteQ)+'</td></tr>';
+  // Nebenkosten/Umlagen – Einzelpositionen (aus Mietstufen-Komponenten; p.a. = Monatswert × 12)
+  const nbPos=[];
+  if(mkm){
+    if(Number(mkm.bk_monat)) nbPos.push(['Betriebskosten (BK)',Number(mkm.bk_monat)*12]);
+    if(Number(mkm.hk_monat)) nbPos.push(['Heizkosten (HK)',Number(mkm.hk_monat)*12]);
+    if(Number(mkm.strom_monat)) nbPos.push(['Strom',Number(mkm.strom_monat)*12]);
+    (Array.isArray(mkm.others_json)?mkm.others_json:[]).forEach(it=>{ if(Number(it.b)) nbPos.push([esc(it.t||'Sonstiges'),Number(it.b)*12]); });
+    if(Number(mkm.sonst_monat)) nbPos.push(['Sonstiges',Number(mkm.sonst_monat)*12]);
+  }
+  const nbSum=nbPos.reduce((s,p)=>s+p[1],0);
+  if(nbPos.length){
+    h+='<tr><td colspan="3" style="padding-top:10px;font-weight:700">Nebenkosten / Umlagen p.a. (durchlaufend, nicht im Ergebnis)</td></tr>';
+    nbPos.forEach(p=>{ h+='<tr><td style="padding-left:22px">'+p[0]+'</td><td>'+eur(p[1])+'</td><td class="q">Mieterkonten-Mietstufen · Monat × 12</td></tr>'; });
+    h+='<tr class="sum"><td>Σ Nebenkosten / Umlagen p.a.</td><td>'+eur(nbSum)+'</td><td class="q">'+(Math.abs(nbSum-neben)>12?('Snapshot-Warm−Kalt: '+eur(neben)):'')+'</td></tr>';
+  } else {
+    h+='<tr><td>Nebenkosten / Umlagen (BK/HK, Strom, WLAN …)</td><td>'+eur(neben)+'</td><td class="q">durchlaufend (umgelegt), nicht im Ergebnis'+(mkm?' · Warm−Kalt aus Snapshot (Einzelpositionen folgen nach nächstem Mieterkonten-Abgleich)':'')+'</td></tr>';
+  }
+  h+='</tbody></table>';
   if(contracts.length){
     const cSum=contracts.reduce((s,m)=>s+(Number(m.kaltmiete)||0),0);
     h+='<details style="margin-top:6px"><summary style="font-size:11.5px;color:var(--accent);cursor:pointer">Beleg: '+contracts.length+' aktive Mietverträge (Nahaus) · Σ '+eur2b(cSum)+'/Monat</summary>'

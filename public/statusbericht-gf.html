@@ -90,6 +90,11 @@ h2 .dot{width:9px;height:9px;border-radius:3px;display:inline-block}
     <div class="cat" style="padding:12px 16px 8px;margin-top:14px"><div style="font-size:12px;font-weight:600;color:var(--dim);margin-bottom:6px">📈 Entwicklung offene Posten pro Tag</div><div style="position:relative;height:260px"><canvas id="chOP"></canvas></div></div>
     <div class="cat" style="padding:12px 16px 8px;margin-top:14px"><div style="font-size:12px;font-weight:600;color:var(--dim);margin-bottom:6px">💶 Mieteinnahmen pro Monat (brutto) — Eric Eisenhardt &amp; Wohn(T)raum Rheinhessen · alle Wohnungen</div><div style="position:relative;height:260px"><canvas id="chMiete"></canvas></div><div class="note" style="margin-top:6px">Säulen = tatsächliche Mieteingänge (brutto) je Monat aus den Kontoumsätzen (Buchungen „Miete"), je Gesellschaft übers Objektkonto. Gestrichelte Linien = Soll-Kaltmiete je Gesellschaft (Portfolio, Monatswert = p.a. ÷ 12) als Referenz für die Entwicklung. Hinweis: Ist ist brutto (warm), Soll ist kalt.</div></div>
 
+    <h2><span class="dot" style="background:var(--warn)"></span>Leerstand — Wohnungen ohne laufendes Mietverhältnis</h2>
+    <div class="note">Wohnungen ohne aktuell laufenden, vermieteten Mietvertrag in Nahaus. Gewerbe, Garagen &amp; Stellplätze sind nicht enthalten.</div>
+    <div class="kpis" id="leerKpis"></div>
+    <div class="cat" style="padding:0;overflow:hidden;margin-top:12px"><div id="leerListe"></div></div>
+
     <h2><span class="dot" style="background:var(--accent)"></span>Entwicklung offener Vorgänge</h2>
     <div class="note">Mails im Postfach sowie fällige &amp; überfällige Aufgaben in Asana und Todoist — täglich fortgeschrieben.</div>
     <div class="kpis" id="metricKpis"></div>
@@ -348,6 +353,7 @@ function renderDeleg(p){
 load();
 loadOffenePosten();
 loadErledigt();
+loadLeerstand();
 let ERLCHART=null;
 async function loadErledigt(){
   if(!window.Chart)return;
@@ -400,6 +406,67 @@ async function loadOffenePosten(){
       <td style="padding:7px 14px;border-bottom:1px solid var(--bord2)">${x.is_current?'<span style="color:var(--dim)">laufend</span>':'<span style="color:var(--danger);font-weight:600">beendet</span>'}</td>
       <td style="padding:7px 14px;text-align:right;font-weight:700;color:var(--danger);border-bottom:1px solid var(--bord2)">${eur(Number(x.saldo))}</td></tr>`).join('')+
     `<tr><td colspan="4" style="padding:9px 14px;text-align:right;font-weight:700;border-top:2px solid var(--line)">Summe</td><td style="padding:9px 14px;text-align:right;font-weight:800;color:var(--danger);border-top:2px solid var(--line)">${eur(snap.summe)}</td></tr>`+
+    '</tbody></table>';
+}
+async function loadLeerstand(){
+  if(!$('leerKpis'))return;
+  // Primär: Mieterkonten-Snapshot (gleiche Definition wie in den Mieterkonten: „kein laufendes Mietverhältnis")
+  const sr=await sb.from('mieterkonto_snapshot').select('datum,leer_n,leerstand').order('datum',{ascending:false}).limit(1);
+  const snap=(sr.error||!sr.data||!sr.data.length)?null:sr.data[0];
+  if(snap && Array.isArray(snap.leerstand)){
+    const leer=snap.leerstand;
+    const heute=snap.datum?snap.datum.split('-').reverse().join('.'):'';
+    $('leerKpis').innerHTML=`<div class="kpi"><div class="l">Wohnungen ohne laufendes Mietverhältnis · Stand ${heute}</div><div class="v" style="color:var(--danger)">${snap.leer_n!=null?snap.leer_n:leer.length}</div><div class="h">aus den Mieterkonten</div></div>`;
+    const byObj={}; leer.forEach(u=>{(byObj[u.obj||'—']=byObj[u.obj||'—']||[]).push(u);});
+    const keys=Object.keys(byObj).sort((a,b)=>byObj[b].length-byObj[a].length||a.localeCompare(b));
+    if(!leer.length){ $('leerListe').innerHTML='<div class="note" style="margin:0">Keine leerstehenden Wohnungen. 🎉</div>'; return; }
+    $('leerListe').innerHTML='<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>'+
+      ['Objekt','Leer','Einheiten (Vormieter)'].map((h,i)=>`<th style="text-align:${i===1?'center':'left'};padding:7px 14px;color:var(--muted);font-size:10.5px;text-transform:uppercase;border-bottom:1px solid var(--line)">${h}</th>`).join('')+'</tr></thead><tbody>'+
+      keys.map(kz=>{const arr=byObj[kz];return `<tr><td style="padding:7px 14px;font-weight:700;border-bottom:1px solid var(--bord2)">${esc(kz)}</td>
+        <td style="padding:7px 14px;text-align:center;font-weight:800;color:var(--danger);border-bottom:1px solid var(--bord2)">${arr.length}</td>
+        <td style="padding:7px 14px;border-bottom:1px solid var(--bord2)">${arr.map(u=>esc(u.einheit||'—')+(u.vormieter?` <span style="color:var(--muted)">· ${esc(u.vormieter)}</span>`:'')).join('<br>')}</td></tr>`;}).join('')+
+      `<tr><td style="padding:9px 14px;text-align:right;font-weight:700;border-top:2px solid var(--line)">Summe</td><td style="padding:9px 14px;text-align:center;font-weight:800;color:var(--danger);border-top:2px solid var(--line)">${snap.leer_n!=null?snap.leer_n:leer.length}</td><td style="border-top:2px solid var(--line)"></td></tr>`+
+      '</tbody></table>';
+    return;
+  }
+  // Fallback: aus Nahaus berechnen (falls noch kein Mieterkonten-Snapshot mit Leerstand vorliegt)
+  const KAT={APARTMENT:'Wohnung',RESIDENTIAL_UNIT:'Wohnung',COMMERCIAL:'Gewerbe',COMMERCIAL_UNIT:'Gewerbe',GARAGE:'Garage',PARKING:'Stellplatz',PARKING_SPACE:'Stellplatz',OUTDOOR_PARKING:'Stellplatz',OFFICE:'Büro',STORAGE:'Lager'};
+  const [un,ob,mv]=await Promise.all([
+    sb.from('nahaus_einheiten').select('id,property_id,w_id_text,label,kategorie_typ'),
+    sb.from('nahaus_objekte').select('id,h_id_text,name').eq('geloescht',false),
+    sb.from('nahaus_mietverhaeltnisse').select('unit_id,is_current,is_rented,end_date,start_date,mieter_namen')
+  ]);
+  if(!$('leerKpis'))return;
+  if(un.error){ $('leerKpis').innerHTML='<div class="kpi"><div class="l">Leerstand</div><div class="v">—</div><div class="h">bitte einloggen</div></div>'; return; }
+  const OBJ={}; (ob.data||[]).forEach(o=>{OBJ[o.id]={kz:o.h_id_text,name:o.name};});
+  const MV={}; (mv.data||[]).forEach(m=>{(MV[m.unit_id]=MV[m.unit_id]||[]).push(m);});
+  const units=(un.data||[]).map(u=>{
+    const list=MV[u.id]||[];
+    const rented=!!list.find(x=>x.is_current&&x.is_rented);
+    const letzter=list.slice().sort((a,b)=>String(b.end_date||b.start_date||'').localeCompare(String(a.end_date||a.start_date||'')))[0];
+    const o=OBJ[u.property_id]||{};
+    return {kz:o.kz||'', oname:o.name||'', einheit:u.label||u.w_id_text||'', kat:KAT[u.kategorie_typ]||u.kategorie_typ||'', rented,
+      letzterMieter: rented?null:((letzter&&letzter.mieter_namen)||null)};
+  });
+  const wohn=units.filter(u=>/Wohnung/.test(u.kat));
+  const leer=wohn.filter(u=>!u.rented);
+  const quote=wohn.length?(leer.length/wohn.length*100):0;
+  $('leerKpis').innerHTML=[
+    ['Leerstehende Wohnungen',leer.length,'danger','kein laufendes Mietverhältnis'],
+    ['Wohnungen gesamt',wohn.length,'',''],
+    ['Leerstandsquote',quote.toFixed(1).replace('.',',')+' %',quote>0?'warn':'ok',''],
+    ['Vermietete Wohnungen',wohn.length-leer.length,'ok','']
+  ].map(k=>`<div class="kpi"><div class="l">${k[0]}</div><div class="v"${k[2]?` style="color:var(--${k[2]})"`:''}>${k[1]}</div>${k[3]?`<div class="h">${k[3]}</div>`:''}</div>`).join('');
+  // je Objekt
+  const byObj={}; leer.forEach(u=>{(byObj[u.kz]=byObj[u.kz]||[]).push(u);});
+  const objKeys=Object.keys(byObj).sort((a,b)=>byObj[b].length-byObj[a].length||a.localeCompare(b));
+  if(!leer.length){ $('leerListe').innerHTML='<div class="note" style="margin:0">Keine leerstehenden Wohnungen. 🎉</div>'; return; }
+  $('leerListe').innerHTML='<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>'+
+    ['Objekt','Leer','Einheiten (letzter Mieter)'].map((h,i)=>`<th style="text-align:${i===1?'center':'left'};padding:7px 14px;color:var(--muted);font-size:10.5px;text-transform:uppercase;border-bottom:1px solid var(--line)">${h}</th>`).join('')+'</tr></thead><tbody>'+
+    objKeys.map(kz=>{const arr=byObj[kz];return `<tr><td style="padding:7px 14px;font-weight:700;border-bottom:1px solid var(--bord2)">${esc(kz||'—')}${arr[0].oname?`<div style="font-size:11px;color:var(--muted);font-weight:400">${esc(arr[0].oname)}</div>`:''}</td>
+      <td style="padding:7px 14px;text-align:center;font-weight:800;color:var(--danger);border-bottom:1px solid var(--bord2)">${arr.length}</td>
+      <td style="padding:7px 14px;border-bottom:1px solid var(--bord2)">${arr.map(u=>esc(u.einheit)+(u.letzterMieter?` <span style="color:var(--muted)">· ${esc(u.letzterMieter)}</span>`:'')).join('<br>')}</td></tr>`;}).join('')+
+    `<tr><td style="padding:9px 14px;text-align:right;font-weight:700;border-top:2px solid var(--line)">Summe leerstehende Wohnungen</td><td style="padding:9px 14px;text-align:center;font-weight:800;color:var(--danger);border-top:2px solid var(--line)">${leer.length}</td><td style="border-top:2px solid var(--line)"></td></tr>`+
     '</tbody></table>';
 }
 let OPCHART=null;
