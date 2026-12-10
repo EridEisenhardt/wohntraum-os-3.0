@@ -93,10 +93,10 @@ async function load(){
     sb.from('firmenkonten').select('gesellschaft'),
     sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
     sb.from('monatswechsel_fixkosten').select('quell_objekt,betrag,aktiv').eq('aktiv',true),
-    sb.from('mieterkonto_miete_snapshot').select('objekt,kaltmiete_monat')
+    sb.from('mieterkonto_miete_snapshot').select('objekt,kaltmiete_monat,warmmiete_monat')
   ]);
   // Kaltmiete je Objekt aus den Mieterkonten (aktuelle Mietverträge inkl. OS-Mietänderungen); Fallback: Nahaus
-  const mkKalt={}; (mkm.error?[]:mkm.data||[]).forEach(r=>{ if(r.objekt!=null) mkKalt[norm(r.objekt)]=(Number(r.kaltmiete_monat)||0)*12; });
+  const mkKalt={}, mkNeben={}; (mkm.error?[]:mkm.data||[]).forEach(r=>{ if(r.objekt==null)return; const kalt=Number(r.kaltmiete_monat)||0, warm=Number(r.warmmiete_monat)||0; mkKalt[norm(r.objekt)]=kalt*12; mkNeben[norm(r.objekt)]=Math.max(0,(warm-kalt))*12; });
   const zah=(wz.error?[]:wz.data||[]).filter(z=>z.aktiv!==false);
   const firmen=(fk.error?[]:fk.data||[]).map(f=>f.gesellschaft).filter(Boolean);
 
@@ -115,13 +115,13 @@ async function load(){
     kennung:o.kuerzel, eigentuemer:o.eigentuemer||'(ohne Gesellschaft)',
     status:o.verkaufsdatum?'verkauft':'',
     wohn_einheiten:Number(o.einheiten_gesamt)||0,
-    _miete:(mkKalt[norm(o.kuerzel)] ?? (mietByProp[o.id]||0)*12), _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _ausgaben:0, _pos:[]
+    _miete:(mkKalt[norm(o.kuerzel)] ?? (mietByProp[o.id]||0)*12), _nebenko:(mkNeben[norm(o.kuerzel)]||0), _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _ausgaben:0, _pos:[]
   }));
   // Objekte, die nur im Portfolio stehen (nicht in Nahaus), als Fallback ergänzen (z. B. V11, K10)
   const haveKz=new Set(objs.map(o=>norm(o.kennung)));
   (ap.error?[]:ap.data||[]).forEach(p=>{ if(!p.kennung||haveKz.has(norm(p.kennung)))return;
     objs.push({kennung:p.kennung, eigentuemer:p.eigentuemer||'(ohne Gesellschaft)', status:p.status||'',
-      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:(mkKalt[norm(p.kennung)] ?? (Number(p.kaltmiete_ist)||0)), _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _ausgaben:0, _pos:[]}); });
+      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:(mkKalt[norm(p.kennung)] ?? (Number(p.kaltmiete_ist)||0)), _nebenko:(mkNeben[norm(p.kennung)]||0), _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _ausgaben:0, _pos:[]}); });
 
   // Objektkürzel-Menge
   const objByCode={}; objs.forEach(o=>{ objByCode[norm(o.kennung)]=o; });
@@ -260,6 +260,7 @@ function objBlock(o){
   const lueck=o._fixLueckig?' <span class="pill" style="background:#fff4d6;color:#946200" title="Monatswechsel-Fixkosten für dieses Objekt unvollständig gepflegt – Cashflow zu positiv">⚠ Fixkosten unvollständig</span>':'';
   return '<div class="objrow"><div class="ot"><span>🏠 '+esc(o.kennung)+(o._gesName?' <span style="font-weight:400;color:#9aa1ab;font-size:11px">· '+esc(o._gesName)+'</span>':'')+(/verkauft/i.test(o.status||'')?' <span class="pill" style="background:#fdecec;color:#c0392b">verkauft</span>':'')+lueck+'</span><span class="'+cls(cf)+'">'+eur(cf)+'</span></div>'
     +'<div class="line"><span>+ Miete (kalt) p.a.</span><span class="v">'+eur(o._miete)+'</span></div>'
+    +'<div class="line"><span style="color:#9aa1ab">+ Nebenkosten/Umlagen p.a. <span title="BK/HK, Strom, WLAN usw. – was der Mieter zusätzlich zur Kaltmiete zahlt. Durchlaufend (umgelegt), daher nicht im Cashflow-Ergebnis.">ℹ︎</span></span><span class="v" style="color:#9aa1ab">'+((o._nebenko||0)?eur(o._nebenko):'0 €')+'</span></div>'
     +'<div class="line"><span>− Fixkosten p.a. (Monatswechsel, inkl. Bankrate)</span><span class="v">'+(o._ausgaben?('−'+eur(o._ausgaben)):'0 €')+'</span></div>'
     +'<div class="line"><span>− Deckungsbeitrag / Back-Office p.a.'+(we?' ('+we+' Whg.)':'')+'</span><span class="v">'+(uml?('−'+eur(uml)):'0 €')+'</span></div>'
     +'<div class="line res"><span>= Cashflow-Ergebnis p.a.</span><span class="v '+cls(cf)+'">'+eur(cf)+'</span></div></div>';
