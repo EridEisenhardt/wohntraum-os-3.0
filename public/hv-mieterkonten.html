@@ -1896,12 +1896,19 @@ async function snapshotOP(){
       .sort((a,b)=>b.saldo-a.saldo);
     const summe=r2(rk.reduce((s,x)=>s+x.saldo,0));
     const laufend=r2(rk.filter(x=>x.aktiv).reduce((s,x)=>s+x.saldo,0));
-    await sb.from('mieterkonto_snapshot').upsert({datum:today,summe,summe_laufend:laufend,summe_beendet:r2(summe-laufend),n:rk.length,posten,generated_at:new Date().toISOString()},{onConflict:'datum'});
-    // Kaltmiete-Rollroll je Objekt aus den aktuellen Mietverträgen (Quelle für die Cashflow-Übersicht)
+    // Leerstand: Einheiten (obj|einheit) mit Mietverhältnis-Historie, aber ohne laufendes (aktives) Mietverhältnis
+    const grpL={};
+    for(const x of Object.values(calc.res)){ const mk=x.mk; const key=(mk.obj||'')+'|'+uName(mk.einheit); const g=(grpL[key]=grpL[key]||{obj:mk.obj||'',einheit:uName(mk.einheit),aktiv:false,alt:[]}); if(x.aktiv)g.aktiv=true; else g.alt.push(ed(mk).mieter||''); }
+    const leerList=Object.values(grpL).filter(g=>!g.aktiv).map(g=>({obj:g.obj,einheit:g.einheit,vormieter:g.alt[0]||''})).sort((a,b)=>String(a.obj).localeCompare(String(b.obj))||String(a.einheit).localeCompare(String(b.einheit)));
+    await sb.from('mieterkonto_snapshot').upsert({datum:today,summe,summe_laufend:laufend,summe_beendet:r2(summe-laufend),n:rk.length,posten,leer_n:leerList.length,leerstand:leerList,generated_at:new Date().toISOString()},{onConflict:'datum'});
+    // Kaltmiete + Nebenkosten-Komponenten je Objekt aus den aktuellen Mietverträgen (Quelle für die Cashflow-Übersicht/Reports)
     const mByObj={};
     for(const x of Object.values(calc.res)){ if(!x.aktiv) continue; const mk=x.mk, o=mk.obj||''; if(!o) continue; const st=stufeAt(mk,curM); if(!st) continue;
-      const g=(mByObj[o]=mByObj[o]||{kalt:0,warm:0,n:0}); g.kalt+=Number(st.kalt||0); g.warm+=Number(st.total||0); g.n++; }
-    const mRows=Object.keys(mByObj).map(o=>({objekt:o,kaltmiete_monat:r2(mByObj[o].kalt),warmmiete_monat:r2(mByObj[o].warm),einheiten_vermietet:mByObj[o].n,stand:today,generated_at:new Date().toISOString()}));
+      const g=(mByObj[o]=mByObj[o]||{kalt:0,warm:0,bk:0,hk:0,strom:0,sonst:0,others:{},n:0});
+      g.kalt+=Number(st.kalt||0); g.warm+=Number(st.total||0); g.bk+=Number(st.bk||0); g.hk+=Number(st.hk||0); g.strom+=Number(st.strom||0); g.sonst+=Number(st.sonst||0);
+      (st.others||[]).forEach(it=>{ const t=(it.t||'Sonstiges').trim()||'Sonstiges'; g.others[t]=(g.others[t]||0)+(Number(it.b)||0); });
+      g.n++; }
+    const mRows=Object.keys(mByObj).map(o=>{ const g=mByObj[o]; return {objekt:o,kaltmiete_monat:r2(g.kalt),warmmiete_monat:r2(g.warm),bk_monat:r2(g.bk),hk_monat:r2(g.hk),strom_monat:r2(g.strom),sonst_monat:r2(g.sonst),others_json:Object.keys(g.others).map(t=>({t,b:r2(g.others[t])})),einheiten_vermietet:g.n,stand:today,generated_at:new Date().toISOString()}; });
     if(mRows.length) await sb.from('mieterkonto_miete_snapshot').upsert(mRows,{onConflict:'objekt'});
   }catch(e){}
 }
