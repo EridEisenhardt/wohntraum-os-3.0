@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Ratenzahlungen</title>
+<title>Register Ratenzahlungen</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/os-basiszins.js?v=20261209a"></script>
 <script src="/os-dateiname.js?v=20261026a"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
 <style>
@@ -46,7 +47,7 @@ a.pdf{font-size:12px;color:var(--accent);text-decoration:none}
 .wrap,.main,.layout,main{max-width:none!important;margin-left:0!important;margin-right:0!important}
 </style></head><body>
 <div class="hdr">
-  <div><div class="hdr-title">Ratenzahlungen</div><div class="hdr-sub">Laufende Ratenzahlungs­vereinbarungen erfassen · Sonderzahlungen passen Zins &amp; Tilgung an</div></div>
+  <div><div class="hdr-title">Register Ratenzahlungen</div><div class="hdr-sub">Laufende Ratenzahlungs­vereinbarungen erfassen · Sonderzahlungen passen Zins &amp; Tilgung an</div></div>
   <span style="display:flex;gap:8px"><button class="btn" onclick="openNeu()">+ Alte Vereinbarung (mit PDF)</button><button class="btn btn-accent" onclick="addRow()">+ Neue Vereinbarung</button></span>
 </div>
 <div id="neuOv" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:60;align-items:center;justify-content:center" onclick="if(event.target===this)closeNeu()">
@@ -61,7 +62,7 @@ a.pdf{font-size:12px;color:var(--accent);text-decoration:none}
       <label>Rate / Monat (€)<input id="n_rate" type="number" step="0.01" style="width:100%"></label>
       <label>Vertrags-/Startdatum<input id="n_start" type="date" style="width:100%"></label>
       <label>Status<input id="n_status" list="statusDL" value="laufend" style="width:100%"></label>
-      <label>Basiszins %<input id="n_bz" type="number" step="0.01" value="1.27" style="width:100%"></label>
+      <label>Basiszins %<input id="n_bz" type="number" step="0.01" value="1.52" style="width:100%"></label>
       <label>Zuschlag %<input id="n_zu" type="number" step="0.01" value="5" style="width:100%"></label>
       <label style="grid-column:1/-1">Konto (IBAN)<input id="n_iban" placeholder="DE.." style="width:100%"></label>
       <label style="grid-column:1/-1">Konto-Info (Bank/Inhaber)<input id="n_kinfo" style="width:100%"></label>
@@ -77,7 +78,7 @@ a.pdf{font-size:12px;color:var(--accent);text-decoration:none}
   <div class="bar">
     <input type="text" id="q" placeholder="Mieter / Objekt…" oninput="render()">
     <select id="fArt" onchange="render()"><option value="">Alle Arten</option><option value="mietschulden">Mietschulden</option><option value="kaution">Kaution</option><option value="bka">BKA (Betriebskostenabrechnung)</option></select>
-    <select id="fStatus" onchange="render()"><option value="">Alle Status</option><option>laufend</option><option>abgeschlossen</option><option>gekündigt</option><option>Verzug</option><option>Inkasso</option></select>
+    <select id="fStatus" onchange="render()"><option value="">Alle Status</option><option>beantragt</option><option>laufend</option><option>abgeschlossen</option><option>gekündigt</option><option>Verzug</option><option>Inkasso</option><option>ausgesetzt</option><option>in Klärung</option><option>notariell</option></select>
     <span class="count" id="cnt" style="font-size:12px;color:var(--muted)"></span>
     <span style="margin-left:auto;display:flex;gap:6px"><button class="btn btn-accent" id="vList" onclick="setView('liste')">Liste</button><button class="btn" id="vDetail" onclick="setView('detail')">Ratenzahlung (Detail)</button></span>
   </div>
@@ -106,7 +107,7 @@ a.pdf{font-size:12px;color:var(--accent);text-decoration:none}
   </div>
 </div>
 <div class="toast" id="toast"></div>
-<datalist id="statusDL"><option>laufend</option><option>abgeschlossen</option><option>gekündigt</option><option>Verzug</option><option>Inkasso</option><option>ausgesetzt</option><option>in Klärung</option><option>notariell</option></datalist>
+<datalist id="statusDL"><option>beantragt</option><option>laufend</option><option>abgeschlossen</option><option>gekündigt</option><option>Verzug</option><option>Inkasso</option><option>ausgesetzt</option><option>in Klärung</option><option>notariell</option></datalist>
 <script>
 /* Dateiname nach Schema Objekt_WE_NACHNAME Vorname_Datum_Beschreibung; Objektkürzel aus dem Mietkonto */
 function rzDatei(r,thema,datum){const kz=String(r.konto_info||'').split(' – ')[0].trim()||String(r.objekt||'').split(/[ ,]/)[0];return OsDateiname.mieter({kz,einheit:r.wohnung||'',name:r.mieter||'Mieter',datum,thema});}
@@ -160,14 +161,17 @@ function togF(id){ if(OPENF.has(id))OPENF.delete(id); else OPENF.add(id); const 
 function setView(v,keep){if(!keep)OPEN_ID=null;view=v;const a=$('vList'),b=$('vDetail');if(a)a.className='btn'+(v==='liste'?' btn-accent':'');if(b)b.className='btn'+(v==='detail'?' btn-accent':'');render();}
 function openDetail(id){OPEN_ID=id;setView('detail',true);window.scrollTo({top:0});setTimeout(function(){const box=document.getElementById('sonder_'+id);if(box){const c=box.closest('.card');if(c){c.scrollIntoView({behavior:'smooth',block:'center'});c.style.boxShadow='0 0 0 2px var(--accent)';setTimeout(function(){c.style.boxShadow='';},1600);}}},60);}
 function listeHTML(list){
-  let h='<div class="scroll"><table style="min-width:900px"><thead><tr><th style="text-align:left">Mieter</th><th style="text-align:left">Art</th><th style="text-align:left">Objekt · Whg</th><th style="text-align:left">Status</th><th style="text-align:left">Rate '+MONATE[new Date().getMonth()]+' '+new Date().getFullYear()+'</th><th>Forderung</th><th style="text-align:left">Anlagen</th><th></th></tr></thead><tbody>';
+  const th=(k,l,al)=>'<th style="cursor:pointer;white-space:nowrap'+(al?';text-align:left':'')+'" onclick="sortSetzen(\''+k+'\')" title="Klick sortiert">'+l+(SORT.k===k?(SORT.ab?' (absteigend)':' (aufsteigend)'):'')+'</th>';
+  let h='<div class="scroll"><table style="min-width:900px"><thead><tr>'+th('mieter','Mieter',1)+th('art','Art',1)+th('objekt','Objekt · Whg',1)+th('status','Status',1)+'<th style="text-align:left">Rate '+MONATE[new Date().getMonth()]+' '+new Date().getFullYear()+'</th>'+th('forderung','Forderung')+'<th style="text-align:left">Anlagen</th><th></th></tr></thead><tbody>';
   h+=list.map(r=>{const c=calcOf(r);const ok=c&&!c.withSz.fail;const lz=ok?c.withSz.rows.length+' Raten':'—';const zi=ok?eur(c.withSz.totalZins):'—';const sz=(r.sonderzahlungen||[]).filter(s=>num(s.betrag)>0).length;
-    return '<tr><td style="text-align:left;font-weight:600">'+esc(r.mieter||'')+'</td>'+'<td style="text-align:left">'+artBadge(r.art)+'</td>'
-      +'<td style="text-align:left">'+esc((r.objekt||'')+(r.wohnung?' · '+r.wohnung:''))+'</td>'
-      +'<td style="text-align:left">'+esc(r.status||'')+dsBadge(r)+'</td>'+'<td style="text-align:left">'+rateBadge(r)+'</td>'
+    const fk=(art,v)=>' style="text-align:left;cursor:pointer" title="Klick filtert nach diesem Wert, nochmal Klick hebt den Filter auf" onclick="zellFilter(\''+art+'\',this.dataset.v)" data-v="'+esc(v)+'"';
+    const ant=r.status==='beantragt';
+    return '<tr'+(ant?' style="background:#fdf3dc;box-shadow:inset 4px 0 0 #b7791f"':'')+'><td'+fk('q',r.mieter||'')+'><b>'+esc(r.mieter||'')+'</b>'+(ant?'<div style="font-size:11px;font-weight:700;color:#8a5a00;margin-top:2px">Neuer Antrag – Vereinbarung erstellen</div>':'')+'</td>'+'<td'+fk('art',r.art||'mietschulden')+'>'+artBadge(r.art)+'</td>'
+      +'<td'+fk('q',r.objekt||'')+'>'+esc((r.objekt||'')+(r.wohnung?' · '+r.wohnung:''))+'</td>'
+      +'<td'+fk('status',r.status||'')+'>'+esc(r.status||'')+dsBadge(r)+'</td>'+'<td style="text-align:left">'+rateBadge(r)+'</td>'
       +'<td style="white-space:nowrap"><span style="cursor:pointer;font-weight:700" onclick="togF(\''+r.id+'\')" title="Details ein-/ausklappen"><span id="ft_'+r.id+'" style="color:var(--accent);font-size:11px;margin-right:5px">'+(OPENF.has(r.id)?'▾':'▸')+'</span>'+eur(Number(r.forderung)||0)+'</span></td>'
       +'<td style="text-align:left">'+(r.pdf_url?'<a class="pdf" href="'+esc(r.pdf_url)+'" target="_blank">PDF</a> ':'')+(r.schreiben||[]).filter(x=>x&&x.url).map(x=>'<a class="pdf" href="'+esc(x.url)+'" target="_blank" title="'+esc(x.name+' vom '+x.datum)+'">'+(x.typ==='dokument'?'Dok.':''+esc(['','Erinnerung','Mahnung','Inkasso'][x.stufe]||'Schreiben'))+' '+esc(new Date(x.datum+'T00:00:00').toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'}))+'</a> ').join('')+(r.asana_url?'<a class="pdf" href="'+esc(extUrl(r.asana_url))+'" target="_blank" rel="noopener">Asana öffnen</a>':'')+'</td>'
-      +'<td style="white-space:nowrap"><button class="btn" style="padding:4px 9px;font-size:12px" onclick="openDetail(\''+r.id+'\')" title="Vereinbarung öffnen: Details, Zahlungen, Dokumente">Öffnen</button> '
+      +'<td style="white-space:nowrap">'+(ant?'<button class="btn btn-accent" style="padding:4px 9px;font-size:12px" onclick="antragErstellen(\''+r.id+'\')" title="Vereinbarung mit Tilgungsplan aus dem Antrag erstellen, danach per DocuSign senden">Vereinbarung erstellen</button> ':'')+'<button class="btn" style="padding:4px 9px;font-size:12px" onclick="openDetail(\''+r.id+'\')" title="Vereinbarung öffnen: Details, Zahlungen, Dokumente">Öffnen</button> '
         +'<button class="btn" style="padding:4px 9px;font-size:12px" onclick="pdfVorgang(\''+r.id+'\')" title="Vorgang als PDF">PDF</button> '
         +'<button class="btn btn-accent" style="padding:4px 9px;font-size:12px" onclick="schreibenErstellen(\''+r.id+'\')">'+((r.mahnstufe||0)>=2?'Inkasso-Schreiben':(r.mahnstufe||0)===1?'Letzte Mahnung vor Inkasso':'Zahlungserinnerung')+'</button>'
         +((r.mahnstufe||0)?'<div style="font-size:10px;margin-top:2px;color:'+((r.mahnstufe||0)>=2?'var(--red)':'#9a6700')+'">'+(['','1. Zahlungserinnerung verschickt','Letzte Mahnung verschickt','Inkasso übergeben'][Math.min(r.mahnstufe||0,3)])+(r.letzte_mahnung?' · '+r.letzte_mahnung:'')+'</div>':'')
@@ -395,8 +399,9 @@ async function saveSonder(id,arr){
 function addSonder(id){const r=ROWS.find(x=>x.id===id);const arr=(r.sonderzahlungen||[]).concat([{datum:'',betrag:''}]);saveSonder(id,arr);renderSonder(id);}
 function updSonder(id,idx,field,val){const r=ROWS.find(x=>x.id===id);const arr=(r.sonderzahlungen||[]).slice();arr[idx]=Object.assign({},arr[idx],{[field]:val});saveSonder(id,arr);}
 function delSonder(id,idx){const r=ROWS.find(x=>x.id===id);const arr=(r.sonderzahlungen||[]).slice();arr.splice(idx,1);saveSonder(id,arr);renderSonder(id);}
-async function addRow(){const r=await sb.from('zahlungsvereinbarungen').insert({mieter:'Neuer Mieter',status:'laufend',basiszins:1.27,zuschlag:5,start_datum:heuteLokal(),pos:ROWS.length}).select();if(r.error)return toast(r.error.message);ROWS.unshift(r.data[0]);render();toast('Angelegt');}
-function openNeu(){['n_mieter','n_objekt','n_whg','n_ford','n_rate','n_iban','n_kinfo','n_notiz'].forEach(i=>{if($(i))$(i).value='';});if($('n_start'))$('n_start').value='';if($('n_status'))$('n_status').value='laufend';if($('n_art'))$('n_art').value='mietschulden';if($('n_bz'))$('n_bz').value='1.27';if($('n_zu'))$('n_zu').value='5';if($('n_pdf'))$('n_pdf').value='';if($('n_msg'))$('n_msg').textContent='';$('neuOv').style.display='flex';}
+async function addRow(){const r=await sb.from('zahlungsvereinbarungen').insert({mieter:'Neuer Mieter',status:'laufend',basiszins:BZ_AKT,zuschlag:5,start_datum:heuteLokal(),pos:ROWS.length}).select();if(r.error)return toast(r.error.message);ROWS.unshift(r.data[0]);render();toast('Angelegt');}
+var BZ_AKT=1.52; setTimeout(async()=>{ try{ if(window.osBasiszins&&typeof sb!=='undefined'){ BZ_AKT=(await window.osBasiszins(sb)).satz; const e=document.getElementById('n_bz'); if(e) e.value=BZ_AKT; } }catch(e){} },300);
+function openNeu(){['n_mieter','n_objekt','n_whg','n_ford','n_rate','n_iban','n_kinfo','n_notiz'].forEach(i=>{if($(i))$(i).value='';});if($('n_start'))$('n_start').value='';if($('n_status'))$('n_status').value='laufend';if($('n_art'))$('n_art').value='mietschulden';if($('n_bz'))$('n_bz').value=String(BZ_AKT);if($('n_zu'))$('n_zu').value='5';if($('n_pdf'))$('n_pdf').value='';if($('n_msg'))$('n_msg').textContent='';$('neuOv').style.display='flex';}
 function closeNeu(){$('neuOv').style.display='none';}
 async function saveNeu(){
   const rec={mieter:$('n_mieter').value.trim()||'(ohne Name)',art:($('n_art')&&$('n_art').value)||'mietschulden',objekt:$('n_objekt').value.trim()||null,wohnung:$('n_whg').value.trim()||null,
@@ -568,9 +573,25 @@ async function delDoc(id,idx){
   if(res.error){toast('Fehler: '+res.error.message);return;}
   r.schreiben=arr; renderDocs(id);
 }
+/* Filtern durch Klick auf Mieter, Art, Objekt oder Status; Sortieren durch Klick auf die Spaltenüberschrift */
+var SORT={k:'',ab:false};
+/* Antrag des Mieters (über den Link in der Mahnung) in der Maske „Ratenzahlung erstellen“ öffnen, alles vorausgefüllt */
+async function antragErstellen(id){ const r=ROWS.find(x=>x.id===id); if(!r) return;
+  let a={}, kz='', jahr='', mail=''; try{ const {data}=await sb.from('rz_antraege').select('*').eq('zv_id',id).maybeSingle(); a=data||{}; }catch(e){}
+  const an=a.antrag||{}; mail=an.email||(String(r.notiz||'').match(/E-Mail: ([^\s·]+)/)||[])[1]||'';
+  try{ if(a.pid){ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','mietkonten/'+a.pid).maybeSingle(); kz=(data&&data.data&&data.data.obj)||''; } }catch(e){}
+  try{ const ab=String(r.bka_ref||'').split(':')[1]; if(ab){ const {data}=await sb.from('bk_abrechnungen').select('jahr').eq('id',ab).maybeSingle(); jahr=data&&data.jahr?String(data.jahr):''; } }catch(e){}
+  const ort=(String(r.objekt||'').match(/\d{5}\s+([^,]+)/)||[])[1]||'';
+  const q=new URLSearchParams({von:'antrag',zv:id,pid:a.pid||'',art:r.art==='kaution'?'kaution':r.art==='bka'?'bka':'miete',bka:r.bka_ref||'',bkajahr:jahr,mieter:r.mieter||'',whg:r.wohnung||'',objekt:r.objekt||'',obj:kz,glaeubiger:a.glaeubiger||String(r.notiz||'').replace(/^Gläubiger: ([^·]+).*$/,'$1').trim(),forderung:String(Number(r.forderung)||'').replace('.',','),rate:String(Number(r.rate)||'').replace('.',','),erste:r.start_datum||'',mail,anschrift:r.anschrift||'',ort,t:String(Date.now())});
+  (window.top||window).location.href='/vermietung/zahlungsvereinbarung?'+q.toString(); }
+function zellFilter(art,v){ const el=art==='art'?$('fArt'):art==='status'?$('fStatus'):$('q'); if(!el) return; el.value=(el.value===v)?'':v; render(); }
+function sortSetzen(k){ if(SORT.k===k) SORT.ab=!SORT.ab; else { SORT.k=k; SORT.ab=false; } render(); }
 function render(){
   const q=($('q').value||'').toLowerCase(), fs=$('fStatus').value, fa=$('fArt').value;
   const list=ROWS.filter(r=>(!fs||r.status===fs)&&(!fa||(r.art||'mietschulden')===fa)&&(!q||((r.mieter||'')+' '+(r.objekt||'')+' '+(r.wohnung||'')).toLowerCase().includes(q)));
+  /* ohne eigene Sortierung: neue Anträge zuerst, danach die zuletzt erfassten Vereinbarungen oben */
+  if(!SORT.k) list.sort((a,b)=>((b.status==='beantragt')-(a.status==='beantragt'))||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  if(SORT.k){ const v=r=>SORT.k==='forderung'?(Number(r.forderung)||0):SORT.k==='objekt'?(r.objekt||'')+' '+(r.wohnung||''):SORT.k==='art'?(r.art||'mietschulden'):(r[SORT.k]||''); list.sort((a,b)=>{ const x=v(a),y=v(b); const c=typeof x==='number'?x-y:String(x).localeCompare(String(y),'de',{numeric:true}); return SORT.ab?-c:c; }); }
   $('cnt').textContent=list.length+' von '+ROWS.length;
   if(!list.length){$('list').innerHTML='<div style="color:var(--muted);padding:20px">Keine Vereinbarungen. Mit „+ Neue Vereinbarung" erfassen.</div>';renderKpis();return;}
   if(view==='liste'){$('list').innerHTML=listeHTML(list);renderKpis();return;}
@@ -582,7 +603,9 @@ function render(){
 }
 let MIETKONTEN=[], PORTFOLIO=[];
 async function loadKonten(){try{const pr=await sb.from('portfolio_immobilien').select('kennung,adresse');PORTFOLIO=(pr&&!pr.error&&pr.data)||[];}catch(e){}const res=await sb.from('portfolio_immobilien').select('kennung,mietkonto').not('mietkonto','is',null).order('kennung');MIETKONTEN=(res.error?[]:(res.data||[])).filter(k=>k.mietkonto&&k.mietkonto.trim());}
-async function load(){await loadKonten();const res=await sb.from('zahlungsvereinbarungen').select('*').order('pos',{nullsFirst:false}).order('created_at',{ascending:false});ROWS=res.error?[]:(res.data||[]);render();dsAbgleich();}
+/* Daten neu laden, wenn man zum Reiter zurückkommt (z. B. nach dem Erstellen einer Vereinbarung in einem anderen Reiter) */
+var LADEZEIT=0; window.addEventListener('focus',()=>{ if(Date.now()-LADEZEIT>5000) load(); }); document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&Date.now()-LADEZEIT>5000) load(); });
+async function load(){LADEZEIT=Date.now();await loadKonten();const res=await sb.from('zahlungsvereinbarungen').select('*').order('pos',{nullsFirst:false}).order('created_at',{ascending:false});ROWS=res.error?[]:(res.data||[]);render();dsAbgleich();}
 /* DocuSign: Stand der versendeten Vereinbarungen; ist alles unterschrieben, wird das PDF bei den Dokumenten abgelegt */
 const DS_TXT={sent:'DocuSign: wartet auf Unterschrift',delivered:'DocuSign: vom Mieter geöffnet',completed:'DocuSign: unterschrieben',declined:'DocuSign: abgelehnt',voided:'DocuSign: zurückgezogen'};
 function dsBadge(r){const d=r.docusign;if(!d||!d.envelopeId)return '';const ok=d.status==='completed',bad=d.status==='declined'||d.status==='voided';

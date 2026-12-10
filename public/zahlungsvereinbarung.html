@@ -9,6 +9,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="/os-dateiname.js?v=20261026a"></script>
 <script src="/vertrag-pdf.js?v=20261026a"></script>
+<script src="/os-basiszins.js?v=20261209a"></script>
 <style>
 :root{
   --ink:#1a2332;--muted:#5b6b82;--line:#d8dee8;--bg:#fff;--soft:#f4f6fa;
@@ -123,7 +124,7 @@ body{font-family:'DM Sans',-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:
     </div>
 
     <div class="two">
-      <div class="fld"><label>Basiszinssatz (% p.a.)</label><input id="basis" inputmode="decimal" value="1,27"></div>
+      <div class="fld"><label>Basiszinssatz (% p.a.)</label><input id="basis" inputmode="decimal" value="1,52"></div>
       <div class="fld"><label>Verzugszuschlag (%-Punkte)</label><input id="zuschlag" inputmode="decimal" value="5"></div>
     </div>
     <div class="calcbox">Verzugszins: <b id="zinsanzeige">6,27 % p.a.</b> &nbsp;(Basiszins + Zuschlag, §§ 247, 288 BGB)</div>
@@ -218,26 +219,30 @@ async function loadKonten(){
 }
 /* Vorbelegung aus dem Mieterkonto (Aufruf über "Neue erstellen" in den Mieterkonten) */
 var PRE=null;
+/* Übergabe-Parameter sofort beim Laden sichern: eigene Adresse, Reiter (parent) oder Hauptfenster – die Tab-Leiste kann die Adresse oben später ändern */
+const Q0=(()=>{ for(const w of [window,window.parent,window.top]){ try{ const s0=w.location.search; if(new URLSearchParams(s0).get('von')) return s0; }catch(e){} } return ''; })();
 function vorbelegen(){
-  let q; try{ q=new URLSearchParams((window.top||window).location.search); }catch(e){ q=new URLSearchParams(location.search); }
-  if(!q.get('von')) q=new URLSearchParams(location.search);
-  if(q.get('von')!=='mieterkonto') return;
-  PRE={pid:q.get('pid')||'',obj:q.get('obj')||''};
+  const q=new URLSearchParams(Q0);
+  if(!['mieterkonto','antrag'].includes(q.get('von'))) return;
+  PRE={pid:q.get('pid')||'',obj:q.get('obj')||'',bka:q.get('bka')||'',zv:q.get('zv')||'',antrag:q.get('von')==='antrag'};
   const setv=(id,v)=>{ const el=document.getElementById(id); if(el&&v) el.value=v; };
   setv('art',q.get('art')); setv('glaeubiger',q.get('glaeubiger')); setv('objekt',q.get('objekt')); setv('whg',q.get('whg'));
-  setv('mieter',q.get('mieter')); setv('forderung',q.get('forderung')); setv('ort',q.get('ort')); setv('mail',q.get('mail'));
+  setv('mieter',q.get('mieter')); setv('forderung',q.get('forderung')); setv('ort',q.get('ort')); setv('mail',q.get('mail')); setv('bkajahr',q.get('bkajahr')); setv('anschrift',q.get('anschrift')); setv('rate',q.get('rate')); setv('erste',q.get('erste'));
   const sel=document.getElementById('konto');
   if(sel&&PRE.obj){ const k=KONTEN.find(function(k){ return String(k.kennung||'').toLowerCase()===PRE.obj.toLowerCase(); }); if(k) sel.value=kontoText(k); }
   try{ artChg(); }catch(e){}
   const box=document.createElement('div');
   box.style.cssText='background:#eef4fb;border:1px solid #c9dbef;border-radius:8px;padding:10px 12px;margin:0 0 14px;font-size:13px;line-height:1.45';
   const posten=(q.get('posten')||'').split(' | ').filter(Boolean);
-  box.innerHTML='<b>Aus dem Mieterkonto übernommen</b><div>Mieter, Objekt, Wohnung, Gläubiger, Mietkonto und Forderung sind ausgefüllt. Bitte noch die monatliche Rate eintragen und alles prüfen.</div>'
+  box.innerHTML='<b>'+(PRE.antrag?'Aus dem Antrag des Mieters übernommen (Rate und Beginn wie beantragt)':PRE.bka?'Aus der Betriebskostenabrechnung übernommen':'Aus dem Mieterkonto übernommen')+'</b><div>Mieter, Objekt, Wohnung, Gläubiger, Mietkonto und Forderung sind ausgefüllt. Bitte noch die monatliche Rate eintragen und alles prüfen.</div>'
     +(posten.length?'<div style="margin-top:6px;color:#5a6472">Offene Posten: '+posten.map(esc).join(' · ')+'</div>':'');
   const anker=document.getElementById('glaeubiger'); const fld=anker&&anker.closest('.fld');
   if(fld&&fld.parentNode) fld.parentNode.insertBefore(box,fld);
   const r=document.getElementById('rate'); if(r) setTimeout(function(){ r.focus(); },50);
 }
+/* Basiszinssatz immer aktuell (Bundesbank-Satz, wie im Mahnlauf hinterlegt) */
+(async()=>{ try{ if(!window.osBasiszins) return; const b=await window.osBasiszins(_sb); const el=document.getElementById('basis'); if(el){ el.value=String(b.satz).replace('.',','); el.dispatchEvent(new Event('input')); }
+  const h=el&&el.closest('.fld')&&el.closest('.fld').parentNode&&el.closest('.fld').parentNode.parentNode.querySelector('.hint'); if(h&&/Basiszinssatz wird/.test(h.textContent)) h.textContent='Basiszinssatz wird automatisch aktuell eingesetzt: '+String(b.satz).replace('.',',')+' % seit '+b.ab.split('-').reverse().join('.')+'. Den neuen Satz zum 1.1. und 1.7. im Mahnlauf eintragen.'; }catch(e){} })();
 loadKonten().then(vorbelegen,vorbelegen);
 /* ---------- Einheitliches Vertragsdesign und DocuSign ---------- */
 let RZ_VORLAGE=null, LETZTE_ID=null;
@@ -279,7 +284,7 @@ async function dsSenden(){const info=document.getElementById('saveInfo'),btn=doc
       nachricht:'Guten Tag,\n\nanbei erhalten Sie die besprochene Ratenzahlungsvereinbarung zur Unterschrift. Bitte lesen Sie sie in Ruhe durch und unterschreiben Sie an der markierten Stelle.\n\nMit freundlichen Grüßen\n'+d.V.vermieter});
     if(r.zustimmung){window.open(r.zustimmung,'_blank');info.textContent='DocuSign braucht noch einmal die Zustimmung. Danach bitte erneut senden.';btn.disabled=false;return;}
     await _sb.from('zahlungsvereinbarungen').update({docusign:{envelopeId:r.envelopeId,status:r.status||'sent',gesendet:new Date().toISOString(),email:mail,unterzeichner:signer.map(s=>({name:s.name,email:s.email,status:'sent'}))}}).eq('id',LETZTE_ID);
-    info.innerHTML='Über DocuSign gesendet. Den Stand siehst du im <a href="/vermietung/zahlungsvereinbarung-register" target="_top" style="color:var(--accent);font-weight:600">Register</a>.';}
+    info.innerHTML='Über DocuSign gesendet. Den Stand siehst du im <a href="/vermietung/zahlungsvereinbarung-register?t='+Date.now()+'" target="_top" style="color:var(--accent);font-weight:600">Register</a>.';}
   catch(e){info.textContent='Nicht gesendet: '+(e.message||e);btn.disabled=false;}}
 async function finalSave(){
   const warn=document.getElementById('warn'); warn.style.display='none';
@@ -295,11 +300,12 @@ async function finalSave(){
     start_datum:document.getElementById('erste').value||null, status:'laufend', sonderzahlungen:[],
     konto_iban:_k?(_k.iban||null):null,
     konto_info:_k?(objLabel(_k).trim()||null):null,
-    art:({kaution:'kaution',bka:'bka'})[document.getElementById('art').value]||'mietschulden',
+    art:({kaution:'kaution',bka:'bka'})[document.getElementById('art').value]||'mietschulden', bka_ref:(PRE&&PRE.bka)||null,
     notiz:'Gläubiger: '+g('glaeubiger')+(nachtrag?(' · Nachtrag bestehender Vereinbarung'+(urspr?(' vom '+urspr):'')+' · '+gezahlt+' Rate(n) bereits gezahlt'):'') };
   gen(); // Vorschau mit aktuellen Werten sicherstellen
   const info=document.getElementById('saveInfo'); info.textContent='Speichere …';
-  const res=await _sb.from('zahlungsvereinbarungen').insert(rec).select();
+  /* Antrag des Mieters: die beantragte Zeile im Register wird zur Vereinbarung (kein zweiter Eintrag) */
+  const res=PRE&&PRE.zv?await _sb.from('zahlungsvereinbarungen').update(rec).eq('id',PRE.zv).select():await _sb.from('zahlungsvereinbarungen').insert(rec).select();
   if(res.error){ info.textContent='Fehler: '+res.error.message; return; }
   const id=res.data&&res.data[0]&&res.data[0].id;
   // Vertrag als PDF erzeugen und übernehmen
@@ -317,7 +323,7 @@ async function finalSave(){
   }catch(e){}
   if(PRE&&PRE.pid&&id){ try{ localStorage.setItem('zv_neu',JSON.stringify({pid:PRE.pid,id:id})); }catch(e){} }
   LETZTE_ID=id; const db=document.getElementById('dsBtn'); if(db&&id&&RZ_VORLAGE){ db.disabled=false; db.title='Vertrag an den Mieter und an Eric zur Unterschrift senden'; }
-  info.innerHTML='Ins Register übernommen (inkl. Vertrags-PDF). <a href="/vermietung/zahlungsvereinbarung-register" target="_top" style="color:var(--accent);font-weight:600">Register öffnen</a>'
+  info.innerHTML='Ins Register übernommen (inkl. Vertrags-PDF). <a href="/vermietung/zahlungsvereinbarung-register?t='+Date.now()+'" target="_top" style="color:var(--accent);font-weight:600">Register öffnen</a>'
     +(PRE&&PRE.pid?' · <a href="/hausverwaltung/mieterkonten" target="_top" style="color:var(--accent);font-weight:600">Zurück zum Mieterkonto</a> (wird dort automatisch verknüpft)':'');
 }
 const ART={
