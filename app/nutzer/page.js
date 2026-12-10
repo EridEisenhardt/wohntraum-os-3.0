@@ -11,11 +11,11 @@ export default function NutzerPage() {
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState(null)
 
-  const [selRole, setSelRole] = useState('backoffice')
+  const [selRole, setSelRole] = useState('hausverwaltung')
   const [permMap, setPermMap] = useState({})
   const [permBusy, setPermBusy] = useState(false)
 
-  const [nu, setNu] = useState({ full_name: '', email: '', role: 'backoffice', password: '' })
+  const [nu, setNu] = useState({ full_name: '', email: '', role: 'hausverwaltung', password: '' })
   const [nuBusy, setNuBusy] = useState(false)
   const [nuInfo, setNuInfo] = useState(null)
 
@@ -28,7 +28,7 @@ export default function NutzerPage() {
     setNuInfo(data && data.tempPassword
       ? 'Nutzer angelegt. Temporäres Passwort: ' + data.tempPassword + ' (bitte sicher weitergeben).'
       : 'Nutzer angelegt.')
-    setNu({ full_name: '', email: '', role: 'backoffice', password: '' })
+    setNu({ full_name: '', email: '', role: 'hausverwaltung', password: '' })
     load()
   }
 
@@ -124,7 +124,7 @@ export default function NutzerPage() {
                 {isAdmin ? (
                   <select value={p.role} onChange={(e) => changeRole(p, e.target.value)} style={{ maxWidth: 220 }}
                     title={appRoleDesc[p.role]}>
-                    {APP_ROLES.map((r) => <option key={r} value={r}>{appRoleLabel[r]}</option>)}
+                    {(APP_ROLES.includes(p.role) ? APP_ROLES : [p.role, ...APP_ROLES]).map((r) => <option key={r} value={r}>{appRoleLabel[r] || r}</option>)}
                   </select>
                 ) : (
                   <span className="badge" title={appRoleDesc[p.role]}>{appRoleLabel[p.role] || p.role}</span>
