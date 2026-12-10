@@ -601,7 +601,7 @@ async function schreibenErstellen(id,zeigen,R0){ const R=R0||ergebnis(), x=R.mv[
   try{ await jsPdfLaden(); await mkVorladen([x]); const doc=schreibenPdf(x), name=dateiNameMv(x.m); let zus=null; try{ zus=await mitSchuetz(doc,id); }catch(e){ toast('Schütz-Einzelabrechnung konnte nicht angehängt werden: '+(e.message||e),6000); }
     if(w) w.location.href=zus?URL.createObjectURL(new Blob([zus],{type:'application/pdf'})):doc.output('bloburl');
     const r=await odApi({aktion:'objektbasis',kz:[D.o.kz]}); const Bs=(r.objekte||{})[D.o.kz]; if(!Bs) throw new Error('Kein Objektordner für '+D.o.kz+' gefunden.');
-    const t04=(Bs.top||[]).find(t=>/^04 /.test(t))||'04 Betriebskosten', ziel=await abrOrdner(Bs,t04); await odApi({aktion:'anlegen',pfad:ziel});
+    const t04=bkTop(Bs.top), ziel=await abrOrdner(Bs,t04); await odApi({aktion:'anlegen',pfad:ziel});
     const up=await odApi({aktion:'hochladen',pfad:ziel,name,daten:zus?b64Von(zus):doc.output('datauristring').split(',')[1],typ:'application/pdf'});
     const patch={schreiben_am:new Date().toISOString(),schreiben_datei:{od:up.item.id,n:up.item.name,pfad:ziel+'/'+up.item.name}}; await sb.from('bk_mietverhaeltnisse').update(patch).eq('id',id); Object.assign(x.m,patch);
     let mkT=''; try{ mkT=await insMieterkonto(x); }catch(e){ mkT=' Mieterkonto nicht aktualisiert: '+(e.message||e); }
@@ -803,7 +803,7 @@ async function belegmappe(btn){ const w=window.open('','_blank'); const alt=btn.
     const name=odSafe(o.kz+'_'+new Date().toISOString().slice(0,10)+'_Belegmappe Betriebskosten '+JAHR)+'.pdf';
     /* Ablage in OneDrive: kleine Dateien direkt, große über eine Upload-Sitzung in Teilen */
     try{ const rB=await odApi({aktion:'objektbasis',kz:[o.kz]}), Bs=(rB.objekte||{})[o.kz]; if(!Bs) throw new Error('Kein Objektordner für '+o.kz+' gefunden.');
-      const t04=(Bs.top||[]).find(t=>/^04 /.test(t))||'04 Betriebskosten', ziel=await abrOrdner(Bs,t04); await odApi({aktion:'anlegen',pfad:ziel});
+      const t04=bkTop(Bs.top), ziel=await abrOrdner(Bs,t04); await odApi({aktion:'anlegen',pfad:ziel});
       if(bytes.length<=3*1024*1024){ let b64=''; for(let j=0;j<bytes.length;j+=32768) b64+=String.fromCharCode.apply(null,bytes.subarray(j,j+32768)); await odApi({aktion:'hochladen',pfad:ziel,name,daten:btoa(b64),typ:'application/pdf'}); }
       else { const ss=await odApi({aktion:'sitzung',pfad:ziel,name}), N=bytes.length, T=10*1024*1024;
         for(let a=0;a<N;a+=T){ const e=Math.min(N,a+T); btn.textContent='Speichere in OneDrive '+Math.round(e/N*100)+' % …';
@@ -938,7 +938,7 @@ async function kVorschlaege(){ K.lade='Lade die Belege '+JAHR+' von '+D.o.kz+' a
 const ORDNER_WORT={allgemeinstrom:['strom'],frischwasser:['frischwasser','wasser'],schmutzwasser:['schmutzwasser','abwasser','kanal'],niederschlagswasser:['niederschlag','abwasser'],mullgebuhren:['mull','abfall'],grundsteuer:['grundsteuer','grundbesitz'],
   versicherungen:['versicherung'],heizkosten:['heiz','gas','ol','warme','schutz'],warmwasser:['heiz','warmwasser','schutz'],gebaudereinigung:['reinigung'],gartenpflege:['garten'],hausmeister:['hausmeister'],schornsteinfeger:['schornstein'],strassenreinigung:['strassenreinigung','grundbesitz'],rauchwarnmelder:['rauch'],'kabel antenne':['kabel','antenne','tv']};
 async function kOrdner(){ const w=window.open('','_blank'); try{ const r=await odApi({aktion:'objektbasis',kz:[D.o.kz]}); const B=(r.objekte||{})[D.o.kz]; if(!B) throw new Error('Kein Objektordner für '+D.o.kz+' gefunden.');
-    const top=(await odApi({aktion:'ordner',pfad:B.basis})).eintraege||[]; const t04=top.find(x=>x.ordner&&/^04 /.test(x.name)); if(!t04) throw new Error('Ordner 04 Betriebskosten nicht gefunden.');
+    const top=(await odApi({aktion:'ordner',pfad:B.basis})).eintraege||[]; const t04=(n=>n?top.find(x=>x.name===n):null)(bkTop(top.filter(x=>x.ordner).map(x=>x.name),true)); if(!t04) throw new Error('Ordner 04 Betriebskosten nicht gefunden.');
     const unter=((await odApi({aktion:'ordner',pfad:B.basis+'/'+t04.name})).eintraege||[]).filter(x=>x.ordner); const kn=norm(K.name), wo=ORDNER_WORT[kn]||[kn.split(' ')[0]];
     const hit=unter.find(x=>norm(x.name)===kn)||unter.find(x=>wo.some(t=>norm(x.name).includes(t)))||unter.find(x=>kn.includes(norm(x.name)));
     const ziel=hit||t04; if(!ziel.web) throw new Error('Kein Link zum Ordner.'); if(w) w.location.href=ziel.web; else window.open(ziel.web,'_blank');
@@ -986,6 +986,8 @@ async function kHochDatei(f){ if(!f) return; if(f.size>20*1024*1024){ toast('Dat
   K.lade='Lade hoch …'; kNeu2();
   try{ const b=await belegSpeicherHoch(f); K.lade=''; await belegVorbereiten(b,f); }
   catch(e){ K.lade=''; toast('Hochladen fehlgeschlagen: '+(e.message||e),7000); kNeu2(); } }
+/* Betriebskosten-Hauptordner: der Ordner mit „Betriebskosten“ im Namen (z. B. „04 Betriebskosten“, bei älteren Objekten „02 Betriebskosten“), sonst der 04-Ordner */
+function bkTop(top,ohneStandard){ const L=top||[]; return L.find(t=>/betriebskosten/i.test(t))||L.find(t=>/^04 /.test(t))||(ohneStandard?'':'04 Betriebskosten'); }
 /* Ablage der Schreiben und der Belegmappe: vorhandenen Ordner „BK-Abrechnungen“ (auch „01 BK-Abrechnungen“) nutzen, darin das Jahr */
 async function abrOrdner(Bs,t04){ const b=Bs.basis+'/'+t04; let n='BK-Abrechnungen';
   try{ const r=await odApi({aktion:'ordner',pfad:b}); const f=(r.eintraege||[]).find(x=>x.ordner&&/^(\d+\s+)?bk-abrechnungen$/i.test(String(x.name).trim())); if(f) n=f.name; }catch(e){}
