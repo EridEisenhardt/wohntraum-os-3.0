@@ -85,30 +85,49 @@ let OPEN={};
 function toggle(k){OPEN[k]=!OPEN[k];const c=document.querySelector('[data-k="'+CSS.escape(k)+'"]');if(c)c.classList.toggle('open',OPEN[k]);}
 
 async function load(){
-  const [ap,wz,fk]=await Promise.all([
-    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten'),
+  const [no,mv,fi,wz,fk,ap]=await Promise.all([
+    sb.from('nahaus_objekte').select('id,kuerzel,eigentuemer,einheiten_gesamt,verkaufsdatum,archiviert,geloescht').eq('geloescht',false),
+    sb.from('nahaus_mietverhaeltnisse').select('property_id,kaltmiete,is_current'),
+    sb.from('fc_finanzierungen').select('objekt,richtung,zinssatz,zinszahlung,tilgung,rate,rate_intervall,restschuld,betrag,konzernintern,aktiv'),
     sb.from('wiederkehrende_zahlungen').select('objekt,gesellschaft,betrag,turnus,zweck,aktiv'),
-    sb.from('firmenkonten').select('gesellschaft')
+    sb.from('firmenkonten').select('gesellschaft'),
+    sb.from('assetmgmt_portfolio').select('kennung,eigentuemer,status,kaltmiete_ist,kapitaldienst_eur,wohn_einheiten')
   ]);
-  const objs=(ap.error?[]:ap.data||[]);
   const zah=(wz.error?[]:wz.data||[]).filter(z=>z.aktiv!==false);
   const firmen=(fk.error?[]:fk.data||[]).map(f=>f.gesellschaft).filter(Boolean);
+
+  // Kaltmiete p.a. je Objekt aus den AKTUELLEN Mietverträgen (Nahaus)
+  const mietByProp={}; (mv.error?[]:mv.data||[]).forEach(m=>{ if(m.is_current) mietByProp[m.property_id]=(mietByProp[m.property_id]||0)+(Number(m.kaltmiete)||0); });
+  // Kapitaldienst p.a. je Objektkürzel aus den Finanzierungen (ohne konzernintern)
+  const FIV={monatlich:1,zweimonatlich:2,vierteljaehrlich:3,quartalsweise:3,halbjaehrlich:6,'halbjährlich':6,jaehrlich:12,'jährlich':12};
+  const bankByKz={}; (fi.error?[]:fi.data||[]).forEach(f=>{ if(f.aktiv===false||f.konzernintern===true||f.richtung!=='aufgenommen'||!f.objekt)return;
+    const z=(Number(f.zinssatz)||0)/100; let pa=0;
+    if(f.tilgung==='Rate'&&Number(f.rate)>0) pa=Number(f.rate)*(12/(FIV[f.rate_intervall]||1));
+    else if(f.zinszahlung==='laufend'&&z>0) pa=(Number(f.restschuld!=null?f.restschuld:f.betrag)||0)*z;
+    bankByKz[norm(f.objekt)]=(bankByKz[norm(f.objekt)]||0)+pa; });
+
+  // Objekte aus Nahaus aufbauen
+  const objs=(no.error?[]:no.data||[]).filter(o=>o.kuerzel && !o.archiviert).map(o=>({
+    kennung:o.kuerzel, eigentuemer:o.eigentuemer||'(ohne Gesellschaft)',
+    status:o.verkaufsdatum?'verkauft':'',
+    wohn_einheiten:Number(o.einheiten_gesamt)||0,
+    _miete:(mietByProp[o.id]||0)*12, _bank:bankByKz[norm(o.kuerzel)]||0, _betrieb:0, _pos:[]
+  }));
+  // Objekte, die nur im Portfolio stehen (nicht in Nahaus), als Fallback ergänzen (z. B. V11, K10)
+  const haveKz=new Set(objs.map(o=>norm(o.kennung)));
+  (ap.error?[]:ap.data||[]).forEach(p=>{ if(!p.kennung||haveKz.has(norm(p.kennung)))return;
+    objs.push({kennung:p.kennung, eigentuemer:p.eigentuemer||'(ohne Gesellschaft)', status:p.status||'',
+      wohn_einheiten:Number(p.wohn_einheiten)||0, _miete:Number(p.kaltmiete_ist)||0, _bank:Number(p.kapitaldienst_eur)||0, _betrieb:0, _pos:[]}); });
 
   // Objektkürzel-Menge
   const objByCode={}; objs.forEach(o=>{ objByCode[norm(o.kennung)]=o; });
 
-  // Firmen-Registry: name → {display, objs:[], objBetrieb:{}, firmakosten, objektCF}
+  // Firmen-Registry: name → {display, objs:[], firmakosten}
   const REG={};
   const reg=(name)=>{ const k=norm(name); if(!REG[k])REG[k]={key:k,display:name,objs:[],firmakosten:0,firmaPos:[]}; return REG[k]; };
 
   // Objekte den Gesellschaften zuordnen
-  objs.forEach(o=>{
-    const r=reg(o.eigentuemer||'(ohne Gesellschaft)');
-    const miete=Number(o.kaltmiete_ist)||0;
-    const bank=Number(o.kapitaldienst_eur)||0;
-    o._miete=miete; o._bank=bank; o._betrieb=0; o._pos=[];
-    r.objs.push(o);
-  });
+  objs.forEach(o=>{ reg(o.eigentuemer).objs.push(o); });
 
   // wiederkehrende Zahlungen: je Objekt (Betriebskosten) oder Firmenebene (Allgemeinkosten)
   // Darlehens-/Kreditraten werden ausgeschlossen — die Bankrate kommt aus dem Portfolio (Kapitaldienst), sonst Doppelzählung.
@@ -149,9 +168,10 @@ async function load(){
   renderUeber(rows);
   renderOverview(rows);
   renderCards(rows);
-  $('note').innerHTML='<b>Datenquellen &amp; Annahmen:</b> Miete = <b>Kaltmiete p.a.</b> aus Assetmanagement-Portfolio (nicht warm). '
+  $('note').innerHTML='<b>Datenquellen &amp; Annahmen:</b> Miete = <b>Kaltmiete p.a. aus den aktuellen Mietverträgen</b> (Nahaus-Mietverhältnisse, nur laufende Verträge, nicht warm). '
     +'Betriebs-/Nebenkosten je Objekt = aktive <b>wiederkehrende Zahlungen</b> (auf p.a. hochgerechnet nach Turnus), verknüpft über das Objektkürzel. '
-    +'Bankrate = <b>Kapitaldienst p.a.</b> (Zins + Tilgung) aus dem Portfolio. '
+    +'Bankrate = <b>Kapitaldienst p.a.</b> (Zins + Tilgung) aus den <b>Finanzierungen</b> (fc_finanzierungen, ohne konzerninterne Darlehen). '
+    +'Objekte, Eigentümer &amp; Einheitenzahl aus den <b>Nahaus-Objektdaten</b>. '
     +'Firmenkosten (Allgemeinkosten / Umlage Hausverwaltung / Back-Office) liegen auf <b>Gesellschaftsebene</b> (wiederkehrende Zahlungen ohne Objektbezug) und werden vom Gesellschafts-Cashflow abgezogen. '
     +'Gesellschafts-Cashflow = Σ Objekt-Cashflows − Firmenkosten. Personalkosten-Matrix und Gruppen-Fixkosten sind in dieser Version noch nicht enthalten.';
 }
