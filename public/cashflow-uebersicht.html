@@ -260,7 +260,8 @@ async function renderDeckungsbeitrag(){
       ${MON.map((_,i)=>cell(i,r=>eur2(Number(r.kosten_je_einheit)))).join('')}
       <td class="r"><b>${eur2(avgJeEinheit)}</b></td><td class="r"><b>${eur2(avgJeEinheit*12)}</b></td></tr>
     </tbody></table></div>
-    <div class="note" style="margin-top:10px"><b>Deckungsbeitrag je Wohnung:</b> die Verwaltungskosten (Back-Office), die jede Einheit pro Monat trägt — Ø <b>${eur2(avgJeEinheit)}</b> (${abg.length} abgeschlossene Monate, ${einh} Einheiten, Garagen ausgenommen). Verwaltungskosten gesamt Jahr: ${eur(jahrGes)}. Jahreswert je Wohnung: <b>${eur2(avgJeEinheit*12)}</b> — wird unten je Objekt × Anzahl Wohnungen als „− Deckungsbeitrag / Back-Office" vom Cashflow abgezogen. Quelle: gf_backoffice_umlage.</div>`;
+    <div class="note" style="margin-top:10px"><b>Deckungsbeitrag je Wohnung:</b> die Verwaltungskosten (Back-Office), die jede Einheit pro Monat trägt — Ø <b>${eur2(avgJeEinheit)}</b> (${abg.length} abgeschlossene Monate, ${einh} Einheiten, Garagen ausgenommen). Verwaltungskosten gesamt Jahr: ${eur(jahrGes)}. Jahreswert je Wohnung: <b>${eur2(avgJeEinheit*12)}</b> — wird unten je Objekt × Anzahl Wohnungen als „− Deckungsbeitrag / Back-Office" vom Cashflow abgezogen. Quelle: gf_backoffice_umlage.</div>
+    <div style="margin-top:10px;text-align:right"><button class="rep-btn" onclick="openDbReport()">📄 Detail-Report Verwaltungskosten / Einheiten (Download)</button></div>`;
   return avgJeEinheit;
 }
 function gesSym(name){const n=(name||'').toLowerCase(); if(/eric eisenhardt/.test(n)&&!/gmbh|immobilien/.test(n))return '👤'; if(/privat/.test(n))return '🏦'; if(/allgemein/.test(n))return '🧾'; return '🏢';}
@@ -422,6 +423,75 @@ function openReport(code){
 
   $('repDoc').innerHTML=h;
   $('repOv').classList.add('show');
+}
+
+// ---------- Detail-Report Verwaltungskosten / Back-Office-Umlage (Download) ----------
+const KATU={APARTMENT:'Wohnung',RESIDENTIAL_UNIT:'Wohnung',COMMERCIAL:'Gewerbe',COMMERCIAL_UNIT:'Gewerbe',GARAGE:'Garage',PARKING:'Stellplatz',PARKING_SPACE:'Stellplatz',OUTDOOR_PARKING:'Stellplatz',OFFICE:'Büro',STORAGE:'Lager'};
+async function openDbReport(){
+  $('repDoc').innerHTML='<div style="padding:30px;text-align:center;color:var(--muted)">Lädt Report …</div>';
+  $('repOv').classList.add('show');
+  const [um,ko,un,ob]=await Promise.all([
+    sb.from('gf_backoffice_umlage').select('monat,einheiten_gesamt,kosten_gesamt,kosten_backoffice,kosten_je_einheit,abgeschlossen').order('monat',{ascending:true}),
+    sb.from('backoffice_kosten').select('kategorie,bezeichnung,betrag_monat,aktiv,pos').order('pos',{ascending:true}),
+    sb.from('nahaus_einheiten').select('property_id,kategorie_typ'),
+    sb.from('nahaus_objekte').select('id,h_id_text,name').eq('geloescht',false)
+  ]);
+  const U=um.error?[]:(um.data||[]);
+  const abg=U.filter(r=>r.abgeschlossen!==false);
+  const teiler=(abg[0]&&abg[0].einheiten_gesamt)||80;
+  const nMon=(a,fn)=>a.reduce((s,r)=>s+(Number(fn(r))||0),0);
+  const jahrGes=nMon(U,r=>r.kosten_gesamt), jahrBO=nMon(U,r=>r.kosten_backoffice);
+  const avgBO=abg.length?nMon(abg,r=>r.kosten_backoffice)/abg.length:0;
+  const avgJe=abg.length?nMon(abg,r=>r.kosten_je_einheit)/abg.length:0;
+  const dfMon=m=>{const d=new Date(m);return ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'][d.getMonth()]+' '+String(d.getFullYear()).slice(2);};
+
+  let h='<div class="rep-top"><div><h2>Report · Verwaltungskosten & Back-Office-Umlage</h2>'
+    +'<div class="sub">Deckungsbeitrag je Wohnung · Teiler '+teiler+' Einheiten · Stand '+new Date().toLocaleDateString('de-DE')+'</div></div>'
+    +'<div class="rep-acts"><button class="pr" onclick="window.print()">🖨️ Drucken / PDF</button><button onclick="closeReport()">Schließen</button></div></div>';
+
+  // 1 · Kosten je Monat
+  h+='<div class="rep-sec"><h3>1 · Verwaltungskosten je Monat</h3><div style="overflow:auto"><table class="rep-t">'
+    +'<thead><tr><th>Monat</th><th>Einheiten</th><th>Kosten gesamt</th><th>davon Back-Office (umgelegt)</th><th>nicht umgelegt</th><th>€ je Einheit</th><th>Status</th></tr></thead><tbody>'
+    +U.map(r=>{const ges=Number(r.kosten_gesamt)||0,bo=Number(r.kosten_backoffice)||0;
+      return '<tr><td>'+dfMon(r.monat)+'</td><td>'+(r.einheiten_gesamt||teiler)+'</td><td>'+eur(ges)+'</td><td class="neg">'+eur(bo)+'</td><td class="q">'+eur(ges-bo)+'</td><td>'+eur2b(r.kosten_je_einheit)+'</td><td class="q">'+(r.abgeschlossen===false?'offen':'abgeschlossen')+'</td></tr>';}).join('')
+    +'<tr class="sum"><td>Ø / Summe</td><td>'+teiler+'</td><td>'+eur(jahrGes)+'</td><td>'+eur(jahrBO)+'</td><td>'+eur(jahrGes-jahrBO)+'</td><td>'+eur2b(avgJe)+'</td><td class="q">'+abg.length+' abgeschl.</td></tr>'
+    +'</tbody></table></div>'
+    +'<div class="q" style="font-size:11.5px;color:var(--muted);margin-top:6px">Back-Office (umgelegt) = der auf die Einheiten verteilte Anteil der Verwaltungskosten. „nicht umgelegt" = direkt den Objekten/Gesellschaften zugeordnete Kosten (nicht Teil der Umlage je Wohnung).</div></div>';
+
+  // 2 · Kostenarten
+  const KK=ko.error?[]:(ko.data||[]).filter(r=>r.aktiv!==false);
+  const byKat={}; KK.forEach(r=>{(byKat[r.kategorie||'Sonstiges']=byKat[r.kategorie||'Sonstiges']||[]).push(r);});
+  h+='<div class="rep-sec"><h3>2 · Kostenarten (Zusammensetzung Back-Office)</h3><table class="rep-t">'
+    +'<thead><tr><th>Kategorie</th><th>Position</th><th>€ / Monat</th></tr></thead><tbody>';
+  Object.keys(byKat).sort().forEach(kat=>{ byKat[kat].forEach((r,i)=>{ h+='<tr><td>'+(i===0?esc(kat):'')+'</td><td>'+esc(r.bezeichnung||'')+'</td><td>'+(r.betrag_monat!=null?eur2b(r.betrag_monat):'<span class="q">n. erfasst</span>')+'</td></tr>'; }); });
+  h+='</tbody></table>';
+  if(KK.every(r=>r.betrag_monat==null)) h+='<div class="q" style="font-size:11.5px;color:var(--muted);margin-top:6px">Einzelbeträge je Position sind aktuell nicht hinterlegt — maßgeblich sind die Monatssummen aus Tabelle 1 (Quelle: Monatsabschlüsse). Die Positionen zeigen, aus welchen Kostenarten sich die Verwaltungskosten zusammensetzen.</div>';
+  h+='</div>';
+
+  // 3 · Einheiten-Zusammensetzung
+  const OBJ={}; (ob.error?[]:ob.data||[]).forEach(o=>{OBJ[o.id]={kz:o.h_id_text,name:o.name};});
+  const units=(un.error?[]:un.data||[]).map(u=>({kz:(OBJ[u.property_id]||{}).kz||'—',kat:KATU[u.kategorie_typ]||u.kategorie_typ||'—'}));
+  const katCount={}; units.forEach(u=>{katCount[u.kat]=(katCount[u.kat]||0)+1;});
+  const objCount={}; units.forEach(u=>{objCount[u.kz]=objCount[u.kz]||{}; objCount[u.kz][u.kat]=(objCount[u.kz][u.kat]||0)+1; objCount[u.kz]._n=(objCount[u.kz]._n||0)+1;});
+  h+='<div class="rep-sec"><h3>3 · Einheiten-Zusammensetzung (Teiler)</h3>'
+    +'<table class="rep-t"><thead><tr><th>Kategorie</th><th>Anzahl Einheiten</th></tr></thead><tbody>'
+    +Object.keys(katCount).sort().map(k=>'<tr><td>'+esc(k)+'</td><td>'+katCount[k]+'</td></tr>').join('')
+    +'<tr class="sum"><td>Summe Einheiten (Nahaus)</td><td>'+units.length+'</td></tr>'
+    +'<tr><td class="q">offizieller Umlage-Teiler (gf_backoffice_umlage)</td><td><b>'+teiler+'</b></td></tr>'
+    +'</tbody></table>';
+  const okeys=Object.keys(objCount).filter(k=>k!=='—').sort((a,b)=>objCount[b]._n-objCount[a]._n||a.localeCompare(b));
+  h+='<details style="margin-top:8px"><summary style="font-size:12px;color:var(--accent);cursor:pointer">Aufschlüsselung je Objekt ('+okeys.length+' Objekte)</summary>'
+    +'<table class="rep-t" style="margin-top:4px"><thead><tr><th>Objekt</th><th>Einheiten</th><th>davon Wohnungen</th><th>Gewerbe</th><th>Garage/Stellpl.</th></tr></thead><tbody>'
+    +okeys.map(k=>{const c=objCount[k];const g=(c['Garage']||0)+(c['Stellplatz']||0);return '<tr><td>'+esc(k)+'</td><td>'+c._n+'</td><td>'+(c['Wohnung']||0)+'</td><td>'+(c['Gewerbe']||0)+'</td><td>'+g+'</td></tr>';}).join('')
+    +'</tbody></table></details>';
+  h+='<div class="q" style="font-size:11.5px;color:var(--muted);margin-top:6px">Hinweis: Der Umlage-Teiler ('+teiler+') stammt aus den Monatsabschlüssen (Garagen ausgenommen) und kann leicht von der aktuellen Nahaus-Einheitenzahl abweichen.</div></div>';
+
+  // Ergebnis
+  h+='<div class="rep-res"><span>Deckungsbeitrag je Wohnung &amp; Monat (Ø)</span><span>'+eur2b(avgJe)+'</span></div>'
+    +'<div class="q" style="font-size:12px;color:var(--muted);margin-top:8px;text-align:right">Ø Back-Office umgelegt '+eur(avgBO)+'/Monat ÷ '+teiler+' Einheiten = '+eur2b(avgJe)+' je Einheit · × 12 = '+eur2b(avgJe*12)+' p.a. je Wohnung</div>';
+  h+='<div class="rep-foot"><b>Datenquellen:</b> Monatswerte & Umlage = gf_backoffice_umlage (Monatsabschlüsse). Kostenarten = backoffice_kosten. Einheiten = nahaus_einheiten/-objekte. Erstellt am '+new Date().toLocaleString('de-DE')+' · Wohn(T)raum OS.</div>';
+
+  $('repDoc').innerHTML=h;
 }
 
 function renderCards(rows){
