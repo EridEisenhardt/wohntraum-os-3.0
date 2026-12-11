@@ -1042,7 +1042,7 @@ async function mahnSendung(k,v){ const i=k.indexOf('|'), datum=k.slice(0,i), nr=
   try{ await queue('mahnlaeufe/'+datum,()=>db.doc('mahnlaeufe/'+datum).set(neu)); if(MK[p.pid]) histLog(p.pid,'Änderung','Mahnung '+nr+' per Einwurf-Einschreiben, Sendungsnummer '+sn); toast('Sendungsnummer gespeichert.'); }catch(e){ toast('Nicht gespeichert: '+(e.message||e)); } }
 /* Zustellnachweis für den Boten (Einwurf in den Briefkasten) */
 function mahnZustellnachweis(k){ const i=k.indexOf('|'), d=mahnZustDoc(k.slice(0,i),k.slice(i+1)); if(d) window.open(URL.createObjectURL(d.output('blob')),'_blank'); }
-function mahnZustDoc(datum,nr){ const lauf=MAHN[datum], p=lauf&&(lauf.posten||{})[nr], mk=p&&MK[p.pid]; if(!mk||!window.jspdf){ toast('Mahnung nicht gefunden.'); return null; }
+function mahnZustDoc(datum,nr,pv){ const lauf=MAHN[datum], p=pv||(lauf&&(lauf.posten||{})[nr]), mk=p&&MK[p.pid]; if(!mk||!window.jspdf){ toast('Mahnung nicht gefunden.'); return null; }
   const o=objekte.find(q=>q.kz===mk.obj)||{}, inh=INHABER[o.ges||mk.ges]||INHABER.WT, adr=(ADR[mk.obj]||'|').split('|'), doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}), L=25, R=185; let y=22;
   doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.setTextColor(20); doc.text(inh,R,y,{align:'right'});
   y=48; doc.setFontSize(15); doc.text('Zustellnachweis',L,y); y+=7; doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.text('Einwurf in den Briefkasten durch Boten',L,y); y+=12;
@@ -1062,13 +1062,18 @@ async function mahnVorschauBlob(x){ mrMit(x.mk.pid); const pid=x.mk.pid; if(!win
     await qrLaden(); mrMit(pid); const st=MR.stufe[pid]||mahnVorschlag(x).st, B=mahnBrief(x,st,'Vorschau'); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?((mrBka()&&bkaMailAn())||mieterMails(x.mk).join(', ')):'';
     B.rzUrl=RZ_BASE+'vorschau'; B.tail=B.tail.replace(RATEN_TXT,rzText(rzZins(x,MR.datum)));
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBrief(doc,B); const blob=await mitBkaAnlage(B,doc); if(B.anlFehlt.length) toast('Anlage: '+B.anlFehlt.join('; '),7000); return blob; }
-async function mahnVorschau(pid){ const x=mahnListe().find(y=>y.mk.pid===pid); if(!x) return; const pe=mrPostenVon(pid); if(pe){ mahnPdfLaden(pe.d,pe.p.nr); return; } const w=window.open('','_blank');
-  try{ const u=URL.createObjectURL(await mahnVorschauBlob(x)); if(w) w.location.href=u; else window.open(u,'_blank'); }
+/* Vorschau-Bytes eines Mieters: Mahnung (erstellt oder Entwurf), bei Bote mit Zustellnachweis */
+async function mahnVorschauBytes(x){ const pid=x.mk.pid, pe=mrPostenVon(pid); let b, vs, zd;
+  if(pe){ b=await mahnPdfBytes(pe.d,pe.p); vs=pe.p.versand||''; zd=()=>mahnZustDoc(pe.d,pe.p.nr); }
+  else { b=new Uint8Array(await (await mahnVorschauBlob(x)).arrayBuffer()); mrMit(pid); vs=mrVersand(x); const st=MR.stufe[pid]||mahnVorschlag(x).st; zd=()=>mahnZustDoc(MR.datum,'(Vorschau)',{pid,stufe:st,betrag:mahnBrief(x,st,'Vorschau').sum}); }
+  if(!/bote|briefkasten/i.test(vs)) return [b]; const z=zd(); return z?[b,new Uint8Array(z.output('arraybuffer'))]:[b]; }
+async function mahnVorschau(pid){ const x=mahnListe().find(y=>y.mk.pid===pid); if(!x) return; const w=window.open('','_blank');
+  try{ await pdfLibLaden(); const out=await PDFLib.PDFDocument.create(); for(const b of await mahnVorschauBytes(x)){ const d=await PDFLib.PDFDocument.load(b,{ignoreEncryption:true}); for(const pg of await out.copyPages(d,d.getPageIndices())) out.addPage(pg); }
+    const u=URL.createObjectURL(new Blob([await out.save()],{type:'application/pdf'})); if(w) w.location.href=u; else window.open(u,'_blank'); }
   catch(e){ if(w) w.close(); toast('Vorschau nicht möglich: '+(e.message||e),6000); } }
 /* Alle markierten: Vorschau in einer PDF, Drucken (ohne E-Mail, bei Bote mit Zustellnachweis, je Schreiben neues Blatt) */
 async function mahnAlleVorschau(){ const L=mahnListe().filter(x=>MR.sel[x.mk.pid]); if(!L.length){ toast('Bitte zuerst Mieter markieren.'); return; } const w=window.open('','_blank');
-  try{ await pdfLibLaden(); const out=await PDFLib.PDFDocument.create(); for(let i=0;i<L.length;i++){ MR.busy='Vorschau '+(i+1)+' von '+L.length+' …'; render(); const pe=mrPostenVon(L[i].mk.pid);
-      const b=pe?await mahnPdfBytes(pe.d,pe.p):new Uint8Array(await (await mahnVorschauBlob(L[i])).arrayBuffer()); const d=await PDFLib.PDFDocument.load(b,{ignoreEncryption:true}); for(const pg of await out.copyPages(d,d.getPageIndices())) out.addPage(pg); }
+  try{ await pdfLibLaden(); const out=await PDFLib.PDFDocument.create(); for(let i=0;i<L.length;i++){ MR.busy='Vorschau '+(i+1)+' von '+L.length+' …'; render(); for(const b of await mahnVorschauBytes(L[i])){ const d=await PDFLib.PDFDocument.load(b,{ignoreEncryption:true}); for(const pg of await out.copyPages(d,d.getPageIndices())) out.addPage(pg); } }
     const u=URL.createObjectURL(new Blob([await out.save()],{type:'application/pdf'})); if(w) w.location.href=u; else window.open(u,'_blank'); }
   catch(e){ if(w) w.close(); toast('Vorschau nicht möglich: '+(e.message||e),6000); } MR.busy=false; render(); }
 async function mahnAlleDrucken(){ const L=mahnListe().filter(x=>MR.sel[x.mk.pid]); if(!L.length){ toast('Bitte zuerst Mieter markieren.'); return; } const w=window.open('','_blank');
