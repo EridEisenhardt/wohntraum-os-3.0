@@ -115,7 +115,7 @@ const azMmjj=ym=>ym.slice(5,7)+'.'+ym.slice(2,4);
 const azLetzter=ym=>{ const [y,m]=ym.split('-').map(Number); const d=new Date(Date.UTC(y,m,0)); return d.toISOString().slice(0,10); };
 const azVortag=ym=>{ const [y,m]=ym.split('-').map(Number); return new Date(Date.UTC(y,m-1,0)).toISOString().slice(0,10); };
 async function azDruckLaden(){ try{ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/kontoauszug').maybeSingle(); AZ.druck=(data&&data.data&&data.data.druck)||null; AZ.ablage=Object.assign({},AZ_ABL_STD,(data&&data.data&&data.data.ablage)||{}); }catch(e){} if(!AZ.druck) AZ.druck=Object.keys(AZ_KZ).filter(i=>AZ_DRUCK_STD.includes(AZ_KZ[i])); render(); }
-async function azDruckSpeichern(){ try{ await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/kontoauszug',data:{druck:AZ.druck,ablage:AZ.ablage||AZ_ABL_STD,am:new Date().toISOString(),von:ICH},updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); }catch(e){} }
+async function azDruckSpeichern(){ await stbSpeichern({druck:AZ.druck,ablage:AZ.ablage||AZ_ABL_STD,am:new Date().toISOString(),von:ICH}); }
 function azCard(){ if(!AZ.monat) AZ.monat=azVormonat(); if(AZ.druck==null){ AZ.druck=[]; azDruckLaden(); }
   const L=(KONTEN||[]).filter(k=>k.iban).slice().sort((a,b)=>azKz(a.iban).localeCompare(azKz(b.iban),'de',{numeric:true}));
   let h='<div class="card"><div class="ch">Monatliche Kontoauszüge</div>'
@@ -129,7 +129,7 @@ function azCard(){ if(!AZ.monat) AZ.monat=azVormonat(); if(AZ.druck==null){ AZ.d
     +L.map(k=>'<label class="klein" style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-azdr="'+esc(k.iban)+'"'+(AZ.druck.includes(k.iban)?' checked':'')+' style="min-height:0">'+esc(azKz(k.iban))+'</label>').join('')+'</div></details>';
   if(AZ.erg) h+='<details data-azerg="1"'+(AZ.offen?' open':'')+' style="margin-top:10px"><summary class="klein" style="cursor:pointer;font-weight:600">Ergebnis '+esc(azMmjj(AZ.monat))+': '+AZ.erg.filter(r=>r.ablage==='abgelegt').length+' abgelegt, '+AZ.erg.filter(r=>r.ablage==='vorhanden').length+' schon vorhanden'+(AZ.erg.some(r=>r.fehler||/^nicht/.test(r.ablage||''))?', mit Hinweisen':'')+'</summary><table class="ktab" style="margin-top:6px"><thead><tr><th>Konto</th><th class="n">Anfangssaldo</th><th class="n">Endsaldo</th><th class="n">Umsätze</th><th>Ablage</th><th>Druck</th></tr></thead><tbody>'
     +AZ.erg.map(r=>'<tr><td><b>'+esc(r.kz)+'</b></td><td class="n">'+(r.fehler?'–':eur(r.anfang))+'</td><td class="n">'+(r.fehler?'–':eur(r.ende))+'</td><td class="n">'+(r.fehler?'':r.tx.length)+'</td><td>'+(r.fehler?'<span class="neg">'+esc(r.fehler)+'</span>':r.ablage==='abgelegt'?'<span class="pill p-ok">'+(r.ersetzt?'ersetzt':'abgelegt')+'</span>':r.ablage==='vorhanden'?'<span class="pill p-warn">schon vorhanden, nicht überschrieben</span>':'<span class="neg">'+esc(r.ablage||'')+'</span>')+'</td><td>'+(r.druck&&!r.fehler?'ja':'')+'</td></tr>').join('')+'</tbody></table></details>';
-  return h+'</div>'; }
+  return h+stbHtml()+'</div>'; }
 document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&d.dataset.azerg) AZ.offen=d.open; },true);
 document.addEventListener('change',e=>{ const t=e.target; if(t.id==='az-ersetzen'){ AZ.ersetzen=t.checked; return; } if(t.id==='az-monat'){ AZ.monat=t.value||azVormonat(); AZ.erg=null; AZ.pdf=null; render(); }
   if(t.dataset&&t.dataset.azabl){ const v=/gls/i.test(t.value)?'nur GLS':'alle'; AZ.ablage=Object.assign({},AZ.ablage||AZ_ABL_STD,{[t.dataset.azabl]:v}); azDruckSpeichern(); AZ.erg=null; render(); return; }
@@ -195,6 +195,53 @@ async function azErstellen(ohneDruck){ const ym=AZ.monat||azVormonat(), von=ym+'
     toast(nA+' Auszüge abgelegt'+(nV?', '+nV+' schon vorhanden':'')+(nF?', '+nF+' mit Hinweis (siehe Liste)':'')+(D.length?' · Druck für '+D.length+' Konten geöffnet (einseitig drucken)':'')+'.',9000); }
   catch(e){ AZ.busy=''; render(); toast('Fehler: '+(e.message||e),9000); } }
 document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t) return; if(t.dataset.a==='az') azErstellen(); if(t.dataset.a==='aznur') azErstellen(true); if(t.dataset.a==='azdruck'&&AZ.pdf) azPdfDrucken(AZ.pdf); });
+/* ---------- Mail an den Steuerberater: Kontoauszüge WT und KiBo je Monat, getrennt je Gesellschaft ---------- */
+const STB_STD={an:'Dmitrij Drobyazko <dmitrij@everest.tax>',betreff:'Fibu {mm}/{jj} {ges}',text:'Hallo Herr Drobyazko,\n\nder Monat {monat} ist für {ges} in BuchhaltungsButler festgeschrieben. Die Kontoauszüge für {monatkurz} finden Sie im Anhang.\n\nViele Grüße\n{name}',ges:['WT','KiBo']};
+let STB={cfg:null,form:null,gesendet:{},busy:false,vorlage:false};
+const STB_MON=['Jan','Feb','März','Apr','Mai','Juni','Juli','Aug','Sep','Okt','Nov','Dez'];
+async function stbLaden(){ try{ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/kontoauszug').maybeSingle(); const d=(data&&data.data)||{}; STB.cfg=Object.assign({},STB_STD,d.stb||{}); STB.gesendet=d.stbGesendet||{}; }catch(e){ STB.cfg=Object.assign({},STB_STD); } render(); }
+async function stbSpeichern(patch){ try{ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/kontoauszug').maybeSingle(); const d=Object.assign({},(data&&data.data)||{},patch); await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/kontoauszug',data:d,updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); }catch(e){ toast('Nicht gespeichert: '+(e.message||e)); } }
+const stbFuellen=(s,ges,ym)=>{ const m=Number(ym.slice(5,7))-1; return String(s||'').replace(/\{mm\}/g,ym.slice(5,7)).replace(/\{jj\}/g,ym.slice(2,4)).replace(/\{ges\}/g,ges).replace(/\{monat\}/g,STB_MON[m]+' '+ym.slice(0,4)).replace(/\{monatkurz\}/g,STB_MON[m]+' '+ym.slice(2,4)).replace(/\{name\}/g,ICH||''); };
+function stbHtml(){ if(!STB.cfg){ STB.cfg=Object.assign({},STB_STD); stbLaden(); }
+  const ym=AZ.monat||azVormonat(), C=STB.cfg;
+  let h='<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px"><div style="font-weight:700;margin-bottom:6px">Mail an den Steuerberater</div><div class="acts">'
+    +C.ges.map(g=>{ const s=(STB.gesendet[ym]||{})[g]; return '<button data-stb="'+esc(g)+'"'+(STB.busy?' disabled':'')+'>Kontoauszüge '+esc(g)+' '+esc(azMmjj(ym))+' senden</button>'+(s?'<span class="klein">gesendet am '+esc(dmy(s.am))+(s.von?' von '+esc(s.von):'')+'</span>':''); }).join('')
+    +'<button class="small" data-stbvorlage="1">Standardtext bearbeiten</button></div>';
+  if(STB.vorlage) h+='<div class="vgl" style="margin-top:8px"><div class="klein" style="margin-bottom:6px">Platzhalter: {ges} Gesellschaft, {mm} und {jj} Monat und Jahr (11 und 26), {monat} (Nov 2026), {monatkurz} (Nov 26), {name} dein Name</div>'
+    +'<label class="klein" style="display:block">An<input id="stbv-an" value="'+esc(C.an)+'" style="width:100%;margin-top:3px"></label>'
+    +'<label class="klein" style="display:block;margin-top:6px">Betreff<input id="stbv-betreff" value="'+esc(C.betreff)+'" style="width:100%;margin-top:3px"></label>'
+    +'<label class="klein" style="display:block;margin-top:6px">Text<textarea id="stbv-text" rows="7" style="width:100%;margin-top:3px;font:inherit;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:7px 10px">'+esc(C.text)+'</textarea></label>'
+    +'<div class="acts" style="margin-top:6px"><button class="primary small" data-stbvsave="1">Standardtext speichern</button><button class="small" data-stbvorlage="1">Schließen</button></div></div>';
+  const F=STB.form; if(F&&F.ym===ym){
+    h+='<div class="vgl" style="margin-top:8px"><div style="font-weight:600;margin-bottom:6px">Mail '+esc(F.ges)+' '+esc(azMmjj(ym))+'</div>'
+      +'<label class="klein" style="display:block">An<input id="stb-an" value="'+esc(F.an)+'" style="width:100%;margin-top:3px"></label>'
+      +'<label class="klein" style="display:block;margin-top:6px">Betreff<input id="stb-betreff" value="'+esc(F.betreff)+'" style="width:100%;margin-top:3px"></label>'
+      +'<label class="klein" style="display:block;margin-top:6px">Text<textarea id="stb-text" rows="7" style="width:100%;margin-top:3px;font:inherit;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:7px 10px">'+esc(F.text)+'</textarea></label>'
+      +'<div class="klein" style="margin-top:6px">Anhänge aus '+esc(F.pfad.replace(/^Prozesslandkarte 3\.0\//,''))+':</div>'
+      +(F.dateien==null?'<div class="klein">Wird geladen …</div>':F.dateien.length?'<div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:4px">'+F.dateien.map((d,i)=>'<label class="klein" style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-stbdat="'+i+'"'+(d.an?' checked':'')+' style="min-height:0">'+esc(d.name)+'</label>').join('')+'</div>':'<div class="neg klein">In diesem Ordner liegen keine Kontoauszüge. Bitte zuerst die Auszüge ablegen.</div>')
+      +'<div class="acts" style="margin-top:8px"><button class="primary" data-stbsend="1"'+(STB.busy||!F.dateien||!F.dateien.some(d=>d.an)?' disabled':'')+'>'+(STB.busy?'Wird gesendet …':'Jetzt senden')+'</button><button data-stbweg="1">Abbrechen</button><span class="klein">Absender ist das Postfach der Hausverwaltung.</span></div></div>'; }
+  return h+'</div>'; }
+async function stbOeffnen(ges){ const ym=AZ.monat||azVormonat(), C=STB.cfg||STB_STD, pfad=AZ_BASIS+'/'+ym.slice(0,4)+'/'+ges+'/'+azMmjj(ym);
+  STB.form={ges,ym,pfad,an:C.an,betreff:stbFuellen(C.betreff,ges,ym),text:stbFuellen(C.text,ges,ym),dateien:null}; render();
+  try{ const o=await api('/api/onedrive',{aktion:'ordner',pfad}); STB.form.dateien=(o.eintraege||[]).filter(x=>!x.ordner&&/\.pdf$/i.test(x.name)).sort((a,b)=>a.name.localeCompare(b.name,'de')).map(x=>({id:x.id,name:x.name,an:true})); }
+  catch(e){ STB.form.dateien=[]; toast(e.message,7000); } render(); }
+async function stbSenden(){ const F=STB.form; if(!F) return; F.an=$('stb-an').value.trim(); F.betreff=$('stb-betreff').value.trim(); F.text=$('stb-text').value;
+  const A=(F.dateien||[]).filter(d=>d.an); if(!F.an||!A.length){ toast('Bitte Empfänger und mindestens einen Anhang wählen.'); return; }
+  STB.busy=true; render();
+  try{ const adr=(F.an.match(/[^\s<>,;]+@[^\s<>,;]+/g)||[]).join(', '); if(!adr) throw new Error('Keine gültige E-Mail-Adresse.');
+    await api('/api/postfach',{aktion:'senden',modus:'neu',an:adr,betreff:F.betreff,text:F.text,anhaenge:A.map(d=>({typ:'onedrive',id:d.id,name:d.name,contentType:'application/pdf'}))});
+    STB.gesendet=Object.assign({},STB.gesendet,{[F.ym]:Object.assign({},STB.gesendet[F.ym]||{},{[F.ges]:{am:new Date().toISOString(),von:ICH,an:F.an,n:A.length}})}); await stbSpeichern({stbGesendet:STB.gesendet});
+    toast('Mail '+F.ges+' '+azMmjj(F.ym)+' mit '+A.length+' Auszügen gesendet.',7000); STB.form=null; }
+  catch(e){ toast('Senden fehlgeschlagen: '+(e.message||e),10000); }
+  STB.busy=false; render(); }
+document.addEventListener('change',e=>{ const t=e.target; if(t.dataset&&t.dataset.stbdat!=null&&STB.form&&STB.form.dateien){ STB.form.dateien[+t.dataset.stbdat].an=t.checked; } });
+document.addEventListener('input',e=>{ const t=e.target; if(STB.form&&['stb-an','stb-betreff','stb-text'].includes(t.id)) STB.form[t.id.slice(4)]=t.value; });
+document.addEventListener('click',async e=>{ const t=e.target.closest('button'); if(!t) return;
+  if(t.dataset.stb){ stbOeffnen(t.dataset.stb); return; }
+  if(t.dataset.stbweg){ STB.form=null; render(); return; }
+  if(t.dataset.stbsend){ if(t.dataset.sure!=='1'){ t.dataset.sure='1'; t.textContent='Wirklich an '+($('stb-an').value.trim()||'?')+' senden?'; return; } stbSenden(); return; }
+  if(t.dataset.stbvorlage){ STB.vorlage=!STB.vorlage; render(); return; }
+  if(t.dataset.stbvsave){ STB.cfg=Object.assign({},STB.cfg||STB_STD,{an:$('stbv-an').value.trim(),betreff:$('stbv-betreff').value.trim(),text:$('stbv-text').value}); await stbSpeichern({stb:{an:STB.cfg.an,betreff:STB.cfg.betreff,text:STB.cfg.text,ges:STB.cfg.ges}}); STB.vorlage=false; toast('Standardtext gespeichert.'); render(); return; } });
 /* Umsätze je Konto aus den Buchungen im OS (buchungen/<Konto>_<Monat>) */
 const AUF={}, UMS={};
 async function umsLaden(ky){ UMS[ky]='lade'; render();
