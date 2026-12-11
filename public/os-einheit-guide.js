@@ -5,7 +5,7 @@ const GTE=[
  {name:'Zugang',punkte:['Wohnungstür / Schlüssel','Klingel / Briefkasten','Kellerabteil / Stellplatz']},
  {name:'Strom',punkte:['Stromzähler','Sicherungskasten / FI']},
  {name:'Wasser',punkte:['Wasserzähler','Absperrventile','Warmwasser (Boiler / Durchlauferhitzer)']},
- {name:'Heizung',punkte:['Heizkörper / Thermostate','Therme / Gastherme','Heizkostenverteiler']},
+ {name:'Heizung',punkte:['Heizkörper / Thermostate','Therme / Gastherme','Wärmemengenmesszähler (WMZ)']},
  {name:'Küche & Bad',punkte:['Einbauküche / Geräte','Bad / WC / Dusche','Waschmaschinenanschluss']},
  {name:'Sonstiges',punkte:['Rauchmelder','Internet / TV-Anschluss','Fenster / Rollläden']}
 ];
