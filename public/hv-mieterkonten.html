@@ -816,7 +816,7 @@ function mahnstandCard(x){ const mk=ed(x.mk), lm=letzteMahnung(x), ms=mahnsperre
 /* „Alle mahnen“ (BKA): je Mieter die mahnbare Abrechnung; vor jeder Berechnung wird sie aktiv gesetzt */
 function mrMit(pid){ if(MR.bkaAlle&&MR.bkaMap&&MR.bkaMap[pid]){ MR.bkaId=MR.bkaMap[pid]; MR.bkaPid=pid; } }
 function mahnListe(){ if(!calc) calc=compute();
-  if(mrBka()&&MR.bkaAlle){ const out=[]; for(const pid of Object.keys(MR.bkaMap||{})){ const x=calc.res[pid]; if(!x) continue; mrMit(pid); const u=mrUeber(x); if(u>0.5) out.push([x,u]); } return out.sort((a,b)=>b[1]-a[1]).map(a=>a[0]); }
+  if(mrBka()&&MR.bkaAlle){ const sv=[MR.bkaId,MR.bkaPid], out=[]; for(const pid of Object.keys(MR.bkaMap||{})){ const x=calc.res[pid]; if(!x) continue; mrMit(pid); const u=mrUeber(x); if(u>0.5) out.push([x,u]); } MR.bkaId=sv[0]; MR.bkaPid=sv[1]; return out.sort((a,b)=>b[1]-a[1]).map(a=>a[0]); }
   return Object.values(calc.res).filter(x=>(mrBka()?x.mk.pid===MR.bkaPid:x.aktiv)&&mrUeber(x)>0.5).sort((a,b)=>mrUeber(b)-mrUeber(a)); }
 function monBox(all){ const L=all.filter(x=>x.aktiv).map(x=>({x,m:monOffen(x)})).filter(y=>y.m.soll>0.005), O=L.filter(y=>y.m.offen>0.005), sum=O.reduce((a,y)=>a+y.m.offen,0);
   return '<button class="kpi kbtn'+(M.st==='monat'?' on':'')+'" data-mst="'+(M.st==='monat'?'aktiv':'monat')+'" title="Klick zeigt die Mieter, deren Miete für '+esc(monName())+' noch offen ist"><div class="l">Mieten '+esc(monName())+' offen</div><div class="v">'+O.length+' von '+L.length+'</div><div class="s">zusammen '+eur(sum)+'</div></button>'; }
@@ -1059,7 +1059,7 @@ function mahnInit(art){ MR.art=art||'miete'; if(MR.art!=='bka'){ MR.bkaId=''; MR
 function mrPostenVon(pid){ mrMit(pid); const lf=MAHN[MR.datum]; if(!lf) return null; const p=Object.values(lf.posten||{}).find(p0=>p0.pid===pid&&p0.art===mrArtKey()&&(!mrBka()||p0.bka===MR.bkaId)&&!p0.storno); return p?{d:MR.datum,p}:null; }
 /* Vorschau: Schreiben wie beim Erstellen, nichts wird gespeichert */
 async function mahnVorschauBlob(x){ mrMit(x.mk.pid); const pid=x.mk.pid; if(!window.jspdf) throw new Error('PDF-Bibliothek lädt noch');
-    await qrLaden(); const st=MR.stufe[pid]||mahnVorschlag(x).st, B=mahnBrief(x,st,'Vorschau'); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?((mrBka()&&bkaMailAn())||mieterMails(x.mk).join(', ')):'';
+    await qrLaden(); mrMit(pid); const st=MR.stufe[pid]||mahnVorschlag(x).st, B=mahnBrief(x,st,'Vorschau'); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?((mrBka()&&bkaMailAn())||mieterMails(x.mk).join(', ')):'';
     B.rzUrl=RZ_BASE+'vorschau'; B.tail=B.tail.replace(RATEN_TXT,rzText(rzZins(x,MR.datum)));
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBrief(doc,B); const blob=await mitBkaAnlage(B,doc); if(B.anlFehlt.length) toast('Anlage: '+B.anlFehlt.join('; '),7000); return blob; }
 async function mahnVorschau(pid){ const x=mahnListe().find(y=>y.mk.pid===pid); if(!x) return; const pe=mrPostenVon(pid); if(pe){ mahnPdfLaden(pe.d,pe.p.nr); return; } const w=window.open('','_blank');
@@ -1084,7 +1084,8 @@ async function mahnAlleDrucken(){ const L=mahnListe().filter(x=>MR.sel[x.mk.pid]
 async function mahnEinzeln(pid,drucken){ const w=drucken?window.open('','_blank'):null; await mahnlaufStarten(pid); const pe=mrPostenVon(pid), B=MRPDF.find(b=>b.pid===pid);
   if(!drucken) return; if(!pe){ if(w) w.close(); return; } if(/bote|briefkasten/i.test(pe.p.versand||'')){ if(w) w.close(); mahnDruckMitNachweis(pe.d+'|'+pe.p.nr); return; }
   if(B&&B.pdf){ const u=URL.createObjectURL(B.pdf); if(w) w.location.href=u; else window.open(u,'_blank'); } else { if(w) w.close(); mahnPdfLaden(pe.d,pe.p.nr); } }
-function renderMahn(){ const L=mahnListe(); const q=norm(MR.q);
+function renderMahn(){ const sv=[MR.bkaId,MR.bkaPid]; try{ return renderMahn0(); } finally { MR.bkaId=sv[0]; MR.bkaPid=sv[1]; } }
+function renderMahn0(){ const L=mahnListe(); const q=norm(MR.q);
   let h='<div class="dtop"><div><div class="dname">Mahnlauf</div></div></div><button data-mahnclose="1">Schließen</button></div>';
   if(MR.done){ const D=MR.done; h+='<div class="card"><div class="ch">Mahnlauf vom '+esc(dmy(D.datum))+' erstellt</div><div class="sub" style="margin-bottom:8px">'+D.list.length+' Schreiben, zusammen '+eur(D.list.reduce((a,y)=>a+y.betrag,0))+'.'+(D.fehler.length?' Fehler: '+esc(D.fehler.join('; ')):'')+'</div>'
       +'<div class="acts"><button class="primary small" data-mahnall="1">Alle Schreiben als ein PDF herunterladen</button><a class="ghost small btnlink" href="/verwalto/mahnregister" target="_top">Mahnregister öffnen</a></div>'
@@ -1288,8 +1289,8 @@ async function mahnlaufStarten(nurPid){ const sb=window.osSupabase; if(!sb||!db|
   let nummer=0; try{ const {data}=await sb.from('mahn_register').select('nummer').order('nummer',{ascending:false}).limit(1); nummer=(data&&data[0]&&data[0].nummer)||0; }catch(e){ toast('Mahnregister nicht lesbar.'); MR.busy=false; render(); return; }
   const lauf=Object.assign({datum:MR.datum,frist:MR.frist,posten:{}},MAHN[MR.datum]?{posten:Object.assign({},MAHN[MR.datum].posten)}:{}); lauf.datum=MR.datum; lauf.frist=MR.frist; lauf.erstellt=new Date().toISOString();
   const done={datum:MR.datum,list:[],fehler:[]}; MRPDF=[];
-  for(let i=0;i<L.length;i++){ const x=L[i]; mrMit(x.mk.pid); const st=MR.stufe[x.mk.pid]||STUFEN[0]; MR.busy='Erstelle '+(i+1)+' von '+L.length+' …'; render();
-    nummer++; const nr='MA-'+String(nummer).padStart(4,'0'); const B=mahnBrief(x,st,nr); await rzAnlegen(x,B,nr,mrArtKey(),mrBka()?MR.bkaId:''); if(B.rzFehler) done.fehler.push(nr+': Ratenzahlungslink nicht angelegt ('+B.rzFehler+')'); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?((mrBka()&&bkaMailAn())||mieterMails(x.mk).join(', ')):''; B.pid=x.mk.pid; MRPDF.push(B);
+  for(let i=0;i<L.length;i++){ const x=L[i]; const st=MR.stufe[x.mk.pid]||STUFEN[0]; MR.busy='Erstelle '+(i+1)+' von '+L.length+' …'; render();
+    nummer++; const nr='MA-'+String(nummer).padStart(4,'0'); mrMit(x.mk.pid); const bid=mrBka()?MR.bkaId:''; const B=mahnBrief(x,st,nr); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?((mrBka()&&bkaMailAn())||mieterMails(x.mk).join(', ')):''; if(mrBka()&&!(B.sum>0.5)){ done.fehler.push(nr+': Betrag 0 – nicht erstellt'); nummer--; continue; } await rzAnlegen(x,B,nr,mrArtKey(),bid); if(B.rzFehler) done.fehler.push(nr+': Ratenzahlungslink nicht angelegt ('+B.rzFehler+')'); B.pid=x.mk.pid; MRPDF.push(B);
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBrief(doc,B); const blob=await mitBkaAnlage(B,doc); B.pdf=blob; if(B.anlFehlt.length) done.fehler.push(nr+': BK-Abrechnung nicht angehängt ('+B.anlFehlt.join('; ')+')');
     const fn=mahnDatei(x.mk,MR.datum,st,mrArtKey(),B.sum); let url=null;
     const up=await sb.storage.from('mahnungen').upload(Date.now()+'_'+enc(fn).replace(/\//g,'_'),blob,{contentType:'application/pdf',upsert:true});
@@ -1299,7 +1300,7 @@ async function mahnlaufStarten(nurPid){ const sb=window.osSupabase; if(!sb||!db|
     const row={nummer,datum:MR.datum,empfaenger:B.name,anschrift:B.anschrift.join('\n'),objekt:x.mk.obj,we:uName(x.mk.einheit),betrag:B.sum,mahnstufe:st,ausstand_art:mrKaution()?'Kaution':mrBka()?'Betriebskosten':'Miete',eigentum_status:'Eigentümer',ampel:{gruen:'grün',gelb:'gelb',rot:'rot'}[ampel(x)]||'gelb',in_zv:!!(ed(x.mk).raten||[]).length,betreff:B.betreff,text:briefText(B),frist:MR.frist,status:'Erstellt',pdf_url:url,pdf_name:fn};
     const res=await sb.from('mahn_register').insert(row).select(); let regId=null;
     if(res.error) done.fehler.push(nr+': Register '+res.error.message); else { regId=res.data&&res.data[0]&&res.data[0].id; if(regId) await sb.from('mahn_historie').insert({register_id:regId,typ:'Erstellt',notiz:'Sammelmahnung '+nr+' vom '+dmy(MR.datum)+' ('+eur(B.sum)+')',mahnstufe:st}); }
-    lauf.posten[nr]={pid:x.mk.pid,art:mrArtKey(),bka:mrBka()?MR.bkaId:'',rz:B.rz||'',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand,mailAn:B.mailAn||'',versandAm:MR.ua[x.mk.pid]||'',sendung:MR.un[x.mk.pid]||''};
+    lauf.posten[nr]={pid:x.mk.pid,art:mrArtKey(),bka:bid,rz:B.rz||'',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand,mailAn:B.mailAn||'',versandAm:MR.ua[x.mk.pid]||'',sendung:MR.un[x.mk.pid]||''};
     done.list.push({nr,obj:x.mk.obj,einheit:x.mk.einheit,name:B.name,stufe:st,betrag:B.sum,url}); }
   MAHN=Object.assign({},MAHN,{[MR.datum]:lauf}); calc=null;
   await queue('mahnlaeufe/'+MR.datum,()=>db.doc('mahnlaeufe/'+MR.datum).set(lauf));
