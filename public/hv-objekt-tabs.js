@@ -57,7 +57,7 @@ st.textContent=`
 document.head.appendChild(st);
 })();
 
-const ZTYPEN=['Stromzähler allgemein','Stromzähler WE','Stromzähler Zwischenzähler','Gaszähler','Heizölstand','Wasserzähler allgemein','Wasserzähler WE Kaltwasser','Wasserzähler WE Warmwasser','Heizungsablesung'];
+const ZTYPEN=['Stromzähler allgemein','Stromzähler WE','Stromzähler Zwischenzähler','Gaszähler','Heizölstand','Wasserzähler allgemein','Wasserzähler WE Kaltwasser','Wasserzähler WE Warmwasser','Heizungsablesung','PV-Anlage'];
 const ANLAESSE=['Jahresanfang','Jahresende','Einzug','Auszug','Zwischenablesung','Eigentumsübergang'];
 const GT=[
  {name:'Außen & Umgebung',punkte:['Fassade / Gebäudeansicht','Eingang / Zuwegung','Stellplatz / Parken / Zufahrt','Mülltonnen']},
