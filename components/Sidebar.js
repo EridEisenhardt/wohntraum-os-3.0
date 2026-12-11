@@ -48,12 +48,12 @@ export const NAV = [
   // alle anderen sind sichtbar, wenn die Seite (bzw. "perm") an ihrem bisherigen Platz im Menü sichtbar war.
   { type: 'link', href: '/verwalto/anleitungen', icon: 'ti-school', label: 'Anleitungen', area: 'common' },
   { type: 'group', key: 'v-buchhaltung', icon: 'ti-calculator', label: 'Buchhaltung', mod: 'verwalto', items: [
-    { href: '/buchhaltung/bankkonten', icon: 'ti-building-bank', label: 'Bankkonten' },
+    { href: '/buchhaltung/bankkonten', icon: 'ti-building-bank', label: 'Banken' },
     { href: '/buchhaltung/abschluesse', icon: 'ti-report-analytics', label: 'Abschlüsse' },
     { href: '/buchhaltung/belege', icon: 'ti-file-invoice', label: 'Belege', perm: '/buchhaltung/buchungen' },
     { href: '/buchhaltung/buchungen', icon: 'ti-arrows-exchange', label: 'Buchungen' },
-    { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Monatswechsel Fixkosten' },
-    { href: '/betriebskosten', icon: 'ti-receipt-2', label: 'Betriebskostenabrechnung' },
+    { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Liquiditäts Check' },
+    { href: '/betriebskosten', icon: 'ti-receipt-2', label: 'BKA' },
     { href: '/controlling/objekt-controlling', icon: 'ti-building-bank', label: 'FinanzBlick' },
     { href: '/controlling/objekt-controlling-alt', icon: 'ti-archive', label: 'Objekt-Controlling (alt)' },
   ] },
@@ -122,7 +122,7 @@ export const NAV = [
     { href: '/buchhaltung/belege', icon: 'ti-file-invoice', label: 'Belege', perm: '/buchhaltung/buchungen' },
     { href: '/buchhaltung/buchungen', icon: 'ti-arrows-exchange', label: 'Buchungen' },
     { href: '/buchhaltung/abschluesse', icon: 'ti-report-analytics', label: 'Abschlüsse' },
-    { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Monatswechsel Fixkosten' },
+    { href: '/controlling/monatswechsel-fixkosten', icon: 'ti-calendar-check', label: 'Liquiditäts Check' },
     { href: '/hausverwaltung/mieterkonten', icon: 'ti-users', label: 'Mieterkonten' },
     { href: '/vermietung/zahlungsvereinbarung', icon: 'ti-file-dollar', label: 'Ratenzahlung erstellen' },
     { href: '/vermietung/zahlungsvereinbarung-register', icon: 'ti-receipt-2', label: 'Register Ratenzahlungen' },
@@ -133,7 +133,7 @@ export const NAV = [
   { type: 'group', key: 'hausverwaltung', icon: 'ti-home-cog', label: 'Hausverwaltung', area: ['hv', 'backoffice'], mod: 'dashboards', items: [
     { href: '/hausverwaltung/portfolio', icon: 'ti-building-community', label: 'Portfolio' },
     { href: '/hausverwaltung/objekte', icon: 'ti-building-skyscraper', label: 'Objekte' },
-    { href: '/betriebskosten', icon: 'ti-receipt-2', label: 'Betriebskostenabrechnung' },
+    { href: '/betriebskosten', icon: 'ti-receipt-2', label: 'BKA' },
     { href: '/hausverwaltung/einheiten', icon: 'ti-home', label: 'Einheiten' },
     { href: '/hausverwaltung/vertraege', icon: 'ti-file-certificate', label: 'Verträge' },
     { href: '/hausverwaltung/mieterkonten', icon: 'ti-users', label: 'Mieterkonten' },
