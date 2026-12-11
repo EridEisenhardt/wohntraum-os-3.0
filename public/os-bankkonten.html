@@ -117,7 +117,7 @@ function azCard(){ if(!AZ.monat) AZ.monat=azVormonat(); if(AZ.druck==null){ AZ.d
   let h='<div class="card"><div class="ch">Monatliche Kontoauszüge</div>'
     +'<div class="klein" style="margin-bottom:8px">Erstellt für jedes Konto einen Auszug des Monats mit Anfangs- und Endsaldo, legt ihn unter 9.000 Buchführung/Kontoauszüge/Jahr/Gesellschaft/Monat ab (z. B. M8_Kontoauszug_'+esc(azMmjj(AZ.monat))+'.pdf) und druckt die angehakten Konten einseitig. Vorhandene Dateien, z. B. Auszüge der Bank, werden nicht überschrieben. Vorher bitte „Kontostände und Umsätze abrufen“.</div>'
     +'<div class="acts" style="margin-bottom:8px"><label class="klein">Monat <input type="month" id="az-monat" value="'+esc(AZ.monat)+'"></label>'
-    +'<button class="primary" data-a="az"'+(AZ.busy||BUSY?' disabled':'')+'>'+(AZ.busy?esc(AZ.busy):'Auszüge erstellen, ablegen und drucken')+'</button>'
+    +'<button class="primary" data-a="az"'+(AZ.busy||BUSY?' disabled':'')+'>'+(AZ.busy?esc(AZ.busy):'Auszüge erstellen, ablegen und drucken')+'</button>'+'<button data-a="aznur"'+(AZ.busy||BUSY?' disabled':'')+' title="Nur fehlende Auszüge ablegen, ohne Druck">Nur ablegen, nicht drucken</button>'
     +(AZ.pdf?'<button data-a="azdruck">Druck noch einmal öffnen</button>':'')+'</div>'
     +'<details><summary class="klein" style="cursor:pointer">Diese Konten werden gedruckt ('+AZ.druck.length+')</summary><div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px">'
     +L.map(k=>'<label class="klein" style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-azdr="'+esc(k.iban)+'"'+(AZ.druck.includes(k.iban)?' checked':'')+' style="min-height:0">'+esc(azKz(k.iban))+'</label>').join('')+'</div></details>';
@@ -149,7 +149,7 @@ function azZeichnen(doc,r){ const L=15,R=195, start=doc.getNumberOfPages(); let 
   doc.setPage(ende); doc.setTextColor(20); }
 function azPdfDrucken(blob){ const u=URL.createObjectURL(blob); const f=document.createElement('iframe'); f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0'; f.src=u; document.body.appendChild(f);
   f.onload=()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ window.open(u,'_blank'); } setTimeout(()=>f.remove(),120000); }; }
-async function azErstellen(){ const ym=AZ.monat||azVormonat(), von=ym+'-01', bis=azLetzter(ym), mmjj=azMmjj(ym);
+async function azErstellen(ohneDruck){ const ym=AZ.monat||azVormonat(), von=ym+'-01', bis=azLetzter(ym), mmjj=azMmjj(ym);
   if(!KONTEN||!KONTEN.length){ toast('Bitte zuerst „Kontostände und Umsätze abrufen“.'); return; }
   if(!window.jspdf){ toast('PDF-Bibliothek lädt noch, bitte gleich nochmal.'); return; }
   if(bis>=heute){ toast('Der Monat '+mmjj+' ist noch nicht abgeschlossen.'); return; }
@@ -177,7 +177,7 @@ async function azErstellen(){ const ym=AZ.monat||azVormonat(), von=ym+'-01', bis
         await api('/api/onedrive',{aktion:'hochladen',pfad,name,daten:d1.output('datauristring').split(',')[1],typ:'application/pdf'}); ORD[pfad].add(name.toLowerCase()); r.ablage='abgelegt'; }
       catch(e){ r.ablage='nicht abgelegt: '+(e.message||e); } }
     /* Druck: angehakte Konten, einseitig */
-    const D=ERG.filter(r=>r.druck&&!r.fehler);
+    const D=ohneDruck?[]:ERG.filter(r=>r.druck&&!r.fehler);
     if(D.length){ const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); D.forEach((r,j)=>{ if(j) doc.addPage(); azZeichnen(doc,r); });
       try{ doc.viewerPreferences({Duplex:'Simplex',PrintScaling:'None'}); }catch(e){}
       AZ.pdf=doc.output('blob'); azPdfDrucken(AZ.pdf); }
@@ -185,7 +185,7 @@ async function azErstellen(){ const ym=AZ.monat||azVormonat(), von=ym+'-01', bis
     const nA=ERG.filter(r=>r.ablage==='abgelegt').length, nV=ERG.filter(r=>r.ablage==='vorhanden').length, nF=ERG.filter(r=>r.fehler||(r.ablage&&/^nicht/.test(r.ablage))).length;
     toast(nA+' Auszüge abgelegt'+(nV?', '+nV+' schon vorhanden':'')+(nF?', '+nF+' mit Hinweis (siehe Liste)':'')+(D.length?' · Druck für '+D.length+' Konten geöffnet (einseitig drucken)':'')+'.',9000); }
   catch(e){ AZ.busy=''; render(); toast('Fehler: '+(e.message||e),9000); } }
-document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t) return; if(t.dataset.a==='az') azErstellen(); if(t.dataset.a==='azdruck'&&AZ.pdf) azPdfDrucken(AZ.pdf); });
+document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t) return; if(t.dataset.a==='az') azErstellen(); if(t.dataset.a==='aznur') azErstellen(true); if(t.dataset.a==='azdruck'&&AZ.pdf) azPdfDrucken(AZ.pdf); });
 /* Umsätze je Konto aus den Buchungen im OS (buchungen/<Konto>_<Monat>) */
 const AUF={}, UMS={};
 async function umsLaden(ky){ UMS[ky]='lade'; render();
