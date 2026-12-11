@@ -821,6 +821,11 @@ function mahnBox(){ const lt=laufTermin(), ll=letzterLauf(), faellig=!ll||ll<lt;
 /* Versandart der Mahnung: E-Mail, Post, Einwurf-Einschreiben, Bote */
 const MVERSAND=['E-Mail','Post','Einwurf-Einschreiben','Bote / in den Briefkasten eingeworfen'];
 /* Versand vorbelegen: bei BKA-Mahnungen so, wie die Abrechnung zugestellt wurde, sonst E-Mail (wenn hinterlegt) oder Post */
+const bkaMvAkt=()=>(BKA.mvs||{})[String(MR.bkaId||'').split(':')[2]]||null;
+/* Mail-Adresse, an die die BKA ging (Übergabe-Notiz „an …“) */
+const bkaMailAn=()=>{ const mv=bkaMvAkt(); const n=String(((mv||{}).zustellung||{}).notiz||'').match(/an\s+([^\s;,]+@[^\s;,]+)/i); return n?n[1].toLowerCase():''; };
+/* Anschrift, an die die BKA ging (Anschrift nach Auszug) */
+const bkaAnschrift=()=>{ const a=String(((bkaMvAkt()||{}).anschrift)||'').trim(); if(!a) return null; const t=a.split(/\s*\n\s*|\s*,\s*/).filter(Boolean); return t.length?t:null; };
 function bkaVersandArt(){ const mv=(BKA.mvs||{})[String(MR.bkaId||'').split(':')[2]]||{}, a=String((mv.zustellung||{}).art||'');
   return /mail/i.test(a)?'E-Mail':/einschreiben/i.test(a)?'Einwurf-Einschreiben':/briefkasten|bote/i.test(a)?MVERSAND[3]:/post/i.test(a)?'Post':''; }
 const mrVersand=x=>MR.vs[x.mk.pid]||(mrBka()&&bkaVersandArt())||(mieterMails(x.mk).length?'E-Mail':'Post');
@@ -994,7 +999,7 @@ document.addEventListener('click',async e=>{ const a=e.target.closest('[data-bmz
   if(a.dataset.bmzauf){ if(b.od) odOeffnen(b.od); else { const {data,error}=await window.osSupabase.storage.from('mieterakten').createSignedUrl(b.pfad,3600); if(error) toast(error.message); else window.open(data.signedUrl,'_blank'); } return; }
   if(a.dataset.sure!=='1'){ a.dataset.sure='1'; a.textContent='wirklich entfernen?'; return; }
   const B=(p.bilder||[]).slice(); B.splice(Number(i),1); if(await mahnPostenPatch(datum,nr,{bilder:B},'Mahnung '+nr+': Zustellnachweis entfernt')){ toast('Aus der Liste entfernt. Die Datei bleibt in der Mieterakte.'); render(); } });
-function bkaMahnenBka(pid,id){ MR.bkaId=id; MR.bkaPid=pid; mahnOpen=true; modal=false; mahnInit('bka'); if(MR.sel[pid]===undefined){ mahnOpen=false; MR.art='miete'; toast('Diese Nachzahlung ist zurzeit nicht überfällig (Zahlungen bis '+dmy(calc.stich)+').',6000); render(); return; }
+async function bkaMahnenBka(pid,id){ if(!BKA.mvs){ for(let i=0;i<60&&BKA.busy;i++) await new Promise(r=>setTimeout(r,100)); if(!BKA.mvs) await bkaLaden(); } MR.bkaId=id; MR.bkaPid=pid; mahnOpen=true; modal=false; mahnInit('bka'); if(MR.sel[pid]===undefined){ mahnOpen=false; MR.art='miete'; toast('Diese Nachzahlung ist zurzeit nicht überfällig (Zahlungen bis '+dmy(calc.stich)+').',6000); render(); return; }
   MR.sel[pid]=true; if(!REGload) loadRegM(); render(); }
 function bkaMahnen(pid){ mahnOpen=true; modal=false; mahnInit(); if(MR.sel[pid]===undefined){ mahnOpen=false; toast('Für diesen Mieter ist zurzeit nichts überfällig (Zahlungen bis '+dmy(calc.stich)+').',6000); render(); return; }
   for(const k in MR.sel) MR.sel[k]=false; MR.sel[pid]=true; MR.q=ed(MK[pid]).mieter||''; if(!REGload) loadRegM(); render(); }
@@ -1097,7 +1102,7 @@ function mahnBrief(x,st,nr){ const mk=ed(x.mk), o=objekte.find(q=>q.kz===x.mk.ob
   if(bkaM){ const bj=(String((posten.find(p0=>/^bka:/.test(p0.id||''))||{}).t||'').match(/20\d\d/)||[''])[0]; a=a.replace(/folgende Beträge aus Ihrem Mietverhältnis/,'folgende Beträge aus Ihrer Betriebskostenabrechnung'+(bj?' '+bj:'')); if(st===STUFEN[0]) a='bei der Durchsicht Ihres Mieterkontos ist uns aufgefallen, dass die Nachzahlung aus Ihrer Betriebskostenabrechnung'+(bj?' '+bj:'')+' noch nicht bei uns eingegangen ist:'; }
   if(st===STUFEN[2]&&!bkaM) tail+=kau?'\n\nWir weisen darauf hin, dass ein Rückstand mit der Mietkaution in Höhe von zwei Nettokaltmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann (§ 569 Abs. 2a BGB). Weitere Schritte behalten wir uns ausdrücklich vor.':'\n\nWir weisen darauf hin, dass ein Zahlungsrückstand in Höhe von zwei Monatsmieten zur fristlosen Kündigung des Mietverhältnisses berechtigen kann. Weitere Schritte behalten wir uns ausdrücklich vor.';
   if(st===STUFEN[3]) tail+='\n\nSollte der Betrag nicht fristgerecht bei uns eingehen, sehen wir uns gezwungen, ohne weitere Ankündigung rechtliche Schritte einzuleiten, insbesondere die Kündigung des Mietverhältnisses und die gerichtliche Geltendmachung unserer Forderung. Die dadurch entstehenden Kosten gehen zu Ihren Lasten.';
-  return {nr,st,inh,name,anschrift:[adr[0]+(x.mk.einheit&&!/efh/i.test(x.mk.einheit)?', '+uName(x.mk.einheit):''),adr[1]].filter(Boolean),betreff:st+' · '+x.mk.obj+' '+uName(x.mk.einheit)+(kau?' · offene Mietkaution':bkaM?' · Nachzahlung Betriebskostenabrechnung':' · offene Mietforderungen'),kopf,a,posten,sum,b,konto,tail,gl,gruss:'Mit freundlichen Grüßen\n'+inh,geb,zins:Z&&Z.sum>0?Z:null,bka,anlage:bka.length?'Anlage: Kopie der Betriebskostenabrechnung'+(bka.length>1?'en':''):''}; }
+  return {nr,st,inh,name,anschrift:(bkaM&&bkaAnschrift())||[adr[0]+(x.mk.einheit&&!/efh/i.test(x.mk.einheit)?', '+uName(x.mk.einheit):''),adr[1]].filter(Boolean),betreff:st+' · '+x.mk.obj+' '+uName(x.mk.einheit)+(kau?' · offene Mietkaution':bkaM?' · Nachzahlung Betriebskostenabrechnung':' · offene Mietforderungen'),kopf,a,posten,sum,b,konto,tail,gl,gruss:'Mit freundlichen Grüßen\n'+inh,geb,zins:Z&&Z.sum>0?Z:null,bka,anlage:bka.length?'Anlage: Kopie der Betriebskostenabrechnung'+(bka.length>1?'en':''):''}; }
 /* Briefkopf nach DIN 5008 Form B (Fensterumschlag DL/C6-5): Briefkopf oben, Rücksendezeile und Vermerk ab 45 mm, Anschrift ab 63 mm bis 90 mm, Faltmarken bei 105 mm und 210 mm, Lochmarke bei 148,5 mm */
 function dinBrief(doc,inh,vermerk,mailAn,zeilen){ const L=25,R=185;
   doc.setDrawColor(150); doc.setLineWidth(0.2); doc.line(4,105,8,105); doc.line(4,210,8,210); doc.line(4,148.5,10,148.5); doc.setDrawColor(0);
@@ -1107,19 +1112,21 @@ function dinBrief(doc,inh,vermerk,mailAn,zeilen){ const L=25,R=185;
   if(vermerk){ doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(20); doc.text(vermerk,L,57); doc.setFont('helvetica','normal'); if(vermerk==='Per E-Mail'&&mailAn) doc.text(mailAn,L+doc.getTextWidth(vermerk+'  ')+1,57); }
   doc.setTextColor(20); doc.setFontSize(11); let y=67; zeilen.filter(Boolean).slice(0,6).forEach(l=>{ doc.text(l,L,y); y+=4.6; });
   return 96; }
-function drawBrief(doc,B){ const L=25,R=185; let y=dinBrief(doc,B.inh,mVermerk(B.versand),B.mailAn,[B.name].concat(B.anschrift));
+function drawBriefK(doc,B,c){ const L=25,R=185; const K=[{fs:10.5,lh:5.4,g:3,h:14,hb:9,q:26,p:5},{fs:10,lh:4.9,g:2.4,h:12,hb:7.5,q:22,p:4.6},{fs:9.5,lh:4.5,g:2,h:11,hb:7,q:20,p:4.3},{fs:9,lh:4.1,g:1.6,h:10,hb:6.5,q:18,p:4},{fs:8.5,lh:3.8,g:1.3,h:9,hb:6,q:16,p:3.7}][c||0]; let y=dinBrief(doc,B.inh,mVermerk(B.versand),B.mailAn,[B.name].concat(B.anschrift));
   doc.setFontSize(9); doc.setTextColor(90); doc.text('Dexheim, '+dmy(MR.datum),R,y,{align:'right'}); doc.text('Mahnung Nr. '+B.nr,R,y+4,{align:'right'});
-  y+=14; doc.setTextColor(20); doc.setFontSize(12); doc.setFont('helvetica','bold'); doc.text(B.betreff,L,y); doc.setFont('helvetica','normal'); y+=9; doc.setFontSize(10.5);
-  const para=t=>{ doc.splitTextToSize(t,R-L).forEach(ln=>{ if(y>275){ doc.addPage(); y=22; } doc.text(ln,L,y); y+=5.4; }); y+=3; };
+  y+=K.h; doc.setTextColor(20); doc.setFontSize(12); doc.setFont('helvetica','bold'); doc.text(B.betreff,L,y); doc.setFont('helvetica','normal'); y+=K.hb; doc.setFontSize(K.fs);
+  const para=t=>{ doc.splitTextToSize(t,R-L).forEach(ln=>{ if(y>275){ doc.addPage(); y=22; } doc.text(ln,L,y); y+=K.lh; }); y+=K.g; };
   para(B.kopf); para(B.a);
   doc.setFontSize(9.5); doc.setFont('helvetica','bold'); doc.text('Fällig',L,y); doc.text('Posten',L+26,y); doc.text('offen',R,y,{align:'right'}); y+=1.5; doc.line(L,y,R,y); y+=4.5; doc.setFont('helvetica','normal');
-  for(const p of B.posten){ if(y>270){ doc.addPage(); y=22; } doc.text(dmy(p.d),L,y); doc.text(doc.splitTextToSize(p.t,R-L-60)[0],L+26,y); doc.text(eur(p.b),R,y,{align:'right'}); y+=5; }
-  doc.line(L,y-3,R,y-3); y+=1.5; doc.setFont('helvetica','bold'); doc.text('Gesamt offen',L+26,y); doc.text(eur(B.sum),R,y,{align:'right'}); doc.setFont('helvetica','normal'); y+=9; doc.setFontSize(10.5);
+  for(const p of B.posten){ if(y>270){ doc.addPage(); y=22; } doc.text(dmy(p.d),L,y); doc.text(doc.splitTextToSize(p.t,R-L-60)[0],L+26,y); doc.text(eur(p.b),R,y,{align:'right'}); y+=K.p; }
+  doc.line(L,y-3,R,y-3); y+=1.5; doc.setFont('helvetica','bold'); doc.text('Gesamt offen',L+26,y); doc.text(eur(B.sum),R,y,{align:'right'}); doc.setFont('helvetica','normal'); y+=K.hb; doc.setFontSize(K.fs);
   para(B.b); para(B.konto); para(B.tail);
-  if(B.rzUrl&&window.qrcode){ if(y>238){ doc.addPage(); y=22; } qrZeichnen(doc,B.rzUrl,L,y-2,26); doc.setFontSize(9.5); doc.setFont('helvetica','bold'); doc.text('Ratenzahlung beantragen',L+32,y+3); doc.setFont('helvetica','normal');
-    doc.text('QR-Code mit dem Smartphone scannen oder Link aufrufen:',L+32,y+8.5); doc.setTextColor(30,70,140); doc.textWithLink(B.rzUrl.replace(/^https:\/\//,''),L+32,y+14,{url:B.rzUrl}); doc.setTextColor(20); doc.setFontSize(10.5); y+=30; }
-  para(B.gl); para(B.gruss); if(B.anlage){ doc.setFontSize(9.5); para(B.anlage); doc.setFontSize(10.5); }
+  if(B.rzUrl&&window.qrcode){ if(y>238){ doc.addPage(); y=22; } qrZeichnen(doc,B.rzUrl,L,y-2,K.q); doc.setFontSize(9.5); doc.setFont('helvetica','bold'); doc.text('Ratenzahlung beantragen',L+32,y+3); doc.setFont('helvetica','normal');
+    doc.text('QR-Code mit dem Smartphone scannen oder Link aufrufen:',L+32,y+8.5); doc.setTextColor(30,70,140); doc.textWithLink(B.rzUrl.replace(/^https:\/\//,''),L+32,y+14,{url:B.rzUrl}); doc.setTextColor(20); doc.setFontSize(K.fs); y+=K.q+4; }
+  para(B.gl); para(B.gruss); if(B.anlage){ doc.setFontSize(Math.min(9.5,K.fs)); para(B.anlage); doc.setFontSize(K.fs); }
   if(window.mahnHinweisZeichnen) y=window.mahnHinweisZeichnen(doc,L,y+2,()=>{ doc.addPage(); return 22; }); }
+/* Mahnung möglichst auf einer Seite: Abstände und Schrift schrittweise verkleinern, bis alles auf Seite 1 passt */
+function drawBrief(doc,B){ let c=0; for(;c<4;c++){ const t=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBriefK(t,B,c); if(t.getNumberOfPages()===1) break; } drawBriefK(doc,B,c); }
 function briefText(B){ return B.kopf+'\n\n'+B.a+'\n'+B.posten.map(p=>dmy(p.d)+'  '+p.t+'  '+eur(p.b)).join('\n')+'\nGesamt offen: '+eur(B.sum)+'\n\n'+B.b+'\n\n'+B.konto+'\n\n'+B.tail+(B.rzUrl?'\nRatenzahlung beantragen: '+B.rzUrl:'')+'\n\n'+B.gl+'\n\n'+B.gruss+(B.anlage?'\n\n'+B.anlage:''); }
 let MRPDF=[];
 const RATEN_TXT='Sollte Ihnen die Zahlung des vollen Betrags derzeit nicht möglich sein, setzen Sie sich bitte umgehend mit uns in Verbindung, damit wir gemeinsam eine Ratenzahlung vereinbaren können.';
@@ -1137,14 +1144,22 @@ async function rzAnlegen(x,B,nr,art,bkaId){ try{ await qrLaden(); const a=new Ui
   catch(e){ B.rzFehler=e.message||String(e); return false; } }
 async function pdfLibLaden(){ if(window.PDFLib) return; await new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'; sc.onload=res; sc.onerror=()=>rej(new Error('PDF-Bibliothek nicht ladbar.')); document.head.appendChild(sc); }); }
 const b64Bytes=b=>{ const s0=atob(b), u=new Uint8Array(s0.length); for(let i=0;i<s0.length;i++) u[i]=s0.charCodeAt(i); return u; };
+/* Einzelabrechnung von Schütz (Seiten des Nutzers) an ein PDF anhängen */
+async function schuetzAnhaengen(out,abrId,mvId){ if(!abrId) return; const {data}=await window.osSupabase.from('bk_abrechnungen').select('schuetz').eq('id',abrId).maybeSingle(); const S=data&&data.schuetz;
+  if(!S||!S.datei||!Array.isArray(S.nutzer)) return; const L=S.nutzer.filter(n=>n.mv===mvId); if(!L.length) return;
+  const idx=[]; for(const n of L) for(const p of (Array.isArray(n.seiten)?n.seiten:[])) if(!idx.includes(p)) idx.push(p); if(!idx.length) throw new Error('Seiten der Einzelabrechnung unbekannt, bitte in der BKA die Schütz-Abrechnung neu einlesen');
+  let u; if(S.datei.sb){ const r=await window.osSupabase.storage.from('bk-belege').download(S.datei.sb); if(r.error) throw r.error; u=new Uint8Array(await r.data.arrayBuffer()); } else { const r=await odApi({aktion:'inhalt',id:S.datei.od}); u=b64Bytes(r.daten||''); }
+  const src=await PDFLib.PDFDocument.load(u,{ignoreEncryption:true}); for(const pg of await out.copyPages(src,idx.filter(i=>i<src.getPageCount()))) out.addPage(pg); }
 /* Mahnung + Kopie der BK-Abrechnung(en) als ein PDF. Gibt ein Blob zurück; fehlende Anlagen stehen in B.anlFehlt */
 async function mitBkaAnlage(B,doc){ B.anlFehlt=[]; if(!B.bka||!B.bka.length) return doc.output('blob');
   try{ await pdfLibLaden(); const out=await PDFLib.PDFDocument.load(doc.output('arraybuffer'));
-    const {data:mvs}=await window.osSupabase.from('bk_mietverhaeltnisse').select('id,schreiben_datei').in('id',B.bka);
+    const {data:mvs}=await window.osSupabase.from('bk_mietverhaeltnisse').select('id,abrechnung_id,schreiben_datei').in('id',B.bka);
     for(const id of B.bka){ const f=((mvs||[]).find(m=>m.id===id)||{}).schreiben_datei; if(!f||!f.od){ B.anlFehlt.push('Abrechnungsschreiben nicht gefunden'); continue; }
       try{ let bytes; const r=await odApi({aktion:'inhalt',id:f.od});
         if(r.daten) bytes=b64Bytes(r.daten); else { const l=await odApi({aktion:'link',id:f.od}); const rr=await fetch(l.download); if(!rr.ok) throw new Error('Download '+rr.status); bytes=new Uint8Array(await rr.arrayBuffer()); }
-        const d=await PDFLib.PDFDocument.load(bytes,{ignoreEncryption:true}); for(const pg of await out.copyPages(d,d.getPageIndices())) out.addPage(pg); }
+const d=await PDFLib.PDFDocument.load(bytes,{ignoreEncryption:true,updateMetadata:false}); for(const pg of await out.copyPages(d,d.getPageIndices())) out.addPage(pg);
+        /* reines jsPDF-Schreiben = ohne Schütz-Seiten abgelegt: Einzelabrechnung von Schütz ergänzen */
+        if(/jspdf/i.test(String(d.getProducer()||''))){ const mv=(mvs||[]).find(m=>m.id===id)||{}; try{ await schuetzAnhaengen(out,mv.abrechnung_id,id); }catch(e){ B.anlFehlt.push('Schütz-Einzelabrechnung: '+(e.message||e)); } } }
       catch(e){ B.anlFehlt.push((f.n||'Abrechnung')+': '+(e.message||e)); } }
     return new Blob([await out.save()],{type:'application/pdf'}); }
   catch(e){ B.anlFehlt.push(e.message||String(e)); return doc.output('blob'); } }
@@ -1155,7 +1170,7 @@ const mahnDatei=(mk,datum,stufe,art,betrag)=>odSafe(aktenName(mk)+'_'+datum+'_'+
 const mahnAkte=(mk,datum,p)=>docBase(mk)+'/'+enc('03 Miete & Zahlungen/Mahnungen')+'/'+enc(aktenName(mk)+'_'+datum+'_'+p.stufe+' '+p.nr+'.pdf').replace(/\//g,'_');
 /* Mahnung per Mail an den Mieter senden: PDF aus der Mieterakte als Anhang, Mail im Mieterkonto hinterlegt */
 async function mahnMail(datum,nr,still){ const lauf=MAHN[datum], p=lauf&&(lauf.posten||{})[nr], mk=p&&MK[p.pid]; if(!p||!mk){ if(!still) toast('Mahnung nicht gefunden.'); return false; }
-  const an=mieterMails(mk); if(!an.length){ if(!still) toast('Für '+(ed(mk).mieter||'den Mieter')+' ist keine E-Mail-Adresse hinterlegt.'); return false; }
+  const an=p.mailAn?String(p.mailAn).split(/[,;\s]+/).filter(x=>/@/.test(x)):mieterMails(mk); if(!an.length){ if(!still) toast('Für '+(ed(mk).mieter||'den Mieter')+' ist keine E-Mail-Adresse hinterlegt.'); return false; }
   const o=objekte.find(q=>q.kz===mk.obj)||{}, kau=p.art==='kaution', we=uName(mk.einheit);
   const bkaM=p.art==='bka', betreff=p.stufe+' · '+mk.obj+' '+we+(kau?' · offene Mietkaution':bkaM?' · Nachzahlung Betriebskostenabrechnung':' · offene Mietforderungen');
   const text=anredeZeile(mk)+'\n\nanbei erhalten Sie unsere '+p.stufe+' vom '+dmy(datum)+' (Nr. '+nr+') mit der Aufstellung der offenen Beträge'+(kau?' Ihrer Mietkaution':bkaM?' aus Ihrer Betriebskostenabrechnung und einer Kopie der Abrechnung':'')+'. Bitte überweisen Sie den offenen Betrag von '+eur(p.betrag)+' bis zum '+dmy(lauf.frist)+'. Bankverbindung und Verwendungszweck finden Sie im Schreiben.\n\nSollte Ihnen die Zahlung des vollen Betrags derzeit nicht möglich sein, '+(p.rz?'können Sie hier eine Ratenzahlung beantragen (Ihre Daten sind bereits eingetragen): '+RZ_BASE+p.rz:'melden Sie sich bitte umgehend bei uns, damit wir gemeinsam eine Lösung finden.')+'\n\nSollte der Betrag bereits beglichen worden sein, betrachten Sie diese Nachricht bitte als gegenstandslos.'+mlSignatur();
@@ -1211,7 +1226,7 @@ async function mahnlaufStarten(){ const sb=window.osSupabase; if(!sb||!db||!canW
   const lauf=Object.assign({datum:MR.datum,frist:MR.frist,posten:{}},MAHN[MR.datum]?{posten:Object.assign({},MAHN[MR.datum].posten)}:{}); lauf.datum=MR.datum; lauf.frist=MR.frist; lauf.erstellt=new Date().toISOString();
   const done={datum:MR.datum,list:[],fehler:[]}; MRPDF=[];
   for(let i=0;i<L.length;i++){ const x=L[i], st=MR.stufe[x.mk.pid]||STUFEN[0]; MR.busy='Erstelle '+(i+1)+' von '+L.length+' …'; render();
-    nummer++; const nr='MA-'+String(nummer).padStart(4,'0'); const B=mahnBrief(x,st,nr); await rzAnlegen(x,B,nr,mrArtKey(),mrBka()?MR.bkaId:''); if(B.rzFehler) done.fehler.push(nr+': Ratenzahlungslink nicht angelegt ('+B.rzFehler+')'); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?mieterMails(x.mk).join(', '):''; MRPDF.push(B);
+    nummer++; const nr='MA-'+String(nummer).padStart(4,'0'); const B=mahnBrief(x,st,nr); await rzAnlegen(x,B,nr,mrArtKey(),mrBka()?MR.bkaId:''); if(B.rzFehler) done.fehler.push(nr+': Ratenzahlungslink nicht angelegt ('+B.rzFehler+')'); B.versand=mrVersand(x); B.mailAn=B.versand==='E-Mail'?((mrBka()&&bkaMailAn())||mieterMails(x.mk).join(', ')):''; MRPDF.push(B);
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); drawBrief(doc,B); const blob=await mitBkaAnlage(B,doc); B.pdf=blob; if(B.anlFehlt.length) done.fehler.push(nr+': BK-Abrechnung nicht angehängt ('+B.anlFehlt.join('; ')+')');
     const fn=mahnDatei(x.mk,MR.datum,st,mrArtKey(),B.sum); let url=null;
     const up=await sb.storage.from('mahnungen').upload(Date.now()+'_'+enc(fn).replace(/\//g,'_'),blob,{contentType:'application/pdf',upsert:true});
@@ -1221,7 +1236,7 @@ async function mahnlaufStarten(){ const sb=window.osSupabase; if(!sb||!db||!canW
     const row={nummer,datum:MR.datum,empfaenger:B.name,anschrift:B.anschrift.join('\n'),objekt:x.mk.obj,we:uName(x.mk.einheit),betrag:B.sum,mahnstufe:st,ausstand_art:mrKaution()?'Kaution':mrBka()?'Betriebskosten':'Miete',eigentum_status:'Eigentümer',ampel:{gruen:'grün',gelb:'gelb',rot:'rot'}[ampel(x)]||'gelb',in_zv:!!(ed(x.mk).raten||[]).length,betreff:B.betreff,text:briefText(B),frist:MR.frist,status:'Erstellt',pdf_url:url,pdf_name:fn};
     const res=await sb.from('mahn_register').insert(row).select(); let regId=null;
     if(res.error) done.fehler.push(nr+': Register '+res.error.message); else { regId=res.data&&res.data[0]&&res.data[0].id; if(regId) await sb.from('mahn_historie').insert({register_id:regId,typ:'Erstellt',notiz:'Sammelmahnung '+nr+' vom '+dmy(MR.datum)+' ('+eur(B.sum)+')',mahnstufe:st}); }
-    lauf.posten[nr]={pid:x.mk.pid,art:mrArtKey(),bka:mrBka()?MR.bkaId:'',rz:B.rz||'',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand};
+    lauf.posten[nr]={pid:x.mk.pid,art:mrArtKey(),bka:mrBka()?MR.bkaId:'',rz:B.rz||'',nr,nummer,stufe:st,betrag:B.sum,gebuehr:B.geb,zinsen:B.zins?B.zins.sum:0,zinsVon:B.zins?B.zins.von:'',zinsBis:B.zins?B.zins.bis:'',zinsSatz:B.zins?B.zins.satz:0,regId,url,datei:fn,akte,versand:B.versand,mailAn:B.mailAn||''};
     done.list.push({nr,obj:x.mk.obj,einheit:x.mk.einheit,name:B.name,stufe:st,betrag:B.sum,url}); }
   MAHN=Object.assign({},MAHN,{[MR.datum]:lauf}); calc=null;
   await queue('mahnlaeufe/'+MR.datum,()=>db.doc('mahnlaeufe/'+MR.datum).set(lauf));
