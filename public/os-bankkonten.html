@@ -104,7 +104,7 @@ const AZ_KZ={DE52430609676037693102:'A14',DE25430609676037693103:'E4',DE09430609
 const AZ_DRUCK_STD=['A14','E4','K28','R6','S16','H44','K6','K7','KW30','M8','S58'];
 const AZ_INH={EE:'Eric Eisenhardt',WT:'Wohn(T)raum Rheinhessen GmbH',KiBo:'Wohn(T)raum KiBo GmbH'};
 const AZ_BASIS='Prozesslandkarte 3.0/9.000 Buchführung/Kontoauszüge';
-let AZ={monat:'',druck:null,ablage:null,busy:'',erg:null,pdf:null};
+let AZ={monat:'',druck:null,ablage:null,busy:'',erg:null,pdf:null,ersetzen:false,offen:true};
 /* Grundeinstellung je Gesellschaft: welche Konten bekommen einen Monatsauszug („alle“ oder „nur GLS“) */
 const AZ_ABL_STD={EE:'nur GLS',WT:'alle',KiBo:'nur GLS'};
 const azGls=iban=>String(iban).slice(4,12)==='43060967';
@@ -123,13 +123,15 @@ function azCard(){ if(!AZ.monat) AZ.monat=azVormonat(); if(AZ.druck==null){ AZ.d
     +'<div class="acts" style="margin-bottom:8px"><label class="klein">Monat <input type="month" id="az-monat" value="'+esc(AZ.monat)+'"></label>'
     +'<button class="primary" data-a="az"'+(AZ.busy||BUSY?' disabled':'')+'>'+(AZ.busy?esc(AZ.busy):'Auszüge erstellen, ablegen und drucken')+'</button>'+'<button data-a="aznur"'+(AZ.busy||BUSY?' disabled':'')+' title="Nur fehlende Auszüge ablegen, ohne Druck">Nur ablegen, nicht drucken</button>'
     +(AZ.pdf?'<button data-a="azdruck">Druck noch einmal öffnen</button>':'')+'</div>'
+    +'<label class="klein" style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="az-ersetzen"'+(AZ.ersetzen?' checked':'')+' style="min-height:0">Vorhandene Dateien ersetzen (z. B. die Auszüge der Bank). Nur für diesen Lauf, die alte Fassung bleibt im OneDrive-Versionsverlauf.</label>'
     +'<details><summary class="klein" style="cursor:pointer">Grundeinstellung: Welche Konten bekommen einen Auszug</summary><div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin:6px 0 8px">'+['EE','WT','KiBo'].map(g=>'<label class="klein">'+g+' <input list="az-abl-dl" data-azabl="'+g+'" value="'+esc((AZ.ablage||AZ_ABL_STD)[g]||'alle')+'" style="width:110px"></label>').join('')+'<datalist id="az-abl-dl"><option value="alle"><option value="nur GLS"></datalist></div></details>'
     +'<details><summary class="klein" style="cursor:pointer">Diese Konten werden gedruckt ('+AZ.druck.length+')</summary><div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px">'
     +L.map(k=>'<label class="klein" style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-azdr="'+esc(k.iban)+'"'+(AZ.druck.includes(k.iban)?' checked':'')+' style="min-height:0">'+esc(azKz(k.iban))+'</label>').join('')+'</div></details>';
-  if(AZ.erg) h+='<table class="ktab" style="margin-top:10px"><thead><tr><th>Konto</th><th class="n">Anfangssaldo</th><th class="n">Endsaldo</th><th class="n">Umsätze</th><th>Ablage</th><th>Druck</th></tr></thead><tbody>'
-    +AZ.erg.map(r=>'<tr><td><b>'+esc(r.kz)+'</b></td><td class="n">'+(r.fehler?'–':eur(r.anfang))+'</td><td class="n">'+(r.fehler?'–':eur(r.ende))+'</td><td class="n">'+(r.fehler?'':r.tx.length)+'</td><td>'+(r.fehler?'<span class="neg">'+esc(r.fehler)+'</span>':r.ablage==='abgelegt'?'<span class="pill p-ok">abgelegt</span>':r.ablage==='vorhanden'?'<span class="pill p-warn">schon vorhanden, nicht überschrieben</span>':'<span class="neg">'+esc(r.ablage||'')+'</span>')+'</td><td>'+(r.druck&&!r.fehler?'ja':'')+'</td></tr>').join('')+'</tbody></table>';
+  if(AZ.erg) h+='<details data-azerg="1"'+(AZ.offen?' open':'')+' style="margin-top:10px"><summary class="klein" style="cursor:pointer;font-weight:600">Ergebnis '+esc(azMmjj(AZ.monat))+': '+AZ.erg.filter(r=>r.ablage==='abgelegt').length+' abgelegt, '+AZ.erg.filter(r=>r.ablage==='vorhanden').length+' schon vorhanden'+(AZ.erg.some(r=>r.fehler||/^nicht/.test(r.ablage||''))?', mit Hinweisen':'')+'</summary><table class="ktab" style="margin-top:6px"><thead><tr><th>Konto</th><th class="n">Anfangssaldo</th><th class="n">Endsaldo</th><th class="n">Umsätze</th><th>Ablage</th><th>Druck</th></tr></thead><tbody>'
+    +AZ.erg.map(r=>'<tr><td><b>'+esc(r.kz)+'</b></td><td class="n">'+(r.fehler?'–':eur(r.anfang))+'</td><td class="n">'+(r.fehler?'–':eur(r.ende))+'</td><td class="n">'+(r.fehler?'':r.tx.length)+'</td><td>'+(r.fehler?'<span class="neg">'+esc(r.fehler)+'</span>':r.ablage==='abgelegt'?'<span class="pill p-ok">'+(r.ersetzt?'ersetzt':'abgelegt')+'</span>':r.ablage==='vorhanden'?'<span class="pill p-warn">schon vorhanden, nicht überschrieben</span>':'<span class="neg">'+esc(r.ablage||'')+'</span>')+'</td><td>'+(r.druck&&!r.fehler?'ja':'')+'</td></tr>').join('')+'</tbody></table></details>';
   return h+'</div>'; }
-document.addEventListener('change',e=>{ const t=e.target; if(t.id==='az-monat'){ AZ.monat=t.value||azVormonat(); AZ.erg=null; AZ.pdf=null; render(); }
+document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&d.dataset.azerg) AZ.offen=d.open; },true);
+document.addEventListener('change',e=>{ const t=e.target; if(t.id==='az-ersetzen'){ AZ.ersetzen=t.checked; return; } if(t.id==='az-monat'){ AZ.monat=t.value||azVormonat(); AZ.erg=null; AZ.pdf=null; render(); }
   if(t.dataset&&t.dataset.azabl){ const v=/gls/i.test(t.value)?'nur GLS':'alle'; AZ.ablage=Object.assign({},AZ.ablage||AZ_ABL_STD,{[t.dataset.azabl]:v}); azDruckSpeichern(); AZ.erg=null; render(); return; }
   if(t.dataset&&t.dataset.azdr){ const i=t.dataset.azdr; AZ.druck=t.checked?[...new Set(AZ.druck.concat([i]))]:AZ.druck.filter(x=>x!==i); azDruckSpeichern(); render(); } });
 /* einen Auszug in ein jsPDF-Dokument zeichnen (ab neuer Seite) */
@@ -179,16 +181,16 @@ async function azErstellen(ohneDruck){ const ym=AZ.monat||azVormonat(), von=ym+'
     for(const r of ERG){ if(r.fehler) continue; i++; AZ.busy='Ablage '+i+' …'; render();
       const pfad=AZ_BASIS+'/'+ym.slice(0,4)+'/'+r.ges+'/'+mmjj, name=r.kz+'_Kontoauszug_'+mmjj+'.pdf';
       try{ if(!ORD[pfad]){ const o=await api('/api/onedrive',{aktion:'ordner',pfad}); if(o.fehlt) await api('/api/onedrive',{aktion:'anlegen',pfad}); ORD[pfad]=new Set((o.eintraege||[]).map(x=>String(x.name).toLowerCase())); }
-        if(ORD[pfad].has(name.toLowerCase())){ r.ablage='vorhanden'; continue; }
+        const da=ORD[pfad].has(name.toLowerCase()); if(da&&!AZ.ersetzen){ r.ablage='vorhanden'; continue; } r.ersetzt=da;
         const d1=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); azZeichnen(d1,r);
-        await api('/api/onedrive',{aktion:'hochladen',pfad,name,daten:d1.output('datauristring').split(',')[1],typ:'application/pdf'}); ORD[pfad].add(name.toLowerCase()); r.ablage='abgelegt'; }
+        await api('/api/onedrive',{aktion:'hochladen',pfad,name,daten:d1.output('datauristring').split(',')[1],typ:'application/pdf',ersetzen:!!AZ.ersetzen}); ORD[pfad].add(name.toLowerCase()); r.ablage='abgelegt'; }
       catch(e){ r.ablage='nicht abgelegt: '+(e.message||e); } }
     /* Druck: angehakte Konten, einseitig */
     const D=ohneDruck?[]:ERG.filter(r=>r.druck&&!r.fehler);
     if(D.length){ const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); D.forEach((r,j)=>{ if(j) doc.addPage(); azZeichnen(doc,r); });
       try{ doc.viewerPreferences({Duplex:'Simplex',PrintScaling:'None'}); }catch(e){}
       AZ.pdf=doc.output('blob'); azPdfDrucken(AZ.pdf); }
-    AZ.erg=ERG; AZ.busy=''; render();
+    AZ.erg=ERG; AZ.busy=''; AZ.offen=true; AZ.ersetzen=false; render();
     const nA=ERG.filter(r=>r.ablage==='abgelegt').length, nV=ERG.filter(r=>r.ablage==='vorhanden').length, nF=ERG.filter(r=>r.fehler||(r.ablage&&/^nicht/.test(r.ablage))).length;
     toast(nA+' Auszüge abgelegt'+(nV?', '+nV+' schon vorhanden':'')+(nF?', '+nF+' mit Hinweis (siehe Liste)':'')+(D.length?' · Druck für '+D.length+' Konten geöffnet (einseitig drucken)':'')+'.',9000); }
   catch(e){ AZ.busy=''; render(); toast('Fehler: '+(e.message||e),9000); } }

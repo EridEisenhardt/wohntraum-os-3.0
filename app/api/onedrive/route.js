@@ -224,7 +224,7 @@ export async function POST(req) {
       const d = await drive(); const p = pruefe(b.pfad); const name = String(b.name || '').replace(/[\\/:*?"<>|#%]/g, '_')
       if (!name) return antwort({ error: 'Dateiname fehlt.' }, 400)
       const bytes = Buffer.from(String(b.daten || ''), 'base64')
-      const r = await graph('/drives/' + d + '/root:/' + enc(p + '/' + name) + ':/content?@microsoft.graph.conflictBehavior=rename', { method: 'PUT', body: bytes, headers: { 'content-type': b.typ || 'application/octet-stream' } })
+      const r = await graph('/drives/' + d + '/root:/' + enc(p + '/' + name) + ':/content?@microsoft.graph.conflictBehavior=' + (b.ersetzen ? 'replace' : 'rename'), { method: 'PUT', body: bytes, headers: { 'content-type': b.typ || 'application/octet-stream' } })
       return antwort({ ok: true, item: item(r) })
     }
 
