@@ -3,6 +3,7 @@
 <title>Bankkonten</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/os-banksync.js?v=20261028a"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
 :root{--bg:#f3f5f8;--card:#ffffff;--ink:#18202c;--muted:#5f6b7a;--line:#e0e5eb;--soft:#eef1f5;--accent:#2f5d8a;--accent-soft:#e3ecf5;--pos:#1d7a4c;--pos-bg:#e5f4ec;--warn:#946200;--warn-bg:#fff4d6;--neg:#b42318;--neg-bg:#fcebe9}
 @media (prefers-color-scheme: dark){:root{--bg:#11151b;--card:#1a1f28;--ink:#e5e9ef;--muted:#97a1af;--line:#2b323e;--soft:#222935;--accent:#8db4dc;--accent-soft:#1f2b3a;--pos:#6fcf97;--pos-bg:#16291f;--warn:#e6b34a;--warn-bg:#2e2615;--neg:#f08a80;--neg-bg:#3a2422}}
@@ -84,6 +85,7 @@ function render(){
     const kopfT='<colgroup><col style="width:22%"><col style="width:12%"><col style="width:26%"><col style="width:12%"><col style="width:16%"><col style="width:12%"></colgroup><thead><tr><th>Konto</th><th>Bank</th><th>IBAN</th><th>Inhaber</th><th class="n">Kontostand</th><th>Stand</th></tr></thead>';
     h+='</div>';
     h+='<div class="card gsum"><span>Summe aller Konten</span><span>'+eur(ALL)+'</span></div>';
+    h+=azCard();
     h+=GR.map(G=>'<div class="card"><div class="gch">'+esc(G.g)+'<span class="n">'+eur(GS[G.g]||0)+'</span></div><table class="ktab kgross">'+kopfT+'<tbody>'
       +G.L.map(k=>{ const kk=KN[k.iban]||{}, ky=kk.key||k.iban, offen=!!AUF[ky];
         return '<tr class="auf" data-auf="'+esc(ky)+'" title="Klicken, um die Umsätze zu sehen"><td class="nw"><b>'+(offen?'− ':'+ ')+esc(kk.name||'–')+'</b></td><td class="nw">'+esc(kurzBank(k.bank))+'</td><td class="nw"><span class="ibn">'+esc(fiban(k.iban))+'</span>'+(k.iban?' <button class="kop" data-kop="'+esc(String(k.iban).replace(/\s/g,'').toUpperCase())+'" title="IBAN in die Zwischenablage kopieren">kopieren</button>':'')+'</td><td class="nw">'+esc(kurzInh(k,kk))+'</td><td class="n"><b>'+(k.fehler?'<span class="neg">Fehler</span>':eur(k.saldo))+'</b></td><td>'+esc(dmy(k.saldoAm))+'</td></tr>'
@@ -94,6 +96,96 @@ function render(){
   h+='</div>'+hb;
   $('app').innerHTML=h;
 }
+/* ---------- Monatliche Kontoauszüge aus den Umsätzen im OS ----------
+   Anfangs- und Endsaldo werden vom abgerufenen Kontostand zurückgerechnet (Stand minus spätere Umsätze).
+   Ablage: 9.000 Buchführung/Kontoauszüge/JJJJ/Gesellschaft/mm.jj/Kürzel_Kontoauszug_mm.jj.pdf (vorhandene Dateien bleiben unverändert). */
+const AZ_KZ={DE52430609676037693102:'A14',DE25430609676037693103:'E4',DE09430609676037693100:'EE_Allg',DE79430609676037693101:'EE_Inst',DE57430609676037693109:'H3',DE84430609676037693108:'K10',DE47553500100022709507:'K28_Spk',DE95430609676037693104:'K28',DE41430609676037693106:'R6',DE68430609676037693105:'S16',DE51553500100022680723:'S16_Spk',DE14430609676037693107:'V11',DE60500502011243230213:'A14_E4',
+  DE38430609671396303300:'KiBo_Allg',DE48553500100022708616:'KiBo_Spk',DE63120300001055941387:'WT_Steuer',DE11120300001055941353:'WT_Kaution',DE06120300001055941346:'WT_Betr',DE42120300001068343118:'W48',DE41120300001055941395:'Rh24',DE87120300001068343084:'H44',DE85120300001055941379:'K6',DE65120300001068343092:'K7',DE43120300001068343100:'KW30',DE19120300001055941403:'M8',DE93120300001055941429:'S58',DE12120300001068343076:'U6',DE28120300001055941338:'WT_Allg',DE86120300001055941361:'WT_Inst'};
+const AZ_DRUCK_STD=['A14','E4','K28','R6','S16','H44','K6','K7','KW30','M8','S58'];
+const AZ_INH={EE:'Eric Eisenhardt',WT:'Wohn(T)raum Rheinhessen GmbH',KiBo:'Wohn(T)raum KiBo GmbH'};
+const AZ_BASIS='Prozesslandkarte 3.0/9.000 Buchführung/Kontoauszüge';
+let AZ={monat:'',druck:null,busy:'',erg:null,pdf:null};
+const azVormonat=()=>{ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
+const azKz=iban=>AZ_KZ[iban]||String((KN[iban]||{}).name||iban).replace(/[^A-Za-z0-9]+/g,'_');
+const azMmjj=ym=>ym.slice(5,7)+'.'+ym.slice(2,4);
+const azLetzter=ym=>{ const [y,m]=ym.split('-').map(Number); const d=new Date(Date.UTC(y,m,0)); return d.toISOString().slice(0,10); };
+const azVortag=ym=>{ const [y,m]=ym.split('-').map(Number); return new Date(Date.UTC(y,m-1,0)).toISOString().slice(0,10); };
+async function azDruckLaden(){ try{ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/kontoauszug').maybeSingle(); AZ.druck=(data&&data.data&&data.data.druck)||null; }catch(e){} if(!AZ.druck) AZ.druck=Object.keys(AZ_KZ).filter(i=>AZ_DRUCK_STD.includes(AZ_KZ[i])); render(); }
+async function azDruckSpeichern(){ try{ await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/kontoauszug',data:{druck:AZ.druck,am:new Date().toISOString(),von:ICH},updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); }catch(e){} }
+function azCard(){ if(!AZ.monat) AZ.monat=azVormonat(); if(AZ.druck==null){ AZ.druck=[]; azDruckLaden(); }
+  const L=(KONTEN||[]).filter(k=>k.iban).slice().sort((a,b)=>azKz(a.iban).localeCompare(azKz(b.iban),'de',{numeric:true}));
+  let h='<div class="card"><div class="ch">Monatliche Kontoauszüge</div>'
+    +'<div class="klein" style="margin-bottom:8px">Erstellt für jedes Konto einen Auszug des Monats mit Anfangs- und Endsaldo, legt ihn unter 9.000 Buchführung/Kontoauszüge/Jahr/Gesellschaft/Monat ab (z. B. M8_Kontoauszug_'+esc(azMmjj(AZ.monat))+'.pdf) und druckt die angehakten Konten einseitig. Vorhandene Dateien, z. B. Auszüge der Bank, werden nicht überschrieben. Vorher bitte „Kontostände und Umsätze abrufen“.</div>'
+    +'<div class="acts" style="margin-bottom:8px"><label class="klein">Monat <input type="month" id="az-monat" value="'+esc(AZ.monat)+'"></label>'
+    +'<button class="primary" data-a="az"'+(AZ.busy||BUSY?' disabled':'')+'>'+(AZ.busy?esc(AZ.busy):'Auszüge erstellen, ablegen und drucken')+'</button>'
+    +(AZ.pdf?'<button data-a="azdruck">Druck noch einmal öffnen</button>':'')+'</div>'
+    +'<details><summary class="klein" style="cursor:pointer">Diese Konten werden gedruckt ('+AZ.druck.length+')</summary><div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px">'
+    +L.map(k=>'<label class="klein" style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-azdr="'+esc(k.iban)+'"'+(AZ.druck.includes(k.iban)?' checked':'')+' style="min-height:0">'+esc(azKz(k.iban))+'</label>').join('')+'</div></details>';
+  if(AZ.erg) h+='<table class="ktab" style="margin-top:10px"><thead><tr><th>Konto</th><th class="n">Anfangssaldo</th><th class="n">Endsaldo</th><th class="n">Umsätze</th><th>Ablage</th><th>Druck</th></tr></thead><tbody>'
+    +AZ.erg.map(r=>'<tr><td><b>'+esc(r.kz)+'</b></td><td class="n">'+(r.fehler?'–':eur(r.anfang))+'</td><td class="n">'+(r.fehler?'–':eur(r.ende))+'</td><td class="n">'+(r.fehler?'':r.tx.length)+'</td><td>'+(r.fehler?'<span class="neg">'+esc(r.fehler)+'</span>':r.ablage==='abgelegt'?'<span class="pill p-ok">abgelegt</span>':r.ablage==='vorhanden'?'<span class="pill p-warn">schon vorhanden, nicht überschrieben</span>':'<span class="neg">'+esc(r.ablage||'')+'</span>')+'</td><td>'+(r.druck&&!r.fehler?'ja':'')+'</td></tr>').join('')+'</tbody></table>';
+  return h+'</div>'; }
+document.addEventListener('change',e=>{ const t=e.target; if(t.id==='az-monat'){ AZ.monat=t.value||azVormonat(); AZ.erg=null; AZ.pdf=null; render(); }
+  if(t.dataset&&t.dataset.azdr){ const i=t.dataset.azdr; AZ.druck=t.checked?[...new Set(AZ.druck.concat([i]))]:AZ.druck.filter(x=>x!==i); azDruckSpeichern(); render(); } });
+/* einen Auszug in ein jsPDF-Dokument zeichnen (ab neuer Seite) */
+function azZeichnen(doc,r){ const L=15,R=195, start=doc.getNumberOfPages(); let y=18;
+  const kopf=()=>{ doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(90); doc.text('Kontoauszug '+r.mmjj+' · '+r.kz+' · IBAN '+fiban(r.iban),L,10); doc.setFont('helvetica','normal'); doc.setTextColor(20); };
+  doc.setFont('helvetica','bold'); doc.setFontSize(16); doc.setTextColor(20); doc.text('Kontoauszug '+r.mmjj,L,y); doc.setFontSize(11); doc.text(AZ_INH[r.ges]||r.ges||'',R,y,{align:'right'}); y+=8;
+  doc.setFont('helvetica','normal'); doc.setFontSize(10);
+  [['Konto',r.name&&r.name!==r.kz?r.name+' ('+r.kz+')':r.kz],['IBAN',fiban(r.iban)],['Bank',r.bank||''],['Zeitraum',dmy(r.von)+' bis '+dmy(r.bis)]].forEach(([a,b])=>{ doc.setTextColor(100); doc.text(a,L,y); doc.setTextColor(20); doc.text(String(b),L+28,y); y+=5.2; });
+  y+=3; doc.setFillColor(238,241,245); doc.rect(L,y-4.5,R-L,8,'F'); doc.setFont('helvetica','bold'); doc.text('Kontostand am '+dmy(r.vortag)+' (Anfangssaldo)',L+2,y+0.8); doc.text(eur(r.anfang),R-2,y+0.8,{align:'right'}); doc.setFont('helvetica','normal'); y+=11;
+  const th=()=>{ doc.setFontSize(8.5); doc.setTextColor(100); doc.text('Datum',L,y); doc.text('Empfänger / Auftraggeber',L+20,y); doc.text('Verwendungszweck',L+72,y); doc.text('Betrag',R,y,{align:'right'}); y+=1.5; doc.setDrawColor(200); doc.line(L,y,R,y); y+=4; doc.setTextColor(20); doc.setFontSize(9); };
+  th();
+  if(!r.tx.length){ doc.setTextColor(100); doc.text('Keine Umsätze in diesem Monat.',L,y); doc.setTextColor(20); y+=6; }
+  for(const t of r.tx){ const n=doc.splitTextToSize(String(t.n||''),49).slice(0,2), z=doc.splitTextToSize(String(t.z||'').replace(/\s+/g,' '),88).slice(0,3), hz=Math.max(n.length,z.length,1)*4+2;
+    if(y+hz>282){ doc.addPage(); kopf(); y=18; th(); }
+    doc.text(dmy(t.d),L,y); doc.text(n,L+20,y); doc.setFontSize(8); doc.text(z,L+72,y+0.2); doc.setFontSize(9); if(t.b<0) doc.setTextColor(180,35,24); else doc.setTextColor(29,122,76); doc.text(eur(t.b),R,y,{align:'right'}); doc.setTextColor(20);
+    y+=hz; doc.setDrawColor(230); doc.line(L,y-2.5,R,y-2.5); }
+  if(y>255){ doc.addPage(); kopf(); y=18; }
+  y+=2; doc.setFontSize(10); doc.setTextColor(100); doc.text('Summe Eingänge',L+2,y); doc.setTextColor(20); doc.text(eur(r.ein),R-2,y,{align:'right'}); y+=5.2;
+  doc.setTextColor(100); doc.text('Summe Ausgänge',L+2,y); doc.setTextColor(20); doc.text(eur(r.aus),R-2,y,{align:'right'}); y+=4;
+  doc.setFillColor(238,241,245); doc.rect(L,y-1,R-L,8,'F'); doc.setFont('helvetica','bold'); doc.text('Kontostand am '+dmy(r.bis)+' (Endsaldo)',L+2,y+4.3); doc.text(eur(r.ende),R-2,y+4.3,{align:'right'}); doc.setFont('helvetica','normal'); y+=14;
+  doc.setFontSize(8); doc.setTextColor(120); doc.text(doc.splitTextToSize('Erstellt am '+dmy(heute)+' aus den Kontoumsätzen im Wohntraum OS. Die Salden sind vom Kontostand der Bank vom '+dmy(r.standAm)+' zurückgerechnet.',R-L),L,y);
+  const ende=doc.getNumberOfPages(); for(let p=start;p<=ende;p++){ doc.setPage(p); doc.setFontSize(8); doc.setTextColor(120); doc.text('Seite '+(p-start+1)+' von '+(ende-start+1),R,290,{align:'right'}); }
+  doc.setPage(ende); doc.setTextColor(20); }
+function azPdfDrucken(blob){ const u=URL.createObjectURL(blob); const f=document.createElement('iframe'); f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0'; f.src=u; document.body.appendChild(f);
+  f.onload=()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ window.open(u,'_blank'); } setTimeout(()=>f.remove(),120000); }; }
+async function azErstellen(){ const ym=AZ.monat||azVormonat(), von=ym+'-01', bis=azLetzter(ym), mmjj=azMmjj(ym);
+  if(!KONTEN||!KONTEN.length){ toast('Bitte zuerst „Kontostände und Umsätze abrufen“.'); return; }
+  if(!window.jspdf){ toast('PDF-Bibliothek lädt noch, bitte gleich nochmal.'); return; }
+  if(bis>=heute){ toast('Der Monat '+mmjj+' ist noch nicht abgeschlossen.'); return; }
+  AZ.busy='Umsätze werden geladen …'; AZ.erg=null; AZ.pdf=null; render();
+  try{ const {data,error}=await sb.from('os_docs').select('pfad,data').eq('app','oc').like('pfad','buchungen/%').gte('data->>monat',ym); if(error) throw error;
+    const TX={}; (data||[]).forEach(r=>{ const d=r.data||{}, k=d.konto||String(r.pfad).slice(10).replace(/_\d{4}-\d{2}$/,''); (TX[k]=TX[k]||[]).push(...(d.tx||[])); });
+    const ERG=[];
+    for(const k of KONTEN){ if(!k.iban) continue; const iban=String(k.iban).replace(/\s/g,'').toUpperCase(), kk=KN[iban]||{}, ky=kk.key||iban, kz=azKz(iban), ges=kurzInh(k,kk);
+      const r={iban,kz,ges,name:kk.name||kz,bank:kurzBank(k.bank),von,bis,vortag:azVortag(ym),mmjj,standAm:k.saldoAm||'',druck:AZ.druck.includes(iban),tx:[]};
+      if(k.fehler||typeof k.saldo!=='number'){ r.fehler='kein Kontostand abgerufen'; ERG.push(r); continue; }
+      if(!k.saldoAm||k.saldoAm<bis){ r.fehler='Kontostand ist älter als das Monatsende'; ERG.push(r); continue; }
+      const seen=new Set(), alle=[...(TX[ky]||[]),...(ky!==iban?(TX[iban]||[]):[])].filter(t=>{ const id=t.h||t.x||(t.d+'|'+t.b+'|'+t.z); if(seen.has(id)) return false; seen.add(id); return t&&t.d&&typeof t.b==='number'; });
+      const nach=alle.filter(t=>t.d>bis&&t.d<=k.saldoAm).reduce((a,t)=>a+t.b,0);
+      r.tx=alle.filter(t=>t.d>=von&&t.d<=bis).sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
+      r.ein=r.tx.filter(t=>t.b>0).reduce((a,t)=>a+t.b,0); r.aus=r.tx.filter(t=>t.b<0).reduce((a,t)=>a+t.b,0);
+      r.ende=Math.round((k.saldo-nach)*100)/100; r.anfang=Math.round((r.ende-r.ein-r.aus)*100)/100; ERG.push(r); }
+    ERG.sort((a,b)=>['EE','WT','KiBo'].indexOf(a.ges)-['EE','WT','KiBo'].indexOf(b.ges)||a.kz.localeCompare(b.kz,'de',{numeric:true}));
+    /* Ablage in OneDrive */
+    const ORD={}; let i=0;
+    for(const r of ERG){ if(r.fehler) continue; i++; AZ.busy='Ablage '+i+' …'; render();
+      const pfad=AZ_BASIS+'/'+ym.slice(0,4)+'/'+r.ges+'/'+mmjj, name=r.kz+'_Kontoauszug_'+mmjj+'.pdf';
+      try{ if(!ORD[pfad]){ const o=await api('/api/onedrive',{aktion:'ordner',pfad}); if(o.fehlt) await api('/api/onedrive',{aktion:'anlegen',pfad}); ORD[pfad]=new Set((o.eintraege||[]).map(x=>String(x.name).toLowerCase())); }
+        if(ORD[pfad].has(name.toLowerCase())){ r.ablage='vorhanden'; continue; }
+        const d1=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); azZeichnen(d1,r);
+        await api('/api/onedrive',{aktion:'hochladen',pfad,name,daten:d1.output('datauristring').split(',')[1],typ:'application/pdf'}); ORD[pfad].add(name.toLowerCase()); r.ablage='abgelegt'; }
+      catch(e){ r.ablage='nicht abgelegt: '+(e.message||e); } }
+    /* Druck: angehakte Konten, einseitig */
+    const D=ERG.filter(r=>r.druck&&!r.fehler);
+    if(D.length){ const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'}); D.forEach((r,j)=>{ if(j) doc.addPage(); azZeichnen(doc,r); });
+      try{ doc.viewerPreferences({Duplex:'Simplex',PrintScaling:'None'}); }catch(e){}
+      AZ.pdf=doc.output('blob'); azPdfDrucken(AZ.pdf); }
+    AZ.erg=ERG; AZ.busy=''; render();
+    const nA=ERG.filter(r=>r.ablage==='abgelegt').length, nV=ERG.filter(r=>r.ablage==='vorhanden').length, nF=ERG.filter(r=>r.fehler||(r.ablage&&/^nicht/.test(r.ablage))).length;
+    toast(nA+' Auszüge abgelegt'+(nV?', '+nV+' schon vorhanden':'')+(nF?', '+nF+' mit Hinweis (siehe Liste)':'')+(D.length?' · Druck für '+D.length+' Konten geöffnet (einseitig drucken)':'')+'.',9000); }
+  catch(e){ AZ.busy=''; render(); toast('Fehler: '+(e.message||e),9000); } }
+document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t) return; if(t.dataset.a==='az') azErstellen(); if(t.dataset.a==='azdruck'&&AZ.pdf) azPdfDrucken(AZ.pdf); });
 /* Umsätze je Konto aus den Buchungen im OS (buchungen/<Konto>_<Monat>) */
 const AUF={}, UMS={};
 async function umsLaden(ky){ UMS[ky]='lade'; render();
