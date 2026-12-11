@@ -104,14 +104,18 @@ const AZ_KZ={DE52430609676037693102:'A14',DE25430609676037693103:'E4',DE09430609
 const AZ_DRUCK_STD=['A14','E4','K28','R6','S16','H44','K6','K7','KW30','M8','S58'];
 const AZ_INH={EE:'Eric Eisenhardt',WT:'Wohn(T)raum Rheinhessen GmbH',KiBo:'Wohn(T)raum KiBo GmbH'};
 const AZ_BASIS='Prozesslandkarte 3.0/9.000 Buchführung/Kontoauszüge';
-let AZ={monat:'',druck:null,busy:'',erg:null,pdf:null};
+let AZ={monat:'',druck:null,ablage:null,busy:'',erg:null,pdf:null};
+/* Grundeinstellung je Gesellschaft: welche Konten bekommen einen Monatsauszug („alle“ oder „nur GLS“) */
+const AZ_ABL_STD={EE:'nur GLS',WT:'alle',KiBo:'nur GLS'};
+const azGls=iban=>String(iban).slice(4,12)==='43060967';
+const azMitAuszug=(iban,ges)=>{ const r=(AZ.ablage||AZ_ABL_STD)[ges]||'alle'; return r==='nur GLS'?azGls(iban):true; };
 const azVormonat=()=>{ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
 const azKz=iban=>AZ_KZ[iban]||String((KN[iban]||{}).name||iban).replace(/[^A-Za-z0-9]+/g,'_');
 const azMmjj=ym=>ym.slice(5,7)+'.'+ym.slice(2,4);
 const azLetzter=ym=>{ const [y,m]=ym.split('-').map(Number); const d=new Date(Date.UTC(y,m,0)); return d.toISOString().slice(0,10); };
 const azVortag=ym=>{ const [y,m]=ym.split('-').map(Number); return new Date(Date.UTC(y,m-1,0)).toISOString().slice(0,10); };
-async function azDruckLaden(){ try{ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/kontoauszug').maybeSingle(); AZ.druck=(data&&data.data&&data.data.druck)||null; }catch(e){} if(!AZ.druck) AZ.druck=Object.keys(AZ_KZ).filter(i=>AZ_DRUCK_STD.includes(AZ_KZ[i])); render(); }
-async function azDruckSpeichern(){ try{ await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/kontoauszug',data:{druck:AZ.druck,am:new Date().toISOString(),von:ICH},updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); }catch(e){} }
+async function azDruckLaden(){ try{ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/kontoauszug').maybeSingle(); AZ.druck=(data&&data.data&&data.data.druck)||null; AZ.ablage=Object.assign({},AZ_ABL_STD,(data&&data.data&&data.data.ablage)||{}); }catch(e){} if(!AZ.druck) AZ.druck=Object.keys(AZ_KZ).filter(i=>AZ_DRUCK_STD.includes(AZ_KZ[i])); render(); }
+async function azDruckSpeichern(){ try{ await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/kontoauszug',data:{druck:AZ.druck,ablage:AZ.ablage||AZ_ABL_STD,am:new Date().toISOString(),von:ICH},updated_at:new Date().toISOString()},{onConflict:'app,pfad'}); }catch(e){} }
 function azCard(){ if(!AZ.monat) AZ.monat=azVormonat(); if(AZ.druck==null){ AZ.druck=[]; azDruckLaden(); }
   const L=(KONTEN||[]).filter(k=>k.iban).slice().sort((a,b)=>azKz(a.iban).localeCompare(azKz(b.iban),'de',{numeric:true}));
   let h='<div class="card"><div class="ch">Monatliche Kontoauszüge</div>'
@@ -119,12 +123,14 @@ function azCard(){ if(!AZ.monat) AZ.monat=azVormonat(); if(AZ.druck==null){ AZ.d
     +'<div class="acts" style="margin-bottom:8px"><label class="klein">Monat <input type="month" id="az-monat" value="'+esc(AZ.monat)+'"></label>'
     +'<button class="primary" data-a="az"'+(AZ.busy||BUSY?' disabled':'')+'>'+(AZ.busy?esc(AZ.busy):'Auszüge erstellen, ablegen und drucken')+'</button>'+'<button data-a="aznur"'+(AZ.busy||BUSY?' disabled':'')+' title="Nur fehlende Auszüge ablegen, ohne Druck">Nur ablegen, nicht drucken</button>'
     +(AZ.pdf?'<button data-a="azdruck">Druck noch einmal öffnen</button>':'')+'</div>'
+    +'<details><summary class="klein" style="cursor:pointer">Grundeinstellung: Welche Konten bekommen einen Auszug</summary><div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin:6px 0 8px">'+['EE','WT','KiBo'].map(g=>'<label class="klein">'+g+' <input list="az-abl-dl" data-azabl="'+g+'" value="'+esc((AZ.ablage||AZ_ABL_STD)[g]||'alle')+'" style="width:110px"></label>').join('')+'<datalist id="az-abl-dl"><option value="alle"><option value="nur GLS"></datalist></div></details>'
     +'<details><summary class="klein" style="cursor:pointer">Diese Konten werden gedruckt ('+AZ.druck.length+')</summary><div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px">'
     +L.map(k=>'<label class="klein" style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-azdr="'+esc(k.iban)+'"'+(AZ.druck.includes(k.iban)?' checked':'')+' style="min-height:0">'+esc(azKz(k.iban))+'</label>').join('')+'</div></details>';
   if(AZ.erg) h+='<table class="ktab" style="margin-top:10px"><thead><tr><th>Konto</th><th class="n">Anfangssaldo</th><th class="n">Endsaldo</th><th class="n">Umsätze</th><th>Ablage</th><th>Druck</th></tr></thead><tbody>'
     +AZ.erg.map(r=>'<tr><td><b>'+esc(r.kz)+'</b></td><td class="n">'+(r.fehler?'–':eur(r.anfang))+'</td><td class="n">'+(r.fehler?'–':eur(r.ende))+'</td><td class="n">'+(r.fehler?'':r.tx.length)+'</td><td>'+(r.fehler?'<span class="neg">'+esc(r.fehler)+'</span>':r.ablage==='abgelegt'?'<span class="pill p-ok">abgelegt</span>':r.ablage==='vorhanden'?'<span class="pill p-warn">schon vorhanden, nicht überschrieben</span>':'<span class="neg">'+esc(r.ablage||'')+'</span>')+'</td><td>'+(r.druck&&!r.fehler?'ja':'')+'</td></tr>').join('')+'</tbody></table>';
   return h+'</div>'; }
 document.addEventListener('change',e=>{ const t=e.target; if(t.id==='az-monat'){ AZ.monat=t.value||azVormonat(); AZ.erg=null; AZ.pdf=null; render(); }
+  if(t.dataset&&t.dataset.azabl){ const v=/gls/i.test(t.value)?'nur GLS':'alle'; AZ.ablage=Object.assign({},AZ.ablage||AZ_ABL_STD,{[t.dataset.azabl]:v}); azDruckSpeichern(); AZ.erg=null; render(); return; }
   if(t.dataset&&t.dataset.azdr){ const i=t.dataset.azdr; AZ.druck=t.checked?[...new Set(AZ.druck.concat([i]))]:AZ.druck.filter(x=>x!==i); azDruckSpeichern(); render(); } });
 /* einen Auszug in ein jsPDF-Dokument zeichnen (ab neuer Seite) */
 function azZeichnen(doc,r){ const L=15,R=195, start=doc.getNumberOfPages(); let y=18;
@@ -158,6 +164,7 @@ async function azErstellen(ohneDruck){ const ym=AZ.monat||azVormonat(), von=ym+'
     const TX={}; (data||[]).forEach(r=>{ const d=r.data||{}, k=d.konto||String(r.pfad).slice(10).replace(/_\d{4}-\d{2}$/,''); (TX[k]=TX[k]||[]).push(...(d.tx||[])); });
     const ERG=[];
     for(const k of KONTEN){ if(!k.iban) continue; const iban=String(k.iban).replace(/\s/g,'').toUpperCase(), kk=KN[iban]||{}, ky=kk.key||iban, kz=azKz(iban), ges=kurzInh(k,kk);
+      if(!azMitAuszug(iban,ges)) continue;
       const r={iban,kz,ges,name:kk.name||kz,bank:kurzBank(k.bank),von,bis,vortag:azVortag(ym),mmjj,standAm:k.saldoAm||'',druck:AZ.druck.includes(iban),tx:[]};
       if(k.fehler||typeof k.saldo!=='number'){ r.fehler='kein Kontostand abgerufen'; ERG.push(r); continue; }
       if(!k.saldoAm||k.saldoAm<bis){ r.fehler='Kontostand ist älter als das Monatsende'; ERG.push(r); continue; }
@@ -261,6 +268,8 @@ document.addEventListener('click',async e=>{ const t=e.target.closest('button');
   if(t.dataset.trennen){ if(!confirm('Diese Bankverbindung im OS trennen? Die Kontostände und Umsätze dieser Bank werden dann nicht mehr abgerufen.')) return;
     BUSY='trennen'; render(); try{ await api('/api/bank',{aktion:'trennen',id:t.dataset.trennen}); toast('Verbindung getrennt.'); }catch(er){ toast(er.message,7000); } BUSY=''; KONTEN=null; laden(); } });
 document.addEventListener('focusin',e=>{ const t=e.target; if(t&&t.id==='b-bank'){ t.dataset.alt=t.value; t.value=''; } });
+document.addEventListener('focusin',e=>{ const t=e.target; if(t&&t.dataset&&t.dataset.azabl){ t.dataset.alt=t.value; t.value=''; } });
+document.addEventListener('focusout',e=>{ const t=e.target; if(t&&t.dataset&&t.dataset.azabl&&!t.value&&t.dataset.alt) t.value=t.dataset.alt; });
 document.addEventListener('focusout',e=>{ const t=e.target; if(t&&t.id==='b-bank'&&!t.value&&t.dataset.alt) t.value=t.dataset.alt; });
 (async()=>{ const {data}=await sb.auth.getSession(); const u=data&&data.session&&data.session.user; ICH=u?(NUTZER[u.email]||u.email):'';
   const q=new URLSearchParams(location.search);
