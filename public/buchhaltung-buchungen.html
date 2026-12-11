@@ -1715,7 +1715,7 @@ function zsBelege(){ if(!spBereit()||SP.fehler) return null; ZS.fixAus={}; const
 function zsKonten(){ const K=(ZS.bank&&ZS.bank.konten)||[]; const kn=new Map((konten||[]).map(k=>[String(k.iban||'').replace(/\s/g,'').toUpperCase(),k]));
   return K.filter(k=>!k.fehler&&typeof k.saldo==='number').map(k=>{ const s=kn.get(String(k.iban||'').replace(/\s/g,'').toUpperCase())||{};
     const g=s.ges?(/kibo/i.test(s.ges)?'KiBo':s.ges):/kibo/i.test(k.inhaber||'')?'KiBo':/wohn/i.test(k.inhaber||'')?'WT':/eisenhardt/i.test(k.inhaber||'')?'EE':'';
-    return {ges:g,name:s.name||k.iban,iban:k.iban,saldo:k.saldo,am:k.saldoAm||''}; }); }
+    return {ges:g,name:s.name||k.iban,obj:s.obj||'',iban:k.iban,saldo:k.saldo,am:k.saldoAm||''}; }); }
 function zsHtml(){ zsLaden(); irObjLaden(); const F=zsFix(), B=zsBelege(), K=zsKonten(), heute=zsHeute(), su=L=>L.reduce((a,x)=>a+x.b,0);
   let h='<div class="zs"><div class="zs-kopf"><h2 class="bv-t">Offene Zahlungen</h2><span class="sub">Fixkosten aus dem Monatswechsel, offene Rechnungen aus den Belegen und der aktuelle Kontostand je Gesellschaft'+(ZS.bank&&ZS.bank.am?' · Kontostand vom '+esc(dmy(String(ZS.bank.am).slice(0,10)))+', '+esc(new Date(ZS.bank.am).toTimeString().slice(0,5))+' Uhr':'')+'</span></div>';
   if(ZS.fehler) h+='<div class="note warnbox">Daten konnten nicht geladen werden: '+esc(ZS.fehler)+'</div>';
@@ -1749,10 +1749,20 @@ function zsHtml(){ zsLaden(); irObjLaden(); const F=zsFix(), B=zsBelege(), K=zsK
     const reTab=(L,key,titel)=>ztHtml({key:'zs-re-'+key+'-'+g,titel,dtitel:titel+' '+nm,unter:unter+' · Quelle Belege',datei:'Offene_Rechnungen_'+key+'_'+g,blatt:'Rechnungen',einheit:'Rechnungen',
       kopf:['Art','Objekt','Empfänger','Rechnung / Datei','Betrag','Zahlweg','','Fällig'],zahl:[4],sum:[4],akt:6,fae:7,
       zeilen:L.map(x=>[x.art,x.obj||'Allgemein',x.n,x.rnr||x.f.name,x.b,zwTag('abs:'+x.akey,x.zw),{h:(x.zw==='ueb'?'<button class="kz-olb" data-zsqr="'+esc(x.f.id)+'">Überweisen</button>':'')+'<button class="kz-olb" data-kaopen="'+esc(x.f.id)+'">Öffnen</button>'+(canWrite?'<button class="kz-olb" data-zsbez="'+esc(x.f.id)+'" title="Beleg als bezahlt erfassen, ohne auf die Buchung zu warten">Bezahlt</button>':'')},fz(x)])});
-    const KT=[['Allgemein','allg','Rechnungen offen · Konto Allgemein'],['Instandhaltung','inst','Rechnungen offen · Konto Instandhaltung'],['','ohne','Rechnungen offen · noch keinem Konto zugeordnet']];
-    for(const [kto,key,titel] of KT){ const L=LB.filter(x=>(x.kto||'')===kto); if(!L.length&&kto==='') continue;
-      h+=klapp('re-'+key,titel,L.length+' Rechnung'+(L.length===1?'':'en')+' · '+eur(su(L)),(L.length?reTab(L,key,titel):'<div class="sub" style="padding:6px 0">Keine offenen Rechnungen.</div>')+(key==='ohne'?'<div class="sub" style="margin:4px 0 6px">Ordne diese Rechnungen unter Belege über „Allgemein“, „Instandhaltung“, „Umbau / Sanierung“ oder „Fortbildung“ zu, dann erscheinen sie beim richtigen Konto.</div>':'')+(key==='allg'?hwRe:'')); }
-    h+=klapp('fix','Fixkosten offen',LF.length+' Posten · '+eur(su(LF)),tFix);
+    /* Kontostände je Bereich: Allgemein, Instandhaltung, Objektkonten (für Betriebskosten) */
+    const ksu=L=>L.reduce((a2,x)=>a2+x.saldo,0), kA=k.filter(x=>/-Allgemein$|Allg/i.test(x.name)), kI=k.filter(x=>/-Instandhaltung$/i.test(x.name)), kO=k.filter(x=>x.obj&&objekte.some(o=>o.kz===x.obj));
+    const sumI=(kL,L)=>{ const ks2=ksu(kL), off=su(L), r=ks2-off; return (kL.length?'Kontostand <b>'+eur(ks2)+'</b> · ':'')+'<span class="neg">offen '+eur(off)+'</span> ('+L.length+')'+(kL.length?' · nach Zahlung <b class="'+(r<0?'neg':'pos')+'">'+(r>0?'+':'')+eur(r)+'</b>':''); };
+    const LBA=LB.filter(x=>x.kto==='Allgemein'), LBI=LB.filter(x=>x.kto==='Instandhaltung'), LBO=LB.filter(x=>!x.kto);
+    h+=klapp('re-allg','Allgemein offene Rechnungen',sumI(kA,LBA),(LBA.length?reTab(LBA,'allg','Allgemein offene Rechnungen'):'<div class="sub" style="padding:6px 0">Keine offenen Rechnungen.</div>')+hwRe);
+    h+=klapp('re-inst','Instandhaltung offene Rechnungen',sumI(kI,LBI),LBI.length?reTab(LBI,'inst','Instandhaltung offene Rechnungen'):'<div class="sub" style="padding:6px 0">Keine offenen Rechnungen.</div>');
+    if(LBO.length) h+=klapp('re-ohne','Offene Rechnungen ohne Konto','<span class="neg">offen '+eur(su(LBO))+'</span> ('+LBO.length+')',reTab(LBO,'ohne','Offene Rechnungen ohne Konto')+'<div class="sub" style="margin:4px 0 6px">Ordne diese Rechnungen unter Belege über „Allgemein“, „Instandhaltung“, „Umbau / Sanierung“ oder „Fortbildung“ zu, dann erscheinen sie beim richtigen Konto.</div>');
+    /* offene Fixkosten: Allgemein (ohne Objekt) und Betriebskosten (Objekte der Gesellschaft) */
+    const fixTab=(L,key,titel)=>ztHtml({key:'zs-fix-'+key+'-'+g,titel,dtitel:titel+' '+nm,unter:unter+' · Quelle Monatswechsel Fixkosten',datei:'Offene_Fixkosten_'+key+'_'+g,blatt:'Fixkosten',einheit:'Posten',
+      kopf:['Monat','Kategorie','Objekt','Posten','Betrag','Zahlweg','Fällig'],zahl:[4],sum:[4],fae:6,
+      zeilen:L.map(x=>[{v:x.monat,t:bvDmy(x.monat)},x.kat||'',x.obj||'Allgemein',x.n,x.b,zwTag('fix:'+x.id,x.zw),fz(x)])});
+    const istObj=x=>x.obj&&objekte.some(o=>o.kz===x.obj), LFA=LF.filter(x=>!istObj(x)), LFB=LF.filter(istObj);
+    h+=klapp('fix-allg','Allgemein offene Fixkosten',sumI(kA,LFA),LFA.length?fixTab(LFA,'allg','Allgemein offene Fixkosten'):'<div class="sub" style="padding:6px 0">Keine offenen Fixkosten.</div>');
+    h+=klapp('fix-bk','Betriebskosten offene Fixkosten',sumI(kO,LFB),LFB.length?fixTab(LFB,'bk','Betriebskosten offene Fixkosten'):'<div class="sub" style="padding:6px 0">Keine offenen Fixkosten.</div>');
     if(k.length) h+=klapp('konten','Kontostände',k.length+' Konten · '+eur(k.reduce((a2,x)=>a2+x.saldo,0)),ztHtml({key:'zs-k-'+g,titel:'Kontostände',dtitel:'Kontostände '+nm,unter:unter+' · Quelle Bankkonten',datei:'Kontostaende_'+g,blatt:'Konten',einheit:'Konten',
       kopf:['Konto','IBAN','Stand','Kontostand',''],zahl:[3],sum:[3],akt:4,zeilen:k.map(x=>[x.name,x.iban,{v:x.am,t:dmy(x.am)},x.saldo,{h:'<button class="kz-olb" data-zskop="'+esc(x.iban)+'">IBAN kopieren</button>'}])}));
     h+='<div class="sub" style="margin-top:8px">Fixkosten: nicht abgehakte Posten des laufenden Monats und noch nicht abgeschlossener Vormonate aus dem Monatswechsel. Rechnungen: Belege ohne Zahlung und nicht als bezahlt markiert (ab November 2026), dazu alle als offene Rechnung erfassten (Instandhaltung, Umbau, Fortbildung). Fällig bei Fixkosten: Abbuchungstag aus den Kontoauszügen der Vormonate, sonst laut Vertrag bzw. Monatsanfang (ca.). Zahlweg: auf das Kennzeichen klicken und wählen; bei Rechnungen gilt er für alle Rechnungen desselben Absenders.</div></div>'; }
