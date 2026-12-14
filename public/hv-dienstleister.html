@@ -326,10 +326,12 @@ function restoreFocusF(){ if(!FOCUSF)return; const [v,k]=FOCUSF.split('::'); con
   if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(e){}} FOCUSF=null; }
 
 function renderKontakte(){
-  const base=K.filter(k=>match(k,['vorname','name','email','telefon','mobil','position','strasse','plz','ort','land'])||firmaName(k.firma_id).toLowerCase().includes(q.toLowerCase())).filter(katMatch).filter(potMatch)
-    .sort((a,b)=>(a.name||'').localeCompare(b.name||'','de',{sensitivity:'base'})||(a.vorname||'').localeCompare(b.vorname||'','de',{sensitivity:'base'}));
+  // Firmen ohne eigenen Ansprechpartner zusätzlich als Zeilen zeigen (gemeinsame Datenbank, in beiden Bereichen sichtbar)
+  const firmaPseudo=F.filter(f=>!K.some(k=>k.firma_id===f.id)).map(f=>({id:'firma:'+f.id,_firma:f.id,firma_id:f.id,vorname:'',name:'',telefon:f.telefon||'',mobil:'',email:f.email||'',position:f.branche||'',website:f.website||'',strasse:f.strasse||'',plz:f.plz||'',ort:f.ort||'',land:f.land||'',kategorien:f.kategorien||[],potenzial:f.potenzial||''}));
+  const base=K.concat(firmaPseudo).filter(k=>match(k,['vorname','name','email','telefon','mobil','position','strasse','plz','ort','land'])||firmaName(k.firma_id).toLowerCase().includes(q.toLowerCase())).filter(katMatch).filter(potMatch)
+    .sort((a,b)=>((firmaName(a.firma_id)||kName(a))).localeCompare((firmaName(b.firma_id)||kName(b)),'de',{sensitivity:'base'}));
   const cols=[
-    {key:'firma',label:'Firma / Ansprechpartner',text:k=>(firmaName(k.firma_id)+' '+(k.name||'')+' '+(k.vorname||'')).trim(),cell:k=>{const fn=firmaName(k.firma_id),nm=kName(k);return fn?`<span class="lnk" onclick="openEntity('kontakt','${k.id}')"><b>${esc(fn)}</b></span><div style="color:var(--muted);font-size:12px;margin-top:2px">${esc(nm)}</div>`:`<span class="lnk" onclick="openEntity('kontakt','${k.id}')"><b>${esc(nm)}</b></span>`;}},
+    {key:'firma',label:'Firma / Ansprechpartner',text:k=>(firmaName(k.firma_id)+' '+(k.name||'')+' '+(k.vorname||'')).trim(),cell:k=>{if(k._firma){return `<span class="lnk" onclick="openEntity('firma','${k._firma}')"><b>${esc(firmaName(k.firma_id))}</b></span><div style="color:var(--muted);font-size:12px;margin-top:2px">Firma (ohne Ansprechpartner)</div>`;}const fn=firmaName(k.firma_id),nm=kName(k);return fn?`<span class="lnk" onclick="openEntity('kontakt','${k.id}')"><b>${esc(fn)}</b></span><div style="color:var(--muted);font-size:12px;margin-top:2px">${esc(nm)}</div>`:`<span class="lnk" onclick="openEntity('kontakt','${k.id}')"><b>${esc(nm)}</b></span>`;}},
     {key:'telefon',label:'Telefon',text:k=>k.telefon,cell:k=>esc(k.telefon)||'—'},
     {key:'mobil',label:'Mobil',text:k=>k.mobil,cell:k=>esc(k.mobil)||'—'},
     {key:'kat',label:'Kategorien',text:k=>katsOf(k).join(', '),cell:k=>katChips(k)},
@@ -340,7 +342,7 @@ function renderKontakte(){
     {key:'lk',label:'Letzter Kontakt',text:k=>{const d=lastContact('kontakt',k);return d?fmtD(d):'';},cell:k=>lastContactCell('kontakt',k)},
     {key:'tickets',label:'Tickets',text:k=>offeneTickets('kontakt',k.id)||'',cell:k=>offeneTickets('kontakt',k.id)?`<span class="pill s-Neu">${offeneTickets('kontakt',k.id)} offen</span>`:'—'},
     {key:'mails',label:'Mails',text:k=>mailsFor(k).length||'',cell:k=>mailsFor(k).length||'—'},
-    {key:'',label:'',text:()=>'',cell:k=>`<button class="abtn" onclick="delEntity('kontakt','${k.id}')">✕</button>`}
+    {key:'',label:'',text:()=>'',cell:k=>k._firma?`<button class="abtn" onclick="openEntity('firma','${k._firma}')" title="Firma öffnen">↗</button>`:`<button class="abtn" onclick="delEntity('kontakt','${k.id}')">✕</button>`}
   ];
   const list=base.filter(k=>colMatch('kontakt',cols,k));
   $('main').innerHTML=`<div class="card"><div class="card-hd"><span>Kontakte <span style="color:var(--muted);font-weight:400">· ${list.length}${list.length!==K.length?(' von '+K.length):''}</span></span></div><div class="card-bd">
@@ -349,9 +351,11 @@ function renderKontakte(){
   restoreFocusF();
 }
 function renderFirmen(){
-  const base=F.filter(f=>match(f,['name','branche','website','telefon','strasse','plz','ort','land'])).filter(katMatch).filter(potMatch);
+  // Kontakte ohne Firma zusätzlich als Zeilen zeigen (gemeinsame Datenbank, in beiden Bereichen sichtbar)
+  const kontaktPseudo=K.filter(k=>!k.firma_id).map(k=>({id:'kontakt:'+k.id,_kontakt:k.id,name:kName(k),branche:k.position||'',website:k.website||'',telefon:k.telefon||'',strasse:k.strasse||'',plz:k.plz||'',ort:k.ort||'',land:k.land||'',kategorien:k.kategorien||[],potenzial:k.potenzial||''}));
+  const base=F.concat(kontaktPseudo).filter(f=>match(f,['name','branche','website','telefon','strasse','plz','ort','land'])).filter(katMatch).filter(potMatch);
   const cols=[
-    {key:'name',label:'Firma',text:f=>f.name,cell:f=>`<span class="lnk" onclick="openEntity('firma','${f.id}')">${esc(f.name)}</span>`},
+    {key:'name',label:'Firma',text:f=>f.name,cell:f=>f._kontakt?`<span class="lnk" onclick="openEntity('kontakt','${f._kontakt}')">${esc(f.name)}</span><div style="color:var(--muted);font-size:12px;margin-top:2px">Kontakt (ohne Firma)</div>`:`<span class="lnk" onclick="openEntity('firma','${f.id}')">${esc(f.name)}</span>`},
     {key:'pot',label:'Pot.',text:f=>f.potenzial,cell:f=>potBadge(f.potenzial)},
     {key:'kat',label:'Kategorien',text:f=>katsOf(f).join(', '),cell:f=>katChips(f)},
     {key:'geb',label:'Gebäude',text:f=>gebOf(f).join(', '),cell:f=>gebChipsCell(f)},
@@ -362,7 +366,7 @@ function renderFirmen(){
     {key:'telefon',label:'Telefon',text:f=>f.telefon,cell:f=>esc(f.telefon)||'—'},
     {key:'kontakte',label:'Kontakte',text:f=>K.filter(k=>k.firma_id===f.id).length||'',cell:f=>K.filter(k=>k.firma_id===f.id).length},
     {key:'deals',label:'Deals',text:f=>D.filter(d=>d.firma_id===f.id).length||'',cell:f=>D.filter(d=>d.firma_id===f.id).length},
-    {key:'',label:'',text:()=>'',cell:f=>`<button class="abtn" onclick="delEntity('firma','${f.id}')">✕</button>`}
+    {key:'',label:'',text:()=>'',cell:f=>f._kontakt?`<button class="abtn" onclick="openEntity('kontakt','${f._kontakt}')" title="Kontakt öffnen">↗</button>`:`<button class="abtn" onclick="delEntity('firma','${f.id}')">✕</button>`}
   ];
   const list=base.filter(f=>colMatch('firma',cols,f));
   $('main').innerHTML=`<div class="card"><div class="card-hd"><span>Firmen <span style="color:var(--muted);font-weight:400">· ${list.length}${list.length!==F.length?(' von '+F.length):''}</span></span></div><div class="card-bd">
