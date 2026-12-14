@@ -77,6 +77,7 @@ const tagAnteil=d=>{const x=new Date(d+'T12:00:00'),m=x.getMonth(),t=new Date(x.
 function anteil(von,bis){let s=0,d=von;while(d<bis){s+=tagAnteil(d);d=addT(d,1);}return s;}
 
 let OBJ=[],T={},ICH='',OFFEN={},ENTW={};
+let SE={obj:'',d:'',sv:'',sn:'',l:'',betrag:'',fv:null,fn:null,stat:''};
 
 /* ---------- Laden und Speichern ---------- */
 async function laden(){
@@ -133,11 +134,43 @@ function render(){
   if(gelb.length) h+='<div class="hinweis"><b>Demnächst:</b> '+gelb.map(t=>esc((objVon(t.obj).kz||t.kz)+' ('+P[t.obj].text+')')).join(', ')+'</div>';
   const jahr=new Date().getFullYear()+'', lj=L.flatMap(t=>(t.lieferungen||[]).filter(x=>String(x.d).startsWith(jahr)));
   h+='<div class="kpis"><div class="kpi"><b>'+L.length+'</b><span>Öltanks</span></div><div class="kpi"><b class="'+(rot.length?'neg':'')+'">'+rot.length+'</b><span>jetzt bestellen</span></div><div class="kpi"><b class="'+(gelb.length?'warn':'')+'">'+gelb.length+'</b><span>in den nächsten 14 Tagen</span></div><div class="kpi"><b>'+lit(lj.reduce((s,x)=>s+Number(x.l||0),0))+'</b><span>geliefert '+jahr+'</span></div><div class="kpi"><b>'+eur(lj.reduce((s,x)=>s+Number(x.betrag||0),0))+'</b><span>Kosten '+jahr+'</span></div></div>';
+  h+=seHtml(L);
   for(const t of L){ const o=objVon(t.obj), p=P[t.obj], auf=!!OFFEN[t.obj];
     h+='<details class="obj"'+(auf?' open':'')+' ontoggle="OFFEN[\''+t.obj+'\']=this.open;if(this.open&&!this.querySelector(\'.inner\'))render()"><summary><span class="kz">'+esc(o.kz||t.kz)+'</span><span class="adr">'+esc(objAdr(o))+'</span><span class="rechts">'+(p.stand!=null?'<span>ca. '+lit(p.stand)+(t.volumen?' von '+lit(t.volumen):'')+'</span>':'')+'<span class="pill '+(p.status==='leer'?'':p.status)+'">'+esc(p.text)+'</span></span></summary>';
     if(auf) h+='<div class="inner">'+tankHtml(t,o,p)+'</div>';
     h+='</details>'; }
   $('main').innerHTML=h; }
+function seHtml(L){ if(!SE.obj&&L.length===1) SE.obj=L[0].obj;
+  const opts='<option value="">Objekt wählen …</option>'+L.map(t=>{const kz=objVon(t.obj).kz||t.kz;return '<option value="'+esc(t.obj)+'"'+(SE.obj===t.obj?' selected':'')+'>'+esc(kz)+'</option>';}).join('');
+  return '<div class="box" style="border:2px solid var(--accent)"><div class="sec">Schnelleingabe Ölstände (Hausmeister)</div>'
+   +'<div class="mut" style="margin-bottom:8px">Objekt wählen, Ölstand vorher & nachher mit Foto, Liefermenge und Preis eintragen → eine Lieferung speichern.</div>'
+   +'<div class="grid">'
+   +'<label>Objekt<select class="inp" onchange="SE.obj=this.value;render()">'+opts+'</select></label>'
+   +'<label>Datum<input class="inp" value="'+esc(SE.d||dfmt(heute()))+'" oninput="SE.d=this.value"></label>'
+   +'<label>Ölstand vorher (Liter)<input class="inp" inputmode="decimal" value="'+esc(SE.sv)+'" placeholder="z. B. 600" oninput="SE.sv=this.value"></label>'
+   +'<label>Liefermenge (Liter)<input class="inp" inputmode="decimal" value="'+esc(SE.l)+'" placeholder="z. B. 3.600" oninput="SE.l=this.value"></label>'
+   +'<label>Ölstand nachher (Liter)<input class="inp" inputmode="decimal" value="'+esc(SE.sn)+'" placeholder="z. B. 4.100" oninput="SE.sn=this.value"></label>'
+   +'<label>Preis brutto (Euro)<input class="inp" inputmode="decimal" value="'+esc(SE.betrag)+'" placeholder="z. B. 3.900" oninput="SE.betrag=this.value"></label></div>'
+   +'<div class="acts" style="margin-top:8px">'
+   +'<label class="btn zw kl" style="cursor:pointer">'+(SE.fv?'Foto vorher ✓':'Foto Ölstand vorher')+'<input type="file" accept="image/*" capture="environment" hidden onchange="seFoto(\'fv\',this)"></label>'
+   +'<label class="btn zw kl" style="cursor:pointer">'+(SE.fn?'Foto nachher ✓':'Foto Ölstand nachher')+'<input type="file" accept="image/*" capture="environment" hidden onchange="seFoto(\'fn\',this)"></label></div>'
+   +'<div class="acts"><button class="btn" onclick="seSpeichern()">Lieferung speichern</button>'+(SE.stat?'<span class="mut">'+esc(SE.stat)+'</span>':'')+'</div></div>'; }
+function seFoto(key,inp){ const f=inp.files&&inp.files[0]; if(!f)return; SE[key]=f; render(); }
+async function seSpeichern(){ const id=SE.obj; if(!id||!T[id]){toast('Bitte ein Objekt wählen.');return;}
+  const d=dIso(SE.d||dfmt(heute())), l=zahl(SE.l), b=zahl(SE.betrag), sv=zahl(SE.sv), sn=zahl(SE.sn);
+  if(!d){toast('Bitte ein gültiges Datum eintragen.');return;}
+  if(sv==null&&sn==null&&l==null){toast('Bitte mindestens einen Ölstand oder die Liefermenge eintragen.');return;}
+  SE.stat='Speichert …'; render();
+  let svF=null,snF=null;
+  try{ if(SE.fv) svF=await lfFotoUp(id,SE.fv,'sv',d); if(SE.fn) snF=await lfFotoUp(id,SE.fn,'sn',d); }
+  catch(e){ SE.stat=''; toast('Foto konnte nicht hochgeladen werden: '+(e.message||e),5000); render(); return; }
+  const t=JSON.parse(JSON.stringify(T[id]));
+  t.lieferungen=(t.lieferungen||[]).concat([{id:rnd(),d,l,betrag:b,stand_vorher:sv,stand_vorher_foto:svF,stand_nachher:sn,stand_nachher_foto:snF,lieferant:(t.lieferant&&t.lieferant.name)||'',notiz:'Schnelleingabe',lieferschein:null,rechnung:null,von:ICH,am:new Date().toISOString()}]);
+  if(sv!=null) t.ablesungen=(t.ablesungen||[]).concat([{id:rnd(),d,l:Math.round(sv),foto:svF,notiz:'Ölstand vorher (aus Lieferung)',von:ICH,am:new Date().toISOString()}]);
+  if(sn!=null) t.ablesungen=(t.ablesungen||[]).concat([{id:rnd(),d,l:Math.round(sn),foto:snF,notiz:'Ölstand nachher (aus Lieferung)',von:ICH,am:new Date().toISOString()}]);
+  const off=(t.bestellungen||[]).filter(x=>!x.geliefert&&x.am<=d); if(off.length) off.forEach(x=>{x.geliefert=d;});
+  SE={obj:id,d:'',sv:'',sn:'',l:'',betrag:'',fv:null,fn:null,stat:''};
+  await speichern(t,'Lieferung / Ölstände gespeichert.'); }
 function tankHtml(t,o,p){ const id=t.obj, E=ENTW[id]=ENTW[id]||{}; let h='';
   /* Vorauskalkulation */
   h+='<div class="box prog-box"><div class="sec">Vorauskalkulation</div>';
