@@ -111,6 +111,8 @@ function anteil(von,bis){let s=0,d=von;while(d<bis){s+=tagAnteil(d);d=addT(d,1);
 let OBJ=[],T={},ICH='',ROLLE='',OFFEN={},ENTW={};
 // Nachträgliches Bearbeiten (Felder/Bilder/Löschen bestehender Lieferungen) nur für Büro: Admin & Hausverwaltung
 const darfEdit=()=>['admin','hausverwaltung'].includes(ROLLE);
+let EDITROW={}; // Lieferungen, die aktiv im Bearbeiten-Modus sind (sonst reine Ansicht)
+function toggleBearb(lid){ if(!darfEdit())return; EDITROW[lid]=!EDITROW[lid]; render(); }
 let SE={obj:'',d:'',sv:'',sn:'',l:'',betrag:'',fv:null,fn:null,fl:null,fr:null,stat:''};
 
 /* ---------- Laden und Speichern ---------- */
@@ -309,19 +311,21 @@ function tankHtml(t,o,p){ const id=t.obj, E=ENTW[id]=ENTW[id]||{}; let h='';
     +'<div class="acts" style="margin-top:0"><label class="btn zw kl" style="cursor:pointer">Lieferung + Lieferschein hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="rechnungDatei(\''+id+'\',this)"></label><button class="btn zw kl" onclick="lieferungForm(\''+id+'\',null)">Lieferung ohne Beleg eintragen</button><button class="btn zw kl" onclick="openDatenblatt(\''+id+'\')">📄 Datenblatt / PDF</button>'+(E.lstat?'<span class="mut">'+esc(E.lstat)+'</span>':'')+'</div>';
   if(E.lf) h+=lieferFormHtml(id,E.lf);
   const Lf=(t.lieferungen||[]).slice().sort((a,b)=>b.d.localeCompare(a.d));
-  const standCell=(v,foto,feld,lid)=>{ const t2=(v!=null?lit(v):'–');
+  const standCell=(v,foto,feld,lid,ed)=>{ const t2=(v!=null?lit(v):'–');
     if(foto) return t2+' <button class="lnk" onclick="dateiOeffnen(\''+esc(foto)+'\')" title="Foto ansehen">📷</button>';
-    if(darfEdit()) return t2+' <label class="lnk" style="cursor:pointer" title="Foto nachträglich hochladen">+ Foto<input type="file" accept="image/*" hidden onchange="fotoZuLieferung(\''+id+'\',\''+lid+'\',\''+feld+'\',this)"></label>';
+    if(ed) return t2+' <label class="lnk" style="cursor:pointer" title="Foto hochladen">+ Foto<input type="file" accept="image/*" hidden onchange="fotoZuLieferung(\''+id+'\',\''+lid+'\',\''+feld+'\',this)"></label>';
     return t2; };
   if(Lf.length) h+='<div style="overflow:auto"><table><thead><tr><th>Lieferdatum</th><th>Lieferant</th><th class="n">Ölstand vorher</th><th class="n">Liefermenge</th><th class="n">Ölstand nachher</th><th class="n">Preis</th><th class="n">je 100 l</th><th>Lieferschein</th><th>Rechnung</th><th></th></tr></thead><tbody>'+Lf.map(x=>{
     const dls=(x.lieferschein&&x.lieferschein.pfad)?x.lieferschein:null;
     const drg=(x.rechnung&&x.rechnung.pfad)?x.rechnung:((x.datei&&x.datei.pfad)?x.datei:null);
-    const lsCell=dls?'<button class="lnk" onclick="dateiOeffnen(\''+esc(dls.pfad)+'\')">'+esc(dls.name||'ansehen')+'</button>':(darfEdit()?'<label class="lnk" style="cursor:pointer">+ hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="belegZuLieferung(\''+id+'\',\''+x.id+'\',\'lieferschein\',this)"></label>':'<span class="mut">kein Foto</span>');
-    const rgCell=drg?'<button class="lnk" onclick="dateiOeffnen(\''+esc(drg.pfad)+'\')">'+esc(drg.name||'ansehen')+'</button>':(darfEdit()?'<label class="lnk" style="cursor:pointer">+ hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="belegZuLieferung(\''+id+'\',\''+x.id+'\',\'rechnung\',this)"></label>':'<span class="mut">keine</span>');
-    const liefCell=darfEdit()?('<input class="inp" style="min-width:150px;font-size:12.5px;padding:4px 7px" value="'+esc(x.lieferant||'')+'" placeholder="Lieferant" onchange="lieferungFeld(\''+id+'\',\''+x.id+'\',\'lieferant\',this.value)"><input class="inp" style="min-width:150px;font-size:11.5px;padding:3px 7px;margin-top:3px;color:var(--muted)" value="'+esc(x.notiz||'')+'" placeholder="Notiz / Subunternehmer" onchange="lieferungFeld(\''+id+'\',\''+x.id+'\',\'notiz\',this.value)">'):(esc(x.lieferant||'–')+(x.notiz?'<div class="mut" style="font-size:11.5px">'+esc(x.notiz)+'</div>':''));
-    const preisCell=darfEdit()?('<input class="inp" style="width:92px;font-size:12.5px;padding:4px 7px;text-align:right" value="'+(x.betrag!=null?x.betrag:'')+'" placeholder="€" onchange="lieferungFeld(\''+id+'\',\''+x.id+'\',\'betrag\',this.value)">'):eur(x.betrag);
-    const aktCell='<button class="lnk" onclick="openLieferbeleg(\''+id+'\',\''+x.id+'\')">📄 Beleg</button>'+(darfEdit()?' · <button class="lnk" onclick="eintragWeg(\''+id+'\',\'lieferungen\',\''+x.id+'\')">entfernen</button>':'');
-    return '<tr><td>'+dfmt(x.d)+'</td><td>'+liefCell+'</td><td class="n">'+standCell(x.stand_vorher,x.stand_vorher_foto,'stand_vorher_foto',x.id)+'</td><td class="n">'+lit(x.l)+'</td><td class="n">'+standCell(x.stand_nachher,x.stand_nachher_foto,'stand_nachher_foto',x.id)+'</td><td class="n">'+preisCell+'</td><td class="n">'+(x.betrag&&x.l?eur(x.betrag/x.l*100):'–')+'</td><td>'+lsCell+'</td><td>'+rgCell+'</td><td class="n">'+aktCell+'</td></tr>';
+    const ed=darfEdit()&&!!EDITROW[x.id];
+    const lsCell=dls?'<button class="lnk" onclick="dateiOeffnen(\''+esc(dls.pfad)+'\')">'+esc(dls.name||'ansehen')+'</button>':(ed?'<label class="lnk" style="cursor:pointer">+ hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="belegZuLieferung(\''+id+'\',\''+x.id+'\',\'lieferschein\',this)"></label>':'<span class="mut">kein Foto</span>');
+    const rgCell=drg?'<button class="lnk" onclick="dateiOeffnen(\''+esc(drg.pfad)+'\')">'+esc(drg.name||'ansehen')+'</button>':(ed?'<label class="lnk" style="cursor:pointer">+ hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="belegZuLieferung(\''+id+'\',\''+x.id+'\',\'rechnung\',this)"></label>':'<span class="mut">keine</span>');
+    const liefCell=ed?('<input class="inp" style="min-width:150px;font-size:12.5px;padding:4px 7px" value="'+esc(x.lieferant||'')+'" placeholder="Lieferant" onchange="lieferungFeld(\''+id+'\',\''+x.id+'\',\'lieferant\',this.value)"><input class="inp" style="min-width:150px;font-size:11.5px;padding:3px 7px;margin-top:3px;color:var(--muted)" value="'+esc(x.notiz||'')+'" placeholder="Notiz / Subunternehmer" onchange="lieferungFeld(\''+id+'\',\''+x.id+'\',\'notiz\',this.value)">'):(esc(x.lieferant||'–')+(x.notiz?'<div class="mut" style="font-size:11.5px">'+esc(x.notiz)+'</div>':''));
+    const preisCell=ed?('<input class="inp" style="width:92px;font-size:12.5px;padding:4px 7px;text-align:right" value="'+(x.betrag!=null?x.betrag:'')+'" placeholder="€" onchange="lieferungFeld(\''+id+'\',\''+x.id+'\',\'betrag\',this.value)">'):eur(x.betrag);
+    const aktCell='<button class="lnk" onclick="openLieferbeleg(\''+id+'\',\''+x.id+'\')">📄 Beleg</button>'
+      +(darfEdit()?' · <button class="lnk" style="'+(ed?'font-weight:700;color:var(--green)':'')+'" onclick="toggleBearb(\''+x.id+'\')">'+(ed?'✓ Fertig':'✎ Bearbeiten')+'</button> · <button class="lnk" onclick="eintragWeg(\''+id+'\',\'lieferungen\',\''+x.id+'\')">entfernen</button>':'');
+    return '<tr'+(ed?' style="background:#f3faf5"':'')+'><td>'+dfmt(x.d)+'</td><td>'+liefCell+'</td><td class="n">'+standCell(x.stand_vorher,x.stand_vorher_foto,'stand_vorher_foto',x.id,ed)+'</td><td class="n">'+lit(x.l)+'</td><td class="n">'+standCell(x.stand_nachher,x.stand_nachher_foto,'stand_nachher_foto',x.id,ed)+'</td><td class="n">'+preisCell+'</td><td class="n">'+(x.betrag&&x.l?eur(x.betrag/x.l*100):'–')+'</td><td>'+lsCell+'</td><td>'+rgCell+'</td><td class="n">'+aktCell+'</td></tr>';
   }).join('')+'</tbody></table></div>';
   /* Bestellung */
   h+='</div><div class="box"><div class="sec">Bestellung per Mail</div>';
