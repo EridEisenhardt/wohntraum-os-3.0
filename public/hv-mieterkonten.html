@@ -2119,6 +2119,8 @@ window.addEventListener('focus',()=>{ if(Date.now()-SDzeit>20000) loadSD(); });
 const sdNeu=pid=>SD.find(a=>a.pid===pid&&a.status==='eingegangen'), sdOffen=pid=>SD.find(a=>a.pid===pid&&a.status==='offen');
 function sdToken(){ const a=new Uint8Array(18); crypto.getRandomValues(a); return [...a].map(v=>v.toString(16).padStart(2,'0')).join(''); }
 function sdAlt(mkx,k){ const mk=ed(mkx), K=mkx.kontakte||[]; return String(k==='tel'?(mk.tel!=null?mk.tel:K.map(q=>q.tel).filter(Boolean).join(', ')):k==='email'?(mk.email!=null?mk.email:K.map(q=>q.email).filter(Boolean).join(', ')):(mk[k]??'')).trim(); }
+/* leere Angaben oder Platzhalter („-“, „k. A.“, „keine“ …) überschreiben keine vorhandenen Daten */
+const sdLeer=v=>/^\s*(?:[-–—._\/x]+|k\.?\s*a\.?|keine?|n\/a|nicht vorhanden|unbekannt)?\s*$/i.test(String(v==null?'':v));
 function sdVorschlag(a){ const d=a.daten||{}, pz=p=>p.name+(p.geb?' '+dmy(p.geb):''), bt=d.betreuer;
   return [['geburt','Mieter und Geburtsdatum',(d.mieter||[]).map(pz).join(', ')],['tel','Telefon',d.telefon||''],['email','E-Mail',d.email||''],['personen','Personen im Haushalt',d.personen!=null?String(d.personen):''],['haushalt','Weitere Personen im Haushalt',(d.weitere||[]).map(pz).join(', ')],
     ['betreuer','Betreuer',bt?bt.name+(bt.stelle?' - '+bt.stelle:''):''],['betreuerTel','Telefon Betreuer',bt?bt.telefon||'':''],['betreuerMail','E-Mail Betreuer',bt?bt.email||'':'']]; }
@@ -2126,8 +2128,8 @@ function sdKarte(x){ const a=sdNeu(x.mk.pid), o=sdOffen(x.mk.pid);
   if(!a) return o?'<div class="card"><div class="ch">Stammdaten-Abfrage</div><div class="sub">'+(o.v&&o.v.versand==='E-Mail'?'Per Mail an '+esc(o.v.an||'')+' gesendet am '+esc(dmy(String(o.v.am).slice(0,10))):'Anschreiben mit QR-Code erstellt am '+esc(dmy(String(o.erstellt).slice(0,10))))+'. Noch keine Antwort des Mieters.</div>'+(canWrite?'<div class="acts"><button class="ghost small" data-sdeinzel="'+esc(x.mk.pid)+'" title="Zum Beispiel wenn die Mail nicht zugestellt werden konnte. Gleicher Link und gleiche Frist.">Als Brief drucken</button></div>':'')+'</div>':'';
   const d=a.daten||{}; let h='<div class="card sdneu"><div class="ch">Neue Angaben des Mieters</div><div class="sub">Eingegangen am '+esc(dmy(String(a.eingereicht).slice(0,10)))+' über den QR-Code. Bitte prüfen und auswählen, was übernommen wird.</div>'
     +'<table class="sdt"><thead><tr><th>Übernehmen</th><th>Feld</th><th>bisher</th><th>neu</th></tr></thead><tbody>';
-  sdVorschlag(a).forEach(([k,l,n])=>{ const o0=sdAlt(x.mk,k), gleich=o0===String(n).trim(), vor=!gleich&&!!String(n).trim();
-    h+='<tr'+(gleich?' class="mut"':'')+'><td><input type="checkbox" data-sdf="'+k+'"'+(vor?' checked':'')+(gleich?' disabled':'')+'></td><td>'+l+'</td><td>'+(o0?esc(o0):'–')+'</td><td><b>'+(n?esc(n):'–')+'</b></td></tr>'; });
+  sdVorschlag(a).forEach(([k,l,n])=>{ const o0=sdAlt(x.mk,k), gleich=o0===String(n).trim(), leer=sdLeer(n), bleibt=leer&&!!o0, vor=!gleich&&!leer;
+    h+='<tr'+(gleich||bleibt?' class="mut"':'')+'><td><input type="checkbox" data-sdf="'+k+'"'+(vor?' checked':'')+(gleich||bleibt?' disabled':'')+'></td><td>'+l+'</td><td>'+(o0?esc(o0):'–')+'</td><td>'+(bleibt?'<span class="sub">keine Angabe, bisheriger Wert bleibt</span>':'<b>'+(n?esc(n):'–')+'</b>')+'</td></tr>'; });
   h+='</tbody></table>'+(d.anmerkung?'<div class="sub">Anmerkung des Mieters: '+esc(d.anmerkung)+'</div>':'')
     +'<div class="sub">Der Name im Mieterkonto ('+esc(ed(x.mk).mieter||'–')+') bleibt unverändert. Grau = keine Änderung.</div>'
     +'<div class="acts"><button class="primary small" data-sdok="'+a.id+'">Ausgewählte übernehmen</button><button class="ghost small" data-sdweg="'+a.id+'">Verwerfen</button></div></div>';
@@ -2191,8 +2193,9 @@ document.addEventListener('click',async e=>{ const t=e.target.closest('button[da
   const mkx=MK[a.pid]; if(!mkx){ toast('Mieterkonto nicht gefunden.'); return; } const mk=ed(mkx);
   const sel=[...document.querySelectorAll('input[data-sdf]:checked')].map(c=>c.dataset.sdf); if(!sel.length){ toast('Bitte mindestens ein Feld auswählen.'); return; }
   const V=Object.fromEntries(sdVorschlag(a).map(([k,l,n])=>[k,[l,n]])), patch={}, diff=[];
-  sel.forEach(k=>{ const [l,n]=V[k]; patch[k]=k==='personen'?(n===''?null:+n):n; diff.push(l+': '+(sdAlt(mkx,k)||'–')+' → '+(n||'–')); });
+  sel.forEach(k=>{ const [l,n]=V[k]; if(sdLeer(n)&&sdAlt(mkx,k)) return; patch[k]=k==='personen'?(n===''?null:+n):n; diff.push(l+': '+(sdAlt(mkx,k)||'–')+' → '+(n||'–')); });
   if('betreuer' in patch){ const altB=String(mk.betreuer||'').trim(), neuB=String(patch.betreuer||'').trim(); if(altB!==neuB){ patch.betreuerSeit=neuB?isoHeute():''; if(altB) patch.betreuerAlt=[{name:altB,von:mk.betreuerSeit||'',bis:isoHeute()}].concat(mk.betreuerAlt||[]); } }
+  if(!Object.keys(patch).length){ toast('Keine neuen Angaben zum Übernehmen.'); return; }
   t.disabled=true; saveEdit(a.pid,patch,'Angaben übernommen.','Angaben des Mieters (Stammdaten-Abfrage) übernommen – '+diff.join('; '));
   const {error}=await sb.from('mieterselbstauskunft').update({entscheidung:'uebernommen',entschieden_at:new Date().toISOString(),entschieden_von:ICH||null}).eq('id',a.id); if(error) toast('Übernommen, aber Status nicht gespeichert: '+error.message); await loadSD(); });
 function saveEdit(pid,patch,msg,log){ if(log!==false&&(log||msg)) { const tx=String(log||msg).replace(/\.$/,''); histLog(pid,/^Ticket/.test(tx)?'Ticket':'Änderung',tx); } EDIT=Object.assign({},EDIT,{[pid]:Object.assign({},EDIT[pid]||{},patch)}); applyBis(); calc=null; render(); saveStamm('mietkonten-edit',{e:EDIT}).then(()=>msg&&toast(msg)); }
