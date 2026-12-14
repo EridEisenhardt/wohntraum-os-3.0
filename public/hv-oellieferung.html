@@ -59,6 +59,20 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}td.n,t
 .clbox h3{font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent);margin-bottom:6px}
 .clbox ul{margin:0 0 0 18px}.clbox li{margin:3px 0;font-size:13px}
 .clfoot{font-size:11px;color:var(--muted);margin-top:16px;border-top:1px solid var(--line);padding-top:8px}
+.dbt{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+.dbt th,.dbt td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.dbt th.r,.dbt td.r{text-align:right}
+.dbt th{font-size:10.5px;text-transform:uppercase;color:var(--muted);background:var(--surf2)}
+.dbt tfoot td{font-weight:800;border-top:2px solid var(--text);background:var(--surf2)}
+.lbtab{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:14px;border:1px solid var(--text)}
+.lbtab td{border:1px solid var(--text);padding:9px 12px;vertical-align:top}
+.lbtab td.k{width:46%;font-weight:600;background:var(--surf2)}
+.lbimg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.lbimg figure{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+.lbimg figcaption{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);padding:6px 9px;border-bottom:1px solid var(--line);background:var(--surf2)}
+.lbimg img{display:block;width:100%;max-height:360px;object-fit:contain;background:#fff}
+.lbimg .pdfbox{padding:14px;font-size:13px}
+.lbimg .lbnone{padding:14px;color:var(--muted);font-size:12px}
 @media print{ body *{visibility:hidden} .clov,.clov *{visibility:visible} .clov{position:absolute;inset:auto;background:#fff;padding:0} .cldoc{box-shadow:none;max-width:none;margin:0;padding:0} .clacts{display:none} }
 </style></head><body>
 <div class="hdr"><div><div class="hdr-title">Öllieferung</div><div class="hdr-sub">Ölstand je Objekt mit Foto · Lieferungen und Rechnungen · Bestellung per Mail · Vorauskalkulation mit Meldung, wann bestellt werden muss</div></div>
@@ -178,6 +192,54 @@ function seHtml(L){ if(!SE.obj&&L.length===1) SE.obj=L[0].obj;
    +'<div class="acts"><button class="btn" onclick="seSpeichern()">Lieferung speichern</button>'+(SE.stat?'<span class="mut">'+esc(SE.stat)+'</span>':'')+'</div></div>'; }
 function seFoto(key,inp){ const f=inp.files&&inp.files[0]; if(!f)return; SE[key]=f; render(); }
 function closeCheckliste(){ const o=$('clOv'); if(o)o.classList.remove('show'); }
+async function sgnUrl(pfad){ if(!pfad)return null; try{ const {data,error}=await sb.storage.from('objekt-zaehler').createSignedUrl(pfad,3600); return (error||!data)?null:data.signedUrl; }catch(e){ return null; } }
+const isPdfName=n=>/\.pdf$/i.test(n||'');
+async function openLieferbeleg(id,lid){ const t=T[id]; if(!t)return; const o=objVon(id);
+  const x=(t.lieferungen||[]).find(y=>y.id===lid); if(!x){toast('Lieferung nicht gefunden.');return;}
+  $('clDoc').innerHTML='<div style="padding:34px;text-align:center;color:var(--muted)">Lieferbeleg wird geladen …</div>'; $('clOv').classList.add('show');
+  const rg=(x.rechnung&&x.rechnung.pfad)?x.rechnung:((x.datei&&x.datei.pfad)?x.datei:null);
+  const ls=(x.lieferschein&&x.lieferschein.pfad)?x.lieferschein:null;
+  const [uv,un,uls,urg]=await Promise.all([sgnUrl(x.stand_vorher_foto),sgnUrl(x.stand_nachher_foto),sgnUrl(ls?ls.pfad:null),sgnUrl(rg?rg.pfad:null)]);
+  const feld=(k,v)=>'<tr><td class="k">'+k+'</td><td>'+(v==null||v===''?'<span class="mut">—</span>':v)+'</td></tr>';
+  let h='<div class="cltop"><div><h2>Heizöl Lieferung</h2><div class="sub">Lieferbeleg · bei der Lieferung ausfüllen und für die Betriebskostenabrechnung abspeichern.</div></div>'
+    +'<div class="clacts"><button class="pr" onclick="window.print()">🖨️ Drucken / PDF</button><button onclick="closeCheckliste()">Schließen</button></div></div>';
+  h+='<table class="lbtab"><tbody>'
+    +feld('Gebäude',esc((o.kz||t.kz)+' · '+objAdr(o)))
+    +feld('Datum der Lieferung',dfmt(x.d))
+    +feld('Lieferant',esc(x.lieferant||''))
+    +feld('Heizöl Stand VOR Lieferung',x.stand_vorher!=null?lit(x.stand_vorher):'')
+    +feld('Heizöl Stand NACH Lieferung',x.stand_nachher!=null?lit(x.stand_nachher):'')
+    +feld('Liefermenge',x.l!=null?lit(x.l):'')
+    +feld('Gesamtpreis',x.betrag!=null?eur(x.betrag):'')
+    +'</tbody></table>';
+  const card=(cap,url,doc)=>{ if(!url) return '<figure><figcaption>'+cap+'</figcaption><div class="lbnone">— nicht vorhanden —</div></figure>';
+    if(doc&&isPdfName(doc.name)) return '<figure><figcaption>'+cap+'</figcaption><div class="pdfbox">PDF-Datei: <a href="'+url+'" target="_blank">'+esc(doc.name||'öffnen')+'</a><div class="mut" style="font-size:11px;margin-top:4px">Bitte beim Druck als separate Anlage beilegen.</div></div></figure>';
+    return '<figure><figcaption>'+cap+'</figcaption><img src="'+url+'" alt="'+esc(cap)+'"></figure>'; };
+  h+='<div class="lbimg">'
+    +card('Bild Ölstand vorher',uv,null)
+    +card('Bild Ölstand nachher',un,null)
+    +card('Lieferschein',uls,ls)
+    +card('Rechnung',urg,rg)
+    +'</div>';
+  h+='<div class="clfoot">*Anlage: Lieferschein + Rechnung · '+esc(o.kz||t.kz)+' · '+dfmt(x.d)+' · erstellt mit Wohn(T)raum OS</div>';
+  $('clDoc').innerHTML=h;
+}
+function openDatenblatt(id){ const t=T[id]; if(!t)return; const o=objVon(id);
+  const Lf=(t.lieferungen||[]).slice().sort((a,b)=>String(a.d).localeCompare(String(b.d)));
+  const sumL=Lf.reduce((s,x)=>s+(Number(x.l)||0),0), sumB=Lf.reduce((s,x)=>s+(Number(x.betrag)||0),0);
+  const jahre=[...new Set(Lf.map(x=>String(x.d).slice(0,4)).filter(y=>/^\d{4}$/.test(y)))];
+  const row=x=>'<tr><td>'+dfmt(x.d)+'</td><td>'+esc(x.lieferant||'–')+'</td><td class="r">'+(x.stand_vorher!=null?lit(x.stand_vorher):'–')+'</td><td class="r">'+(x.l!=null?lit(x.l):'–')+'</td><td class="r">'+(x.stand_nachher!=null?lit(x.stand_nachher):'–')+'</td><td class="r">'+(x.betrag!=null?eur(x.betrag):'–')+'</td></tr>';
+  let h='<div class="cltop"><div><h2>Datenblatt Öllieferungen – '+esc(o.kz||t.kz)+'</h2><div class="sub">'+esc(objAdr(o))+' · Stand '+dfmt(heute())+'</div></div>'
+    +'<div class="clacts"><button class="pr" onclick="window.print()">🖨️ Drucken / PDF</button><button onclick="closeCheckliste()">Schließen</button></div></div>';
+  h+='<div style="overflow:auto"><table class="dbt"><thead><tr><th>Lieferdatum</th><th>Lieferant</th><th class="r">Ölstand vorher</th><th class="r">Liefermenge</th><th class="r">Ölstand nachher</th><th class="r">Rechnungsbetrag</th></tr></thead><tbody>'
+    +(Lf.length?Lf.map(row).join(''):'<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px">Noch keine Lieferungen erfasst.</td></tr>')
+    +'</tbody><tfoot><tr><td colspan="3">Summe gesamt</td><td class="r">'+lit(sumL)+'</td><td></td><td class="r">'+eur(sumB)+'</td></tr></tfoot></table></div>';
+  if(jahre.length>1){ h+='<div style="margin-top:14px;font-size:12px;color:var(--muted)">Summen je Jahr (für die Betriebskostenabrechnung):</div><table class="dbt" style="max-width:420px"><thead><tr><th>Jahr</th><th class="r">Liefermenge</th><th class="r">Rechnungsbetrag</th></tr></thead><tbody>'
+    +jahre.sort().map(y=>{const Y=Lf.filter(x=>String(x.d).startsWith(y));return '<tr><td>'+y+'</td><td class="r">'+lit(Y.reduce((s,x)=>s+(Number(x.l)||0),0))+'</td><td class="r">'+eur(Y.reduce((s,x)=>s+(Number(x.betrag)||0),0))+'</td></tr>';}).join('')
+    +'</tbody></table>'; }
+  h+='<div class="clfoot">Datenblatt der Öllieferungen für '+esc(o.kz||t.kz)+' – Grundlage u. a. für die Betriebskostenabrechnung. Über „Drucken / PDF" speichern. Erstellt mit Wohn(T)raum OS · '+new Date().toLocaleString('de-DE')+'.</div>';
+  $('clDoc').innerHTML=h; $('clOv').classList.add('show');
+}
 function openCheckliste(){
   const steps=[
     ['Heizung komplett ausschalten','Vor allem anderen. Erst wenn die Heizung ganz aus ist, geht es weiter – nie bei laufender Heizung liefern.'],
@@ -242,7 +304,7 @@ function tankHtml(t,o,p){ const id=t.obj, E=ENTW[id]=ENTW[id]||{}; let h='';
   if(A.length) h+='<table><thead><tr><th>Datum</th><th class="n">Liter</th><th>Foto</th><th>Erfasst von</th><th>Notiz</th><th></th></tr></thead><tbody>'+A.map(a=>'<tr><td>'+dfmt(a.d)+'</td><td class="n">'+lit(a.l)+'</td><td>'+(a.foto?'<button class="lnk" onclick="dateiOeffnen(\''+esc(a.foto)+'\')">Foto ansehen</button>':'<span class="mut">kein Foto</span>')+'</td><td>'+esc(a.von||'')+'</td><td>'+esc(a.notiz||'')+'</td><td class="n"><button class="lnk" onclick="eintragWeg(\''+id+'\',\'ablesungen\',\''+a.id+'\')">entfernen</button></td></tr>').join('')+'</tbody></table>';
   /* Lieferungen und Rechnungen */
   h+='</div><div class="box"><div class="sec">Lieferungen und Rechnungen</div>'
-    +'<div class="acts" style="margin-top:0"><label class="btn zw kl" style="cursor:pointer">Lieferung + Lieferschein hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="rechnungDatei(\''+id+'\',this)"></label><button class="btn zw kl" onclick="lieferungForm(\''+id+'\',null)">Lieferung ohne Beleg eintragen</button>'+(E.lstat?'<span class="mut">'+esc(E.lstat)+'</span>':'')+'</div>';
+    +'<div class="acts" style="margin-top:0"><label class="btn zw kl" style="cursor:pointer">Lieferung + Lieferschein hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="rechnungDatei(\''+id+'\',this)"></label><button class="btn zw kl" onclick="lieferungForm(\''+id+'\',null)">Lieferung ohne Beleg eintragen</button><button class="btn zw kl" onclick="openDatenblatt(\''+id+'\')">📄 Datenblatt / PDF</button>'+(E.lstat?'<span class="mut">'+esc(E.lstat)+'</span>':'')+'</div>';
   if(E.lf) h+=lieferFormHtml(id,E.lf);
   const Lf=(t.lieferungen||[]).slice().sort((a,b)=>b.d.localeCompare(a.d));
   const standCell=(v,foto)=>{ const t2=(v!=null?lit(v):'–'); return foto?t2+' <button class="lnk" onclick="dateiOeffnen(\''+esc(foto)+'\')" title="Foto ansehen">📷</button>':t2; };
@@ -251,7 +313,7 @@ function tankHtml(t,o,p){ const id=t.obj, E=ENTW[id]=ENTW[id]||{}; let h='';
     const drg=(x.rechnung&&x.rechnung.pfad)?x.rechnung:((x.datei&&x.datei.pfad)?x.datei:null);
     const lsCell=dls?'<button class="lnk" onclick="dateiOeffnen(\''+esc(dls.pfad)+'\')">'+esc(dls.name||'ansehen')+'</button>':'<span class="mut">kein Foto</span>';
     const rgCell=drg?'<button class="lnk" onclick="dateiOeffnen(\''+esc(drg.pfad)+'\')">'+esc(drg.name||'ansehen')+'</button>':'<label class="lnk" style="cursor:pointer">+ hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="rechnungZuLieferung(\''+id+'\',\''+x.id+'\',this)"></label>';
-    return '<tr><td>'+dfmt(x.d)+'</td><td>'+esc(x.lieferant||'')+(x.notiz?'<div class="mut">'+esc(x.notiz)+'</div>':'')+'</td><td class="n">'+standCell(x.stand_vorher,x.stand_vorher_foto)+'</td><td class="n">'+lit(x.l)+'</td><td class="n">'+standCell(x.stand_nachher,x.stand_nachher_foto)+'</td><td class="n">'+eur(x.betrag)+'</td><td class="n">'+(x.betrag&&x.l?eur(x.betrag/x.l*100):'–')+'</td><td>'+lsCell+'</td><td>'+rgCell+'</td><td class="n"><button class="lnk" onclick="eintragWeg(\''+id+'\',\'lieferungen\',\''+x.id+'\')">entfernen</button></td></tr>';
+    return '<tr><td>'+dfmt(x.d)+'</td><td>'+esc(x.lieferant||'')+(x.notiz?'<div class="mut">'+esc(x.notiz)+'</div>':'')+'</td><td class="n">'+standCell(x.stand_vorher,x.stand_vorher_foto)+'</td><td class="n">'+lit(x.l)+'</td><td class="n">'+standCell(x.stand_nachher,x.stand_nachher_foto)+'</td><td class="n">'+eur(x.betrag)+'</td><td class="n">'+(x.betrag&&x.l?eur(x.betrag/x.l*100):'–')+'</td><td>'+lsCell+'</td><td>'+rgCell+'</td><td class="n"><button class="lnk" onclick="openLieferbeleg(\''+id+'\',\''+x.id+'\')">📄 Beleg</button> · <button class="lnk" onclick="eintragWeg(\''+id+'\',\'lieferungen\',\''+x.id+'\')">entfernen</button></td></tr>';
   }).join('')+'</tbody></table></div>';
   /* Bestellung */
   h+='</div><div class="box"><div class="sec">Bestellung per Mail</div>';
