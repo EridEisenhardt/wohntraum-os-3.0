@@ -164,13 +164,14 @@ function tankHtml(t,o,p){ const id=t.obj, E=ENTW[id]=ENTW[id]||{}; let h='';
     +'<div class="acts" style="margin-top:0"><label class="btn zw kl" style="cursor:pointer">Lieferung + Lieferschein hochladen<input type="file" accept="application/pdf,image/*" capture="environment" hidden onchange="rechnungDatei(\''+id+'\',this)"></label><button class="btn zw kl" onclick="lieferungForm(\''+id+'\',null)">Lieferung ohne Beleg eintragen</button>'+(E.lstat?'<span class="mut">'+esc(E.lstat)+'</span>':'')+'</div>';
   if(E.lf) h+=lieferFormHtml(id,E.lf);
   const Lf=(t.lieferungen||[]).slice().sort((a,b)=>b.d.localeCompare(a.d));
-  if(Lf.length) h+='<table><thead><tr><th>Lieferdatum</th><th>Lieferant</th><th class="n">Liter</th><th class="n">Betrag</th><th class="n">Preis je 100 l</th><th>Lieferschein</th><th>Rechnung</th><th></th></tr></thead><tbody>'+Lf.map(x=>{
+  const standCell=(v,foto)=>{ const t2=(v!=null?lit(v):'–'); return foto?t2+' <button class="lnk" onclick="dateiOeffnen(\''+esc(foto)+'\')" title="Foto ansehen">📷</button>':t2; };
+  if(Lf.length) h+='<div style="overflow:auto"><table><thead><tr><th>Lieferdatum</th><th>Lieferant</th><th class="n">Ölstand vorher</th><th class="n">Liefermenge</th><th class="n">Ölstand nachher</th><th class="n">Preis</th><th class="n">je 100 l</th><th>Lieferschein</th><th>Rechnung</th><th></th></tr></thead><tbody>'+Lf.map(x=>{
     const dls=(x.lieferschein&&x.lieferschein.pfad)?x.lieferschein:null;
     const drg=(x.rechnung&&x.rechnung.pfad)?x.rechnung:((x.datei&&x.datei.pfad)?x.datei:null);
     const lsCell=dls?'<button class="lnk" onclick="dateiOeffnen(\''+esc(dls.pfad)+'\')">'+esc(dls.name||'ansehen')+'</button>':'<span class="mut">kein Foto</span>';
     const rgCell=drg?'<button class="lnk" onclick="dateiOeffnen(\''+esc(drg.pfad)+'\')">'+esc(drg.name||'ansehen')+'</button>':'<label class="lnk" style="cursor:pointer">+ hochladen<input type="file" accept="application/pdf,image/*" hidden onchange="rechnungZuLieferung(\''+id+'\',\''+x.id+'\',this)"></label>';
-    return '<tr><td>'+dfmt(x.d)+'</td><td>'+esc(x.lieferant||'')+(x.notiz?'<div class="mut">'+esc(x.notiz)+'</div>':'')+'</td><td class="n">'+lit(x.l)+'</td><td class="n">'+eur(x.betrag)+'</td><td class="n">'+(x.betrag&&x.l?eur(x.betrag/x.l*100):'–')+'</td><td>'+lsCell+'</td><td>'+rgCell+'</td><td class="n"><button class="lnk" onclick="eintragWeg(\''+id+'\',\'lieferungen\',\''+x.id+'\')">entfernen</button></td></tr>';
-  }).join('')+'</tbody></table>';
+    return '<tr><td>'+dfmt(x.d)+'</td><td>'+esc(x.lieferant||'')+(x.notiz?'<div class="mut">'+esc(x.notiz)+'</div>':'')+'</td><td class="n">'+standCell(x.stand_vorher,x.stand_vorher_foto)+'</td><td class="n">'+lit(x.l)+'</td><td class="n">'+standCell(x.stand_nachher,x.stand_nachher_foto)+'</td><td class="n">'+eur(x.betrag)+'</td><td class="n">'+(x.betrag&&x.l?eur(x.betrag/x.l*100):'–')+'</td><td>'+lsCell+'</td><td>'+rgCell+'</td><td class="n"><button class="lnk" onclick="eintragWeg(\''+id+'\',\'lieferungen\',\''+x.id+'\')">entfernen</button></td></tr>';
+  }).join('')+'</tbody></table></div>';
   /* Bestellung */
   h+='</div><div class="box"><div class="sec">Bestellung per Mail</div>';
   if(E.bs) h+=bestellFormHtml(t,o,id,E.bs); else h+='<div class="acts" style="margin-top:0"><button class="btn" onclick="bestellungStart(\''+id+'\')">Bestellung vorbereiten</button><span class="mut">'+(t.lieferant&&t.lieferant.mail?'An '+esc(t.lieferant.name||t.lieferant.mail)+' ('+esc(t.lieferant.mail)+')':'Noch kein Lieferant hinterlegt, bitte unten bei den Einstellungen eintragen')+'</span></div>';
@@ -216,15 +217,22 @@ async function eintragWeg(id,feldname,eid){ if(!confirm('Diesen Eintrag entferne
 async function tok(){const {data}=await sb.auth.getSession();return data&&data.session?data.session.access_token:'';}
 async function apiPost(pfad,body){const r=await fetch(pfad,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+await tok()},body:JSON.stringify(body)});let j=null;try{j=await r.json();}catch(e){}if(!j)throw new Error('Dienst nicht erreichbar ('+r.status+').');if(j.error)throw new Error(j.error);return j;}
 const b64=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=rej;r.readAsDataURL(f);});
-function lieferungForm(id,vor){ const t=T[id]; ENTW[id]=ENTW[id]||{}; ENTW[id].lf=Object.assign({d:dfmt(heute()),l:'',betrag:'',lieferant:(t.lieferant&&t.lieferant.name)||'',notiz:'',datei:null},vor||{}); render(); }
+function lieferungForm(id,vor){ const t=T[id]; ENTW[id]=ENTW[id]||{}; ENTW[id].lf=Object.assign({d:dfmt(heute()),l:'',betrag:'',sv:'',sn:'',fv:null,fn:null,lieferant:(t.lieferant&&t.lieferant.name)||'',notiz:'',datei:null},vor||{}); render(); }
+function lfFoto(id,key,inp){ const f=inp.files&&inp.files[0]; if(!f)return; ENTW[id]=ENTW[id]||{}; ENTW[id].lf=ENTW[id].lf||{}; ENTW[id].lf[key]=f; render(); }
 function lieferFormHtml(id,F){ return '<div style="background:var(--surf2);border-radius:10px;padding:12px;margin-top:10px"><div class="grid">'
   +'<label>Lieferdatum<input class="inp" value="'+esc(F.d)+'" oninput="ENTW[\''+id+'\'].lf.d=this.value"></label>'
-  +'<label>Liter<input class="inp" inputmode="decimal" value="'+esc(F.l)+'" oninput="ENTW[\''+id+'\'].lf.l=this.value"></label>'
-  +'<label>Betrag brutto (Euro)<input class="inp" inputmode="decimal" value="'+esc(F.betrag)+'" oninput="ENTW[\''+id+'\'].lf.betrag=this.value"></label>'
+  +'<label>Liefermenge (Liter)<input class="inp" inputmode="decimal" value="'+esc(F.l)+'" oninput="ENTW[\''+id+'\'].lf.l=this.value"></label>'
+  +'<label>Preis brutto (Euro)<input class="inp" inputmode="decimal" value="'+esc(F.betrag)+'" oninput="ENTW[\''+id+'\'].lf.betrag=this.value"></label>'
+  +'<label>Ölstand vorher (Liter)<input class="inp" inputmode="decimal" value="'+esc(F.sv)+'" oninput="ENTW[\''+id+'\'].lf.sv=this.value"></label>'
+  +'<label>Ölstand nachher (Liter)<input class="inp" inputmode="decimal" value="'+esc(F.sn)+'" oninput="ENTW[\''+id+'\'].lf.sn=this.value"></label>'
   +'<label>Lieferant<input class="inp" value="'+esc(F.lieferant)+'" oninput="ENTW[\''+id+'\'].lf.lieferant=this.value"></label>'
   +'<label>Notiz<input class="inp" value="'+esc(F.notiz)+'" oninput="ENTW[\''+id+'\'].lf.notiz=this.value"></label></div>'
+  +'<div class="acts" style="margin-top:8px">'
+  +'<label class="btn zw kl" style="cursor:pointer">'+(F.fv?'Foto Ölstand vorher ✓':'Foto Ölstand vorher')+'<input type="file" accept="image/*" capture="environment" hidden onchange="lfFoto(\''+id+'\',\'fv\',this)"></label>'
+  +'<label class="btn zw kl" style="cursor:pointer">'+(F.fn?'Foto Ölstand nachher ✓':'Foto Ölstand nachher')+'<input type="file" accept="image/*" capture="environment" hidden onchange="lfFoto(\''+id+'\',\'fn\',this)"></label></div>'
+  +((F.fv||F.fn)?'<div class="mut" style="margin-top:4px">'+[F.fv?'Vorher: '+esc(F.fv.name||'Foto'):'',F.fn?'Nachher: '+esc(F.fn.name||'Foto'):''].filter(Boolean).join(' · ')+'</div>':'')
   +(F.datei?'<div class="mut" style="margin-top:6px">Lieferschein: '+esc(F.datei.name)+'</div>':'')
-  +'<div class="acts"><button class="btn" onclick="lieferungSpeichern(\''+id+'\')">Lieferung speichern</button><button class="btn zw" onclick="ENTW[\''+id+'\'].lf=null;ENTW[\''+id+'\'].lstat=\'\';render()">Abbrechen</button><span class="mut">Bitte die gelesenen Werte prüfen.</span></div></div>'; }
+  +'<div class="acts"><button class="btn" onclick="lieferungSpeichern(\''+id+'\')">Lieferung speichern</button><button class="btn zw" onclick="ENTW[\''+id+'\'].lf=null;ENTW[\''+id+'\'].lstat=\'\';render()">Abbrechen</button><span class="mut">Bitte die Werte prüfen.</span></div></div>'; }
 async function rechnungDatei(id,inp){ const f=inp.files&&inp.files[0]; if(!f)return; const t=T[id]; ENTW[id]=ENTW[id]||{}; ENTW[id].lstat='Rechnung wird hochgeladen und gelesen …'; render();
   try{ const pf='oel/'+id+'/'+rnd()+'_'+String(f.name||'Rechnung').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9._-]+/g,'_');
     const up=await sb.storage.from('objekt-zaehler').upload(pf,f,{contentType:f.type||'application/pdf'}); if(up.error) throw new Error('Hochladen fehlgeschlagen: '+up.error.message);
@@ -237,11 +245,18 @@ async function rechnungDatei(id,inp){ const f=inp.files&&inp.files[0]; if(!f)ret
     catch(e){ ENTW[id].lstat='Rechnung hochgeladen, konnte aber nicht gelesen werden. Bitte die Werte eintragen.'; }
     lieferungForm(id,vor); }
   catch(e){ ENTW[id].lstat=e.message||String(e); render(); } }
-async function lieferungSpeichern(id){ const F=ENTW[id]&&ENTW[id].lf; if(!F)return; const d=dIso(F.d), l=zahl(F.l), b=zahl(F.betrag);
+async function lfFotoUp(id,file,tag,d){ const blob=await bildKlein(file,1600), pf='oel/'+id+'/'+tag+'_'+d+'_'+rnd()+'.jpg', up=await sb.storage.from('objekt-zaehler').upload(pf,blob,{contentType:'image/jpeg'}); if(up.error) throw new Error(up.error.message); return pf; }
+async function lieferungSpeichern(id){ const F=ENTW[id]&&ENTW[id].lf; if(!F)return; const d=dIso(F.d), l=zahl(F.l), b=zahl(F.betrag), sv=zahl(F.sv), sn=zahl(F.sn);
   if(!d){toast('Bitte ein gültiges Lieferdatum eintragen.');return;} if(l==null||l<=0){toast('Bitte die gelieferten Liter eintragen.');return;}
-  const t=JSON.parse(JSON.stringify(T[id])); t.lieferungen=(t.lieferungen||[]).concat([{id:rnd(),d,l,betrag:b,lieferant:String(F.lieferant||'').trim(),notiz:String(F.notiz||'').trim(),lieferschein:F.datei||null,rechnung:null,von:ICH,am:new Date().toISOString()}]);
+  let svFoto=null, snFoto=null;
+  try{ if(F.fv) svFoto=await lfFotoUp(id,F.fv,'sv',d); if(F.fn) snFoto=await lfFotoUp(id,F.fn,'sn',d); }
+  catch(e){ toast('Foto konnte nicht hochgeladen werden: '+(e.message||e),5000); return; }
+  const t=JSON.parse(JSON.stringify(T[id])); t.lieferungen=(t.lieferungen||[]).concat([{id:rnd(),d,l,betrag:b,stand_vorher:sv,stand_vorher_foto:svFoto,stand_nachher:sn,stand_nachher_foto:snFoto,lieferant:String(F.lieferant||'').trim(),notiz:String(F.notiz||'').trim(),lieferschein:F.datei||null,rechnung:null,von:ICH,am:new Date().toISOString()}]);
+  // Ölstände auch in die Ablesungen übernehmen, damit die Vorauskalkulation sie nutzt (vorher am Liefertag, nachher am Liefertag)
+  if(sv!=null) t.ablesungen=(t.ablesungen||[]).concat([{id:rnd(),d,l:Math.round(sv),foto:svFoto,notiz:'Ölstand vorher (aus Lieferung)',von:ICH,am:new Date().toISOString()}]);
+  if(sn!=null) t.ablesungen=(t.ablesungen||[]).concat([{id:rnd(),d,l:Math.round(sn),foto:snFoto,notiz:'Ölstand nachher (aus Lieferung)',von:ICH,am:new Date().toISOString()}]);
   const off=(t.bestellungen||[]).filter(x=>!x.geliefert&&x.am<=d); if(off.length) off.forEach(x=>{x.geliefert=d;});
-  ENTW[id].lf=null; ENTW[id].lstat=''; await speichern(t,'Lieferung gespeichert. Bitte nach der Lieferung auch den neuen Ölstand eintragen.'); }
+  ENTW[id].lf=null; ENTW[id].lstat=''; await speichern(t,'Lieferung gespeichert.'); }
 async function rechnungZuLieferung(id,lid,inp){ const f=inp.files&&inp.files[0]; if(!f)return;
   try{ const pf='oel/'+id+'/rg_'+rnd()+'_'+String(f.name||'Rechnung').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9._-]+/g,'_');
     const up=await sb.storage.from('objekt-zaehler').upload(pf,f,{contentType:f.type||'application/pdf'}); if(up.error) throw new Error(up.error.message);
