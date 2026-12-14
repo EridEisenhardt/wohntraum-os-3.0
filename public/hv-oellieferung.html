@@ -95,7 +95,7 @@ const tagAnteil=d=>{const x=new Date(d+'T12:00:00'),m=x.getMonth(),t=new Date(x.
 function anteil(von,bis){let s=0,d=von;while(d<bis){s+=tagAnteil(d);d=addT(d,1);}return s;}
 
 let OBJ=[],T={},ICH='',OFFEN={},ENTW={};
-let SE={obj:'',d:'',sv:'',sn:'',l:'',betrag:'',fv:null,fn:null,fr:null,stat:''};
+let SE={obj:'',d:'',sv:'',sn:'',l:'',betrag:'',fv:null,fn:null,fl:null,fr:null,stat:''};
 
 /* ---------- Laden und Speichern ---------- */
 async function laden(){
@@ -173,6 +173,7 @@ function seHtml(L){ if(!SE.obj&&L.length===1) SE.obj=L[0].obj;
    +'<div class="acts" style="margin-top:8px">'
    +'<label class="btn zw kl" style="cursor:pointer">'+(SE.fv?'Foto vorher ✓':'Foto Ölstand vorher')+'<input type="file" accept="image/*" hidden onchange="seFoto(\'fv\',this)"></label>'
    +'<label class="btn zw kl" style="cursor:pointer">'+(SE.fn?'Foto nachher ✓':'Foto Ölstand nachher')+'<input type="file" accept="image/*" hidden onchange="seFoto(\'fn\',this)"></label>'
+   +'<label class="btn zw kl" style="cursor:pointer">'+(SE.fl?'Lieferschein ✓':'Lieferschein hochladen')+'<input type="file" accept="application/pdf,image/*" hidden onchange="seFoto(\'fl\',this)"></label>'
    +'<label class="btn zw kl" style="cursor:pointer">'+(SE.fr?'Rechnung ✓':'Rechnung hochladen')+'<input type="file" accept="application/pdf,image/*" hidden onchange="seFoto(\'fr\',this)"></label></div>'
    +'<div class="acts"><button class="btn" onclick="seSpeichern()">Lieferung speichern</button>'+(SE.stat?'<span class="mut">'+esc(SE.stat)+'</span>':'')+'</div></div>'; }
 function seFoto(key,inp){ const f=inp.files&&inp.files[0]; if(!f)return; SE[key]=f; render(); }
@@ -205,16 +206,18 @@ async function seSpeichern(){ const id=SE.obj; if(!id||!T[id]){toast('Bitte ein 
   if(!d){toast('Bitte ein gültiges Datum eintragen.');return;}
   if(sv==null&&sn==null&&l==null){toast('Bitte mindestens einen Ölstand oder die Liefermenge eintragen.');return;}
   SE.stat='Speichert …'; render();
-  let svF=null,snF=null,rgDoc=null;
+  const safeName=n=>String(n||'Datei').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9._-]+/g,'_');
+  let svF=null,snF=null,rgDoc=null,lsDoc=null;
   try{ if(SE.fv) svF=await lfFotoUp(id,SE.fv,'sv',d); if(SE.fn) snF=await lfFotoUp(id,SE.fn,'sn',d);
-    if(SE.fr){ const f=SE.fr, pf='oel/'+id+'/rg_'+rnd()+'_'+String(f.name||'Rechnung').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9._-]+/g,'_'); const up=await sb.storage.from('objekt-zaehler').upload(pf,f,{contentType:f.type||'application/pdf'}); if(up.error) throw new Error(up.error.message); rgDoc={pfad:pf,name:f.name}; } }
+    if(SE.fl){ const f=SE.fl, pf='oel/'+id+'/ls_'+rnd()+'_'+safeName(f.name); const up=await sb.storage.from('objekt-zaehler').upload(pf,f,{contentType:f.type||'application/pdf'}); if(up.error) throw new Error(up.error.message); lsDoc={pfad:pf,name:f.name}; }
+    if(SE.fr){ const f=SE.fr, pf='oel/'+id+'/rg_'+rnd()+'_'+safeName(f.name); const up=await sb.storage.from('objekt-zaehler').upload(pf,f,{contentType:f.type||'application/pdf'}); if(up.error) throw new Error(up.error.message); rgDoc={pfad:pf,name:f.name}; } }
   catch(e){ SE.stat=''; toast('Datei konnte nicht hochgeladen werden: '+(e.message||e),5000); render(); return; }
   const t=JSON.parse(JSON.stringify(T[id]));
-  t.lieferungen=(t.lieferungen||[]).concat([{id:rnd(),d,l,betrag:b,stand_vorher:sv,stand_vorher_foto:svF,stand_nachher:sn,stand_nachher_foto:snF,lieferant:(t.lieferant&&t.lieferant.name)||'',notiz:'Schnelleingabe',lieferschein:null,rechnung:rgDoc,von:ICH,am:new Date().toISOString()}]);
+  t.lieferungen=(t.lieferungen||[]).concat([{id:rnd(),d,l,betrag:b,stand_vorher:sv,stand_vorher_foto:svF,stand_nachher:sn,stand_nachher_foto:snF,lieferant:(t.lieferant&&t.lieferant.name)||'',notiz:'Schnelleingabe',lieferschein:lsDoc,rechnung:rgDoc,von:ICH,am:new Date().toISOString()}]);
   if(sv!=null) t.ablesungen=(t.ablesungen||[]).concat([{id:rnd(),d,l:Math.round(sv),foto:svF,notiz:'Ölstand vorher (aus Lieferung)',von:ICH,am:new Date().toISOString()}]);
   if(sn!=null) t.ablesungen=(t.ablesungen||[]).concat([{id:rnd(),d,l:Math.round(sn),foto:snF,notiz:'Ölstand nachher (aus Lieferung)',von:ICH,am:new Date().toISOString()}]);
   const off=(t.bestellungen||[]).filter(x=>!x.geliefert&&x.am<=d); if(off.length) off.forEach(x=>{x.geliefert=d;});
-  SE={obj:id,d:'',sv:'',sn:'',l:'',betrag:'',fv:null,fn:null,fr:null,stat:''};
+  SE={obj:id,d:'',sv:'',sn:'',l:'',betrag:'',fv:null,fn:null,fl:null,fr:null,stat:''};
   await speichern(t,'Lieferung / Ölstände gespeichert.'); }
 function tankHtml(t,o,p){ const id=t.obj, E=ENTW[id]=ENTW[id]||{}; let h='';
   /* Vorauskalkulation */
