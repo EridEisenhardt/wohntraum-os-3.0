@@ -482,6 +482,14 @@ export default function Sidebar({ user, demo, onLogout, role, perms }) {
     return out
   })()
   const datenOeffnen = (e, href) => { e.preventDefault(); setQ(''); try { window.postMessage({ osOeffne: href }, window.location.origin) } catch (er) { window.location.href = href } }
+  // Register-Navigation robust über das Tab-System öffnen (öffnet den Tab direkt, unabhängig davon ob der
+  // Next-Router-Übergang durchläuft). Behebt das sporadische „Register reagiert nicht, erst Neuladen hilft".
+  // Modifier-/Mittelklick/neue-Tab-Klicks bleiben dem normalen Link-Verhalten überlassen.
+  const navKlick = (e, href) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault(); setQ('')
+    try { window.postMessage({ osOeffne: href }, window.location.origin) } catch (er) { window.location.href = href }
+  }
 
   // Aktive Gruppe/Link aus dem aktuellen Pfad
   const activeGroupPath = NAV.find((n) => n.type === 'group' && canSee(n) && n.items.some(isActive))
@@ -576,7 +584,7 @@ export default function Sidebar({ user, demo, onLogout, role, perms }) {
           <div className="sbx-results">
             {results.length > 0 && <div className="sbx-reshd">Seiten</div>}
             {results.map((x) => (
-              <Link key={x.href} href={x.href} className={isActive(x) ? 'active' : ''} onClick={() => setQ('')}>
+              <Link key={x.href} href={x.href} className={isActive(x) ? 'active' : ''} onClick={(e) => navKlick(e, x.href)}>
                 <i className={'ti ' + x.icon} /> {x.label}{x.group && <span className="grp">{x.group}</span>}
               </Link>
             ))}
@@ -609,7 +617,7 @@ export default function Sidebar({ user, demo, onLogout, role, perms }) {
                 style={{ opacity: dragFav === it.href ? 0.4 : 1 }}
               >
                 <i className="ti ti-grip-vertical grip" title="Ziehen zum Umsortieren" />
-                <Link href={it.href} className={'sbx-link' + (isActive(it) ? ' active' : '')} onClick={() => setQ('')}>
+                <Link href={it.href} className={'sbx-link' + (isActive(it) ? ' active' : '')} onClick={(e) => navKlick(e, it.href)}>
                   <i className={'ti ' + it.icon} /> <span>{it.label}</span>
                 </Link>
                 {it.href !== '/verbesserungen' && (
@@ -634,7 +642,7 @@ export default function Sidebar({ user, demo, onLogout, role, perms }) {
             <div key={n.href} {...dragProps(n)}>
             <div className="sbx-linkrow">
               <i className="ti ti-grip-vertical grip" />
-              <Link href={n.href} className={'sbx-link' + (isActive(n) ? ' active' : '')}>
+              <Link href={n.href} className={'sbx-link' + (isActive(n) ? ' active' : '')} onClick={(e) => navKlick(e, n.href)}>
                 <i className={'ti ' + n.icon} /> <span>{n.label}</span>
               </Link>
               {n.mod && <span className={'sbx-star' + (isFav(n.href) ? ' on' : '')} onClick={(e) => toggleFav(n.href, e)} title={isFav(n.href) ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen'}>{isFav(n.href) ? '★' : '☆'}</span>}
@@ -657,7 +665,7 @@ export default function Sidebar({ user, demo, onLogout, role, perms }) {
                 <div className="sbx-sub">
                   {vis.map((it) => (
                     <div key={it.href} className="sbx-subrow">
-                      <Link href={it.href} className={'sbx-link' + (isActive(it) ? ' active' : '')}>
+                      <Link href={it.href} className={'sbx-link' + (isActive(it) ? ' active' : '')} onClick={(e) => navKlick(e, it.href)}>
                         <i className={'ti ' + it.icon} /> <span>{it.label}</span>
                       </Link>
                       <span className={'sbx-star' + (isFav(it.href) ? ' on' : '')} onClick={(e) => toggleFav(it.href, e)} title={isFav(it.href) ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen'}>{isFav(it.href) ? '★' : '☆'}</span>
