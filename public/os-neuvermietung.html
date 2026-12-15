@@ -8,6 +8,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="/mietangebot-pdf.js?v=20261026d"></script>
 <script src="/os-dateiname.js?v=20261026a"></script>
+<script src="/nv-msa.js?v=20261215a"></script>
 <style>
 :root{--bg:#f3f5f8;--card:#ffffff;--ink:#18202c;--muted:#5f6b7a;--line:#e0e5eb;--soft:#eef1f5;--accent:#2f5d8a;--accent-ink:#ffffff;--accent-soft:#e3ecf5;--pos:#1d7a4c;--pos-bg:#e5f4ec;--warn:#946200;--warn-bg:#fff4d6;--neg:#b42318;--neg-bg:#fcebe9;--chip:#edf1f6}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -171,13 +172,22 @@ async function laden(ohneSync){
   const [k,o,e,u,m,vv,ein]=await Promise.all([sb.from('os_docs').select('data').eq('app','oc').like('pfad','neuvermietung/%'),
     sb.from('obj_objekte').select('id,kz,name,strasse,plz,ort,status,gesellschaft,eigentuemer,mietkonto_iban,mietkonto_bank,baujahr,heizung').order('sort'),
     sb.from('obj_einheiten').select('id,objekt_id,bezeichnung,lage,art,flaeche,zimmer,nahaus_id,aktiv,sort,ausstattung,heizung').order('sort'),sb.auth.getUser(),
-    sb.from('mieterselbstauskunft').select('id,token,karte_id,status,daten,unterschrift,eingegangen_at,created_at'),
+    sb.from('mieterselbstauskunft').select('id,token,art,karte_id,status,daten,vorbelegt,unterschrift,eingegangen_at,created_at,erstellt_von,entscheidung,entschieden_von,entschieden_at,interessent_id'),
     sb.from('os_docs').select('data').eq('app','oc').like('pfad','vertragsvorlagen/%'),sb.from('os_docs').select('data').eq('app','oc').eq('pfad','einstellungen/neuvermietung').maybeSingle()]);
   EINST=(ein&&ein.data&&ein.data.data)||EINST;
   VORL=((vv&&vv.data)||[]).map(r=>r.data).filter(x=>x&&x.aktiv!==false).sort((a,b)=>String(a.name).localeCompare(String(b.name),'de'));
   if(k.error){document.getElementById('app').innerHTML='<div class="leer">Bitte im Wohntraum OS anmelden.</div>';return;}
   K=(k.data||[]).map(r=>r.data).filter(Boolean);O=(o.data||[]).filter(x=>x.status!=='Verkauft');E=e.data||[];
   MSA={};(m.data||[]).forEach(r=>{if(r.karte_id&&(!MSA[r.karte_id]||String(r.created_at)>String(MSA[r.karte_id].created_at)))MSA[r.karte_id]=r;});
+  /* Selbstauskünfte aus Erics Bereich „Selbstauskünfte“: fehlende Karten anlegen, Karte mit der Auskunft verknüpfen, Erics Entscheidung übernehmen */
+  try{const RM={};(m.data||[]).forEach(r=>{RM[r.id]=r;});
+    for(const r of (m.data||[])){ if(r.art!=='person'||r.karte_id||r.entscheidung==='abgelehnt')continue; if(K.some(x=>x.msaId===r.id||(r.interessent_id&&(x.id===r.interessent_id||x.iid===r.interessent_id))))continue;
+      const nk=await window.nvMsaKarte(sb,r,'OS'); if(nk)K.push(nk); }
+    for(const kk of K){ const r=kk.msaId&&RM[kk.msaId]; if(!r)continue; if(!MSA[kk.id])MSA[kk.id]=r;
+      if(r.interessent_id&&!kk.iid){kk.iid=r.interessent_id;}
+      if(r.entscheidung==='uebernommen'&&!kk.freigabeMsa){kk.freigabeMsa={von:r.entschieden_von||'',am:r.entschieden_at||new Date().toISOString()};await speichern(kk,'Selbstauskunft im Bereich Selbstauskünfte übernommen'+(r.entschieden_von?' von '+r.entschieden_von:''));}
+      else if(r.entscheidung==='abgelehnt'&&!kk.archiv){kk.archiv={grund:'Selbstauskunft abgelehnt',am:r.entschieden_at||new Date().toISOString(),von:r.entschieden_von||''};await speichern(kk,'Selbstauskunft im Bereich Selbstauskünfte abgelehnt'+(r.entschieden_von?' von '+r.entschieden_von:''));} } }
+  catch(e){console.warn('Selbstauskünfte',e);}
   const us=u&&u.data&&u.data.user;if(us){ICHMAIL=String(us.email||'').toLowerCase();ICH=NUTZER[ICHMAIL]||us.email||'';}
   // eingegangene Selbstauskünfte: leere Felder der Karte füllen
   for(const kk of K){const s=MSA[kk.id];if(s&&s.status==='eingegangen'&&s.daten&&!kk.msaUebernommen){const d=s.daten;
@@ -349,7 +359,7 @@ function karte(k){const c=kalk(k),w=warm(k),tage=k.seit?Math.floor((Date.now()-D
     ${!k.pid&&k.asana&&k.asana[k.spalte]&&k.asana[k.spalte].gid&&!k.asana[k.spalte].erledigt?`<span class="pill p-blau">Asana: ${esc((ASW[k.spalte]||'').split(':')[0])}</span>`:''}${k.pid?'<span class="pill p-ok">Mieterkonto angelegt</span>':''}${!k.pid&&tage>=7?`<span class="pill p-warn">seit ${tage} Tagen hier</span>`:''}<span class="rechts">${auf?'Zuklappen':'Bearbeiten'}</span></div>${auf?'<div class="ws" id="ws"></div>':''}`;}
 function render(){const q=SUCHE.trim().toLowerCase();
   const L=K.filter(k=>!!k.archiv===ARCH&&(!q||[nameVoll(k),k.kontakt,k.wohnung&&k.wohnung.label,k.ziel].join(' ').toLowerCase().includes(q)));
-  let h=`<div class="kopf"><div><h1>Neuvermietung</h1><div class="sub">Mietinteressenten, die Eric an das Team übergeben hat oder die ihr mit „Neuer Mietinteressent“ selbst anlegt. Die Selbstauskunft wird vorher unter „Selbstauskünfte“ verschickt. Auf einen Namen klicken, dann wird in der Kachel direkt gearbeitet. Ist ein Schritt erledigt, geht es mit „Fertig – weiter“ in die nächste Kachel. Zu jedem Schritt legt das OS eine Asana-Aufgabe an; ist sie erledigt, springt der Mieter automatisch weiter. Bei „Unterschrieben“ legt das OS das Mieterkonto und in Asana das Projekt 03_EINZUG an.</div></div>
+  let h=`<div class="kopf"><div><h1>Neuvermietung</h1><div class="sub">Mietinteressenten, die Eric an das Team übergeben hat oder die ihr mit „Neuer Mietinteressent“ selbst anlegt. Verschickt Eric den Link zur Selbstauskunft in seinem Bereich „Selbstauskünfte“, erscheint der Mietinteressent hier automatisch. Auf einen Namen klicken, dann wird in der Kachel direkt gearbeitet. Ist ein Schritt erledigt, geht es mit „Fertig – weiter“ in die nächste Kachel. Zu jedem Schritt legt das OS eine Asana-Aufgabe an; ist sie erledigt, springt der Mieter automatisch weiter. Bei „Unterschrieben“ legt das OS das Mieterkonto und in Asana das Projekt 03_EINZUG an.</div></div>
     <div class="acts"><input class="inp" type="search" id="suche" placeholder="Name oder Wohnung suchen …" value="${esc(SUCHE)}" style="width:220px">${ARCH?'':'<button class="primary" data-a="neu">Neuer Mietinteressent</button>'}<button data-a="arch">${ARCH?'Zum Board':'Archiv'}</button></div></div>`;
   if(BUSY==='mk')h+='<div class="note">Mieterkonto wird angelegt …</div>';
   if(ARCH)h+='<div class="spalte">'+(L.length?'<div class="zeilen">'+L.map(k=>`<div class="zeile${SEL===k.id?' on':''}" data-k="${esc(k.id)}"><span class="n">${esc(nameVoll(k))}</span><span class="z">${esc(k.archiv.grund||'')} · ${esc(dmy(k.archiv.am))} · ${esc(k.archiv.von||'')}</span><span class="rechts">${SEL===k.id?'Zuklappen':'Öffnen'}</span></div>${SEL===k.id?'<div class="ws" id="ws"></div>':''}`).join('')+'</div>':'<div class="leer">Das Archiv ist leer.</div>')+'</div>';

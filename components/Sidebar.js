@@ -73,7 +73,6 @@ export const NAV = [
     { href: '/hausverwaltung/mieterkonten', icon: 'ti-users', label: 'Mieterkonten' },
     { href: '/hausverwaltung/mieterhoehung', icon: 'ti-trending-up', label: 'Mieterhöhungen', perm: '/hausverwaltung/mieterkonten' },
     { href: '/verwalto/neuvermietung', icon: 'ti-key', label: 'Neuvermietung', offen: true },
-    { href: '/vermietung/selbstauskuenfte', icon: 'ti-forms', label: 'Selbstauskünfte', offen: true },
     { href: '/hausverwaltung/stoerungen', icon: 'ti-tool', label: 'Störungsmeldungen', perm: '/hausverwaltung/objekte' },
     { href: '/hausverwaltung/uebergaben', icon: 'ti-clipboard-check', label: 'Übergabeprotokolle', perm: '/hausverwaltung/objekte' },
     { href: '/hausverwaltung/zaehler', icon: 'ti-gauge', label: 'Zähler', perm: '/hausverwaltung/objekte' },
