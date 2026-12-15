@@ -518,7 +518,7 @@ function vertragKarte(k){const v=vtDaten(k),V=vtBasis(k),ro=!!k.pid;
   if(rollen.has('vermieter'))h+=`<label class="fl">Für den Vermieter unterschreibt<input id="vt-vname" value="${esc(v.vermieter.name)}" autocomplete="off"></label><label class="fl">E-Mail<input id="vt-vmail" value="${esc(v.vermieter.email)}" autocomplete="off"></label><div class="sub" style="margin-top:20px">unterschreibt nach den Mietern</div>`;
   h+=`</div><div class="acts" style="margin-top:6px;align-items:flex-end"><label class="fl" style="width:290px">Wie geht der Vertrag raus?<input id="vt-versand" list="dl-vtversand" data-wahl="1" value="${pdfNur?'Nur PDF erstellen (zum Ausdrucken)':'Über DocuSign'}" autocomplete="off"${ro?' disabled':''}><datalist id="dl-vtversand"><option value="Über DocuSign"><option value="Nur PDF erstellen (zum Ausdrucken)"></datalist></label>
     <button data-a="vtvorschau"${gew.length?'':' disabled'}>Vorschau</button>${pdfNur?`<button class="primary" data-a="vtpdferst"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='pdf'?'Wird erstellt …':'PDF erstellen'}</button>`:`<button class="primary" data-a="vtsenden"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='ds'?'Wird gesendet …':'Über DocuSign senden'}</button>`}</div>`
-    +(pdfNur&&v.pdfErstellt?`<div class="sub" style="margin-top:6px">PDF erstellt am ${esc(zeit(v.pdfErstellt.am))} und unter Unterlagen abgelegt. <a class="lnk" href="#" data-a="vtpdfauf">öffnen</a></div>`:'')
+    +(pdfNur&&v.pdfErstellt?`<div class="sub" style="margin-top:6px">PDF erstellt am ${esc(zeit(v.pdfErstellt.am))} und unter Unterlagen abgelegt. <a class="lnk" href="#" data-a="vtpdfauf">öffnen</a></div>`+vtMailHtml(k,v,ro):'')
     +(pdfNur?'<div class="sub" style="margin-top:4px">Das PDF wird ohne DocuSign erstellt und unter Unterlagen abgelegt. Nach der Unterschrift auf Papier geht es unten mit „Ohne DocuSign weiter“ weiter.</div>':'')+'</div>';
   return h;}
 function vtErstellen(k,vorschau){const v=vtDaten(k),V=vtBasis(k),gew=vtGewaehlt(k);const fuss=k.wohnung&&k.wohnung.label?k.wohnung.label.split(' · ')[0]:'';
@@ -543,6 +543,33 @@ async function vtSenden(k){const v=vtDaten(k);if(!vtGewaehlt(k).length){toast('B
     await speichern(k,'Über DocuSign gesendet: '+namen.join(', '));toast('Über DocuSign gesendet.');}
   catch(e){toast('Nicht gesendet: '+(e.message||e),9000);}
   BUSY='';panel();render();}
+/* Vertrags-PDF per Mail an den Mieter oder an den Betreuer, jeweils mit Standardtext */
+let BETR=null;
+function betrLaden(){if(BETR)return;BETR=[];sb.from('hv_kontakte').select('vorname,name,email,firma_id,kategorien').then(async({data})=>{let F=[];try{const r=await sb.from('hv_firmen').select('id,name');F=r.data||[];}catch(e){}
+  BETR=(data||[]).filter(x=>x.email&&(x.kategorien||[]).some(c=>/betreu|vermittler/i.test(c))).map(x=>{const voll=[x.vorname,x.name].filter(Boolean).join(' ').trim(),fi=(F.find(f=>f.id===x.firma_id)||{}).name||'';return {voll,label:voll+(fi?' - '+fi:''),email:x.email};}).sort((a,b)=>a.label.localeCompare(b.label,'de'));if(SEL)panel();}).catch(()=>{});}
+function vtMailStd(k,an){const V=vtBasis(k),wo=(V.objekt_adresse_we||'')+(V.mietbeginn?' ab dem '+V.mietbeginn:''),mieter=nameVoll(k),b=k.betreuer||{};
+  if(an==='betreuer')return 'Guten Tag'+(b.name?' '+String(b.name).split(' - ')[0]:'')+',\n\nanbei erhalten Sie den Mietvertrag für '+mieter+' für die Wohnung '+wo+'. Wir bitten Sie, den Vertrag gemeinsam mit '+mieter+' durchzugehen und an den markierten Stellen unterschreiben zu lassen. Den unterschriebenen Vertrag senden Sie bitte an uns zurück, per Post an Dalheimer Str. 70, 55278 Dexheim oder eingescannt per E-Mail.\n\nVielen Dank für Ihre Unterstützung.\n\n'+MA_SIGNATUR;
+  return (k.anrede==='Frau'?'Sehr geehrte Frau '+(k.name||''):k.anrede==='Herr'?'Sehr geehrter Herr '+(k.name||''):'Guten Tag'+(mieter?' '+mieter:''))+',\n\nanbei erhalten Sie den Mietvertrag für die Wohnung '+wo+'. Bitte lesen Sie den Vertrag in Ruhe durch, unterschreiben Sie ihn an den markierten Stellen und senden Sie ihn unterschrieben an uns zurück, per Post an Dalheimer Str. 70, 55278 Dexheim oder eingescannt per E-Mail.\n\nBei Fragen melden Sie sich gerne bei uns.\n\n'+MA_SIGNATUR;}
+function vtMailAn(k,v){return v.mailAn==='betreuer'?((k.betreuer||{}).email||''):(k.email||'');}
+function vtMailHtml(k,v,ro){betrLaden();const an=v.mailAn==='betreuer'?'betreuer':'mieter',b=k.betreuer||{};
+  let h='<div class="ch" style="font-size:13.5px;margin-top:12px">Per Mail senden</div><div class="g3">'
+    +`<label class="fl">An<input id="vt-mailan" list="dl-vtmailan" data-wahl="1" value="${an==='betreuer'?'Betreuer':'Mieter'}" autocomplete="off"${ro?' disabled':''}><datalist id="dl-vtmailan"><option value="Mieter"><option value="Betreuer"></datalist></label>`;
+  if(an==='betreuer')h+=`<label class="fl">Betreuer<input id="vt-betr" list="dl-vtbetr" value="${esc(b.name||'')}" placeholder="Name eingeben oder aus Kontakten wählen" autocomplete="off"${ro?' disabled':''}><datalist id="dl-vtbetr">${(BETR||[]).map(x=>`<option value="${esc(x.label)}">`).join('')}</datalist></label><label class="fl">E-Mail Betreuer<input id="vt-betrmail" value="${esc(b.email||'')}" autocomplete="off"${ro?' disabled':''}></label>`;
+  else h+=`<label class="fl">E-Mail Mieter<input value="${esc(k.email||'')}" disabled></label><div class="sub" style="margin-top:20px">${/@/.test(k.email||'')?'':'E-Mail bitte unten bei „Mieter und Wohnung“ eintragen.'}</div>`;
+  h+=`</div><label class="fl">Betreff<input id="vt-mbetreff" value="${esc(v.mailBetreff!=null?v.mailBetreff:'Ihr Mietvertrag '+(vtBasis(k).objekt_adresse_we||''))}" autocomplete="off"${ro?' disabled':''}></label>`
+    +`<label class="fl">Text<textarea id="vt-mtext" rows="9"${ro?' disabled':''}>${esc(v.mailText!=null?v.mailText:vtMailStd(k,an))}</textarea></label>`
+    +`<div class="acts"><button class="primary" data-a="vtmail"${BUSY||ro?' disabled':''}>${BUSY==='vtmail'?'Wird gesendet …':'Per Mail senden'}</button><button data-a="vtmailstd"${ro?' disabled':''}>Standardtext</button></div>`
+    +((v.mailVersand||[]).length?'<div class="sub" style="margin-top:4px">'+v.mailVersand.map(x=>'Gesendet am '+esc(zeit(x.t))+' an '+esc(x.an)+(x.von?' ('+esc(x.von)+')':'')).join('<br>')+'</div>':'');
+  return h;}
+async function vtMailSenden(k){const v=vtDaten(k),an=vtMailAn(k,v);if(!v.pdfErstellt){toast('Bitte zuerst das PDF erstellen.');return;}
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(an)){toast(v.mailAn==='betreuer'?'Bitte die E-Mail-Adresse des Betreuers eintragen.':'Bitte zuerst die E-Mail-Adresse des Mieters eintragen.');return;}
+  const betreff=v.mailBetreff!=null?v.mailBetreff:'Ihr Mietvertrag '+(vtBasis(k).objekt_adresse_we||''),text=v.mailText!=null?v.mailText:vtMailStd(k,v.mailAn==='betreuer'?'betreuer':'mieter');
+  if(!confirm('Mietvertrag per Mail senden?\n\nAn: '+an))return;
+  BUSY='vtmail';panel();
+  try{await api('/api/postfach',{aktion:'senden',modus:'neu',an,betreff,text,anhaenge:[{typ:'speicher',bucket:'vertraege',pfad:v.pdfErstellt.pfad,name:nvDatei(k,(vtGewaehlt(k).map(x=>x.name).join(' und '))||'Mietvertrag'),contentType:'application/pdf'}]});
+    (v.mailVersand=v.mailVersand||[]).push({t:new Date().toISOString(),an,von:ICH});await speichern(k,'Mietvertrag per Mail an '+an+' gesendet');toast('Gesendet.');}
+  catch(e){toast('Nicht gesendet: '+(e.message||e),8000);}
+  BUSY='';panel();}
 /* Verträge nur als PDF (ohne DocuSign): zusammenfügen, unter Unterlagen ablegen und öffnen */
 async function vtPdfErstellen(k){const v=vtDaten(k),gew=vtGewaehlt(k);if(!gew.length){toast('Bitte mindestens einen Vertrag auswählen.');return;}
   const w=window.open('','_blank');BUSY='pdf';panel();
@@ -702,6 +729,8 @@ document.addEventListener('input',e=>{const t=e.target;
   if(t.dataset.kinfo!==undefined){c.info[t.dataset.kinfo]=t.value;spaeter(k,false);return;}
   if(t.dataset.vtext!==undefined){vtDaten(k).texte[t.dataset.vtext]=t.value;spaeter(k,false);return;}
   if(t.id==='vt-m2mail'){vtDaten(k).mieter2Email=t.value.trim();spaeter(k,false);return;}
+  if(t.id==='vt-mbetreff'){vtDaten(k).mailBetreff=t.value;spaeter(k,false);return;}
+  if(t.id==='vt-mtext'){vtDaten(k).mailText=t.value;spaeter(k,false);return;}
   if(t.id==='vt-vname'){vtDaten(k).vermieter.name=t.value;spaeter(k,false);return;}
   if(t.id==='vt-vmail'){vtDaten(k).vermieter.email=t.value.trim();spaeter(k,false);return;}
   if(t.dataset.mafrage!==undefined){maDaten(k).fragen[t.dataset.mafrage]=t.value;spaeter(k,false);return;}
@@ -713,6 +742,9 @@ document.addEventListener('change',e=>{const t=e.target;if(!t.isConnected)return
   if(t.dataset&&t.dataset.mawahl){const k=K.find(x=>x.id===SEL);if(!k||k.pid)return;const a=maDaten(k);a.auswahl=a.auswahl.filter(x=>x!==t.dataset.mawahl);if(t.checked)a.auswahl.push(t.dataset.mawahl);speichern(k);setTimeout(panel);return;}
   const k=K.find(x=>x.id===SEL);if(!k||k.pid)return;
   if(t.id==='vt-m2name'){vtDaten(k).mieter2Name=t.value.trim();speichern(k,'Mieter 2 für den Vertrag: '+(t.value.trim()||'keiner'));setTimeout(panel);return;}
+  if(t.id==='vt-mailan'){const x=t.value.trim().toLowerCase();if(!x)return;const v=vtDaten(k),neu=/betreu/.test(x)?'betreuer':/miet/.test(x)?'mieter':null;if(!neu){toast('Bitte Mieter oder Betreuer wählen.');return;}if(v.mailAn!==neu){v.mailAn=neu;delete v.mailText;}speichern(k);setTimeout(panel);return;}
+  if(t.id==='vt-betr'){const x=(BETR||[]).find(b=>b.label===t.value.trim());k.betreuer=Object.assign({},k.betreuer||{},{name:t.value.trim()});if(x)k.betreuer.email=x.email;const v=vtDaten(k);delete v.mailText;speichern(k);setTimeout(panel);return;}
+  if(t.id==='vt-betrmail'){k.betreuer=Object.assign({},k.betreuer||{},{email:t.value.trim()});speichern(k);return;}
   if(t.id==='vt-versand'){const x=t.value.trim().toLowerCase();if(!x)return;const v=vtDaten(k);if(/pdf/.test(x))v.versand='pdf';else if(/docu/.test(x))v.versand='docusign';else{toast('Bitte aus der Liste wählen.');return;}speichern(k);setTimeout(panel);return;}
   if(t.id==='f-obj'){const o=O.find(x=>objLabel(x)===t.value);if(!o){if(t.value)toast('Bitte eine Immobilie aus der Liste wählen.');return;}k.wohnung={objekt_id:o.id};speichern(k);setTimeout(()=>{zeileNeu(k);panel();});return;}
   if(t.id==='f-ein'){const o=k.wohnung&&objVon(k.wohnung.objekt_id);const ei=o&&E.find(x=>x.objekt_id===o.id&&einLabel(x)===t.value);if(!ei){if(t.value)toast('Bitte eine Einheit aus der Liste wählen.');return;}
@@ -751,6 +783,8 @@ document.addEventListener('click',async e=>{const t=e.target;
     if(w==='unterschreiben'&&k){unterschreiben(k);return;}
     if(w==='vtsenden'&&k){vtSenden(k);return;}
     if(w==='vtpdferst'&&k){vtPdfErstellen(k);return;}
+    if(w==='vtmail'&&k){vtMailSenden(k);return;}
+    if(w==='vtmailstd'&&k){const v=vtDaten(k);delete v.mailText;delete v.mailBetreff;speichern(k);panel();return;}
     if(w==='vtpdfauf'&&k){const v=vtDaten(k);if(v.pdfErstellt)dateiOeffnen(v.pdfErstellt.pfad);return;}
     if(w==='masenden'&&k){maSenden(k);return;}
     if(w==='vormiete'&&k){const c=kalk(k);if(!confirm('Die Beträge des letzten Mietverhältnisses erneut als Miete alt und als Startwerte übernehmen? Die jetzigen Beträge werden überschrieben.'))return;POS.forEach(([p])=>{c.pos[p].neu='';});delete c.vormiete;vormiete(k,true);return;}
