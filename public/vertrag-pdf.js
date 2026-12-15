@@ -103,7 +103,7 @@
   }
 
   // ---------- PDF erstellen ----------
-  // opt: {titel, kopf, fuss, vorschau, start: vorhandenes jsPDF-Dokument zum Anhängen}
+  // opt: {titel, kopf, fuss, vorschau, papier: ohne DocuSign (Unterschrift auf Papier), start: vorhandenes jsPDF-Dokument zum Anhängen}
   function erstellen(text, V, T, opt = {}) {
     const { jsPDF } = G.jspdf
     const neu = !opt.start
@@ -152,8 +152,8 @@
             if (t.feld) {
               const anker = t.w.replace(/[\u0001\u0002]/g, '')
               doc.setDrawColor(...MUT); doc.setLineWidth(0.2); doc.line(xx, yy + 1, xx + 68, yy + 1)
-              doc.setTextColor(255, 255, 255); doc.setFontSize(5); font(false); doc.text(anker, xx + 0.5, yy - 0.5); doc.setFontSize(size)
-              if (opt.vorschau) { doc.setTextColor(...AKZ); doc.setFontSize(6.5); const f = felder.find(f => f.anker === anker); doc.text('füllt ' + ({ mieter1: 'Mieter 1', mieter2: 'Mieter 2', vermieter: 'Vermieter' }[f && f.rolle] || '') + ' in DocuSign aus', xx + 1, yy - 0.2); doc.setFontSize(size) }
+              if (!opt.papier) { doc.setTextColor(255, 255, 255); doc.setFontSize(5); font(false); doc.text(anker, xx + 0.5, yy - 0.5); doc.setFontSize(size) }
+              if (opt.vorschau && !opt.papier) { doc.setTextColor(...AKZ); doc.setFontSize(6.5); const f = felder.find(f => f.anker === anker); doc.text('füllt ' + ({ mieter1: 'Mieter 1', mieter2: 'Mieter 2', vermieter: 'Vermieter' }[f && f.rolle] || '') + ' in DocuSign aus', xx + 1, yy - 0.2); doc.setFontSize(size) }
             } else if (!t.sp) { font(t.b); doc.setTextColor(...(farbe || INK)); doc.text(t.w, xx, yy) }
             xx += t.tw
           }
@@ -196,13 +196,14 @@
         platz(34); y += 14
         for (let j = 0; j < 2 && i + j < rollen.length; j++) {
           const [r, lab, name] = rollen[i + j], x = L + j * (bw + gap)
-          doc.setTextColor(255, 255, 255); doc.setFontSize(5); font(false); doc.text('/u_' + r + '/', x + 1, y - 7)
-          if (opt.vorschau) { doc.setDrawColor(...AKZ); doc.setLineWidth(0.2); doc.setLineDashPattern([1, 1], 0); doc.rect(x, y - 12, 60, 11); doc.setLineDashPattern([], 0); doc.setTextColor(...AKZ); doc.setFontSize(7); doc.text('Unterschrift über DocuSign', x + 2, y - 5) }
+          if (!opt.papier) { doc.setTextColor(255, 255, 255); doc.setFontSize(5); font(false); doc.text('/u_' + r + '/', x + 1, y - 7) }
+          if (opt.vorschau && !opt.papier) { doc.setDrawColor(...AKZ); doc.setLineWidth(0.2); doc.setLineDashPattern([1, 1], 0); doc.rect(x, y - 12, 60, 11); doc.setLineDashPattern([], 0); doc.setTextColor(...AKZ); doc.setFontSize(7); doc.text('Unterschrift über DocuSign', x + 2, y - 5) }
           doc.setDrawColor(...INK); doc.setLineWidth(0.3); doc.line(x, y, x + bw, y)
           doc.setTextColor(...INK); doc.setFontSize(8.5); font(true); doc.text(lab + (name ? ': ' + name : ''), x, y + 4.2)
           font(false); doc.setTextColor(...MUT); doc.setFontSize(8); doc.text('Datum:', x, y + 8.6)
-          doc.setTextColor(255, 255, 255); doc.setFontSize(5); doc.text('/d_' + r + '/', x + 11, y + 8.6)
-          if (opt.vorschau) { doc.setTextColor(...AKZ); doc.setFontSize(7); doc.text('wird von DocuSign eingetragen', x + 11, y + 8.6) }
+          if (opt.papier) { doc.setDrawColor(...MUT); doc.setLineWidth(0.2); doc.line(x + 11, y + 9.2, x + 50, y + 9.2) }
+          else doc.setTextColor(255, 255, 255), doc.setFontSize(5), doc.text('/d_' + r + '/', x + 11, y + 8.6)
+          if (opt.vorschau && !opt.papier) { doc.setTextColor(...AKZ); doc.setFontSize(7); doc.text('wird von DocuSign eingetragen', x + 11, y + 8.6) }
         }
         y += 16
       }
