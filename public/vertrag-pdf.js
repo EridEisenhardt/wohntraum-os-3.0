@@ -67,7 +67,7 @@
       heizkosten_zahl: betrag(hk), heute, kaltmiete_zahl: betrag(kalt), kaltmiete_worte: worte(kalt), kaution_zahl: betrag(kaution), kaution_worte: worte(kaution),
       lage: c.lage || e.lage || '', mietbeginn: dmy(c.beginn || ''), mieter_anrede_name: [k.anrede && k.anrede !== 'Familie' ? k.anrede : '', name1].filter(Boolean).join(' '),
       mieter_anschrift: k.anschrift || d.adresse || '', mieter_email: k.email || d.email || '', mieter_geburtsdatum: dmy(d.geburtsdatum || ''), mieter_name: name1,
-      mieter_telefon: k.tel || d.telefon || '', mieter2_name: weitere[0] || '', moebel_ebk_zahl: betrag(moebel + ebk),
+      mieter_telefon: k.tel || d.telefon || '', mieter2_name: weitere.map(w => w.replace(/\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*$/, '').trim()).find(w => w && w.toLowerCase() !== name1.toLowerCase()) || '', moebel_ebk_zahl: betrag(moebel + ebk),
       nebenkosten_zahl: betrag(bk + hk + strom + wlan), objekt_adresse: adr, objekt_adresse_we: adr + (e.bezeichnung ? ', ' + e.bezeichnung : ''), objekt_kz: o.kz || '',
       personen: String(pers), personen_text: pers + (pers === 1 ? ' Person' : ' Personen'), strom_zahl: betrag(strom),
       vermieter: vermieter || '', vermieter_anschrift: vermieterAnschrift || '',

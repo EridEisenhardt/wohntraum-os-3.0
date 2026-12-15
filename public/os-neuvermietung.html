@@ -4,7 +4,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="/vertrag-pdf.js?v=20261022a"></script>
+<script src="/vertrag-pdf.js?v=20261215a"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="/mietangebot-pdf.js?v=20261026d"></script>
 <script src="/os-dateiname.js?v=20261026a"></script>
@@ -489,12 +489,15 @@ const DS_STATUS={sent:'versendet, wartet auf Unterschriften',delivered:'geöffne
 const DS_EMPF={created:'wartet',sent:'Mail erhalten',delivered:'hat geöffnet',completed:'hat unterschrieben',signed:'hat unterschrieben',declined:'hat abgelehnt',autoresponded:'Mail nicht zustellbar'};
 function vtBasis(k){const e=k.wohnung&&einVon(k.wohnung.einheit_id),o=e&&objVon(e.objekt_id),s=MSA[k.id];
   const vermieter=(o&&(o.eigentuemer||WG_GES[o.gesellschaft]))||'Wohntraum Rheinhessen GmbH';
-  return VertragPdf.werte({karte:k,msa:s&&s.daten||{},objekt:o||{},einheit:e||{},vermieter,vermieterAnschrift:WG_ANSCHRIFT});}
+  const V=VertragPdf.werte({karte:k,msa:s&&s.daten||{},objekt:o||{},einheit:e||{},vermieter,vermieterAnschrift:WG_ANSCHRIFT});
+  /* Mieter 2 von Hand eingetragen (leer = kein zweiter Mieter) */
+  const vv=k.vertrag||{};if(vv.mieter2Name!=null)V.mieter2_name=String(vv.mieter2Name).trim();return V;}
 function vtDaten(k){const v=k.vertrag=k.vertrag||{};v.texte=v.texte||{};const kt=mietkonto(k);if(kt){if(!v.texte.IBAN)v.texte.IBAN=kt.iban;if(!v.texte.Bank&&kt.bank)v.texte.Bank=kt.bank;if(!v.texte.BIC&&kt.bic)v.texte.BIC=kt.bic;}if(!v.auswahl)v.auswahl=VORL.filter(x=>x.standard&&(x.bereich||'Neuvermietung')==='Neuvermietung').map(x=>x.id);v.texte=v.texte||{};
   v.vermieter=v.vermieter||{name:'Eric Eisenhardt',email:ERIC};return v;}
 function vtGewaehlt(k){const v=vtDaten(k);return VORL.filter(x=>v.auswahl.includes(x.id)).sort((a,b)=>(Number(a.sort)||99)-(Number(b.sort)||99)||String(a.name).localeCompare(String(b.name),'de'));}
 function vertragKarte(k){const v=vtDaten(k),V=vtBasis(k),ro=!!k.pid;
-  let h='<div class="card"><div class="ch">Verträge über DocuSign</div>';
+  const pdfNur=v.versand==='pdf';
+  let h='<div class="card"><div class="ch">'+(pdfNur?'Verträge als PDF':'Verträge über DocuSign')+'</div>';
   if(v.envelopeId&&!v.storniert){
     h+=`<div class="${v.status==='completed'?'ok':'note'}">${esc(DS_STATUS[v.status]||v.status||'versendet')}${v.gesendet?' · gesendet am '+esc(zeit(v.gesendet)):''}${v.fertig?' · fertig am '+esc(zeit(v.fertig)):''}</div>
       <div class="sub" style="margin:6px 0">${esc((v.namen||[]).join(', '))}</div>
@@ -511,9 +514,12 @@ function vertragKarte(k){const v=vtDaten(k),V=vtBasis(k),ro=!!k.pid;
   const rollen=new Set();gew.forEach(x=>VertragPdf.rollenIn(x.text,V).forEach(r=>rollen.add(r)));
   h+='<div class="ch" style="font-size:13.5px;margin-top:10px">Wer unterschreibt</div><div class="g3">';
   if(rollen.has('mieter1'))h+=`<label class="fl">Mieter 1<input value="${esc(V.mieter_name)}" disabled></label><label class="fl">E-Mail Mieter 1<input value="${esc(k.email||'')}" disabled></label><div class="sub" style="margin-top:20px">${/@/.test(k.email||'')?'':'E-Mail bitte unten bei „Mieter und Wohnung“ eintragen.'}</div>`;
-  if(rollen.has('mieter2'))h+=`<label class="fl">Mieter 2<input value="${esc(V.mieter2_name)}" disabled></label><label class="fl">E-Mail Mieter 2<input id="vt-m2mail" value="${esc(v.mieter2Email||'')}" autocomplete="off"></label><div></div>`;
+  if(rollen.has('mieter1')||rollen.has('mieter2'))h+=`<label class="fl">Mieter 2<input id="vt-m2name" value="${esc(V.mieter2_name)}" placeholder="kein zweiter Mieter" autocomplete="off"${ro?' disabled':''}></label><label class="fl">E-Mail Mieter 2<input id="vt-m2mail" value="${esc(v.mieter2Email||'')}" autocomplete="off"${V.mieter2_name?'':' disabled'}></label><div class="sub" style="margin-top:20px">${v.mieter2Name!=null?'von Hand eingetragen, leer = kein zweiter Mieter':'aus „Weitere Mieter“, hier änderbar'}</div>`;
   if(rollen.has('vermieter'))h+=`<label class="fl">Für den Vermieter unterschreibt<input id="vt-vname" value="${esc(v.vermieter.name)}" autocomplete="off"></label><label class="fl">E-Mail<input id="vt-vmail" value="${esc(v.vermieter.email)}" autocomplete="off"></label><div class="sub" style="margin-top:20px">unterschreibt nach den Mietern</div>`;
-  h+=`</div><div class="acts" style="margin-top:6px"><button data-a="vtvorschau"${gew.length?'':' disabled'}>Vorschau</button><button class="primary" data-a="vtsenden"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='ds'?'Wird gesendet …':'Über DocuSign senden'}</button></div></div>`;
+  h+=`</div><div class="acts" style="margin-top:6px;align-items:flex-end"><label class="fl" style="width:290px">Wie geht der Vertrag raus?<input id="vt-versand" list="dl-vtversand" data-wahl="1" value="${pdfNur?'Nur PDF erstellen (zum Ausdrucken)':'Über DocuSign'}" autocomplete="off"${ro?' disabled':''}><datalist id="dl-vtversand"><option value="Über DocuSign"><option value="Nur PDF erstellen (zum Ausdrucken)"></datalist></label>
+    <button data-a="vtvorschau"${gew.length?'':' disabled'}>Vorschau</button>${pdfNur?`<button class="primary" data-a="vtpdferst"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='pdf'?'Wird erstellt …':'PDF erstellen'}</button>`:`<button class="primary" data-a="vtsenden"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='ds'?'Wird gesendet …':'Über DocuSign senden'}</button>`}</div>`
+    +(pdfNur&&v.pdfErstellt?`<div class="sub" style="margin-top:6px">PDF erstellt am ${esc(zeit(v.pdfErstellt.am))} und unter Unterlagen abgelegt. <a class="lnk" href="#" data-a="vtpdfauf">öffnen</a></div>`:'')
+    +(pdfNur?'<div class="sub" style="margin-top:4px">Das PDF wird ohne DocuSign erstellt und unter Unterlagen abgelegt. Nach der Unterschrift auf Papier geht es unten mit „Ohne DocuSign weiter“ weiter.</div>':'')+'</div>';
   return h;}
 function vtErstellen(k,vorschau){const v=vtDaten(k),V=vtBasis(k),gew=vtGewaehlt(k);const fuss=k.wohnung&&k.wohnung.label?k.wohnung.label.split(' · ')[0]:'';
   const dok=[],felder=[],rollen=new Set();let gesamt=null;
@@ -537,6 +543,18 @@ async function vtSenden(k){const v=vtDaten(k);if(!vtGewaehlt(k).length){toast('B
     await speichern(k,'Über DocuSign gesendet: '+namen.join(', '));toast('Über DocuSign gesendet.');}
   catch(e){toast('Nicht gesendet: '+(e.message||e),9000);}
   BUSY='';panel();render();}
+/* Verträge nur als PDF (ohne DocuSign): zusammenfügen, unter Unterlagen ablegen und öffnen */
+async function vtPdfErstellen(k){const v=vtDaten(k),gew=vtGewaehlt(k);if(!gew.length){toast('Bitte mindestens einen Vertrag auswählen.');return;}
+  const w=window.open('','_blank');BUSY='pdf';panel();
+  try{const {dok}=vtErstellen(k,false);const out=await PDFLib.PDFDocument.create();
+    for(const d of dok){const b=Uint8Array.from(atob(d.base64),c=>c.charCodeAt(0));const src=await PDFLib.PDFDocument.load(b);for(const pg of await out.copyPages(src,src.getPageIndices()))out.addPage(pg);}
+    const bytes=await out.save(),namen=gew.map(x=>x.name),name=nvDatei(k,namen.join(' und ')),pfad=k.id+'/vertrag/'+Date.now()+'.pdf';
+    const {error}=await sb.storage.from('vertraege').upload(pfad,new Blob([bytes],{type:'application/pdf'}),{contentType:'application/pdf'});if(error)throw new Error('Ablage nicht möglich: '+error.message);
+    (k.dateien=k.dateien||[]).push({pfad,name,art:'Mietvertrag',schritt:'vertrag',am:new Date().toISOString(),von:ICH});v.pdfErstellt={am:new Date().toISOString(),pfad};
+    await speichern(k,'Vertrag als PDF erstellt (ohne DocuSign): '+namen.join(', '));
+    const u=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));if(w)w.location.href=u;else window.open(u,'_blank');toast('PDF erstellt und unter Unterlagen abgelegt.');}
+  catch(e){if(w)w.close();toast('PDF nicht erstellt: '+(e.message||e),8000);}
+  BUSY='';panel();}
 async function vtStand(k){BUSY='ds';panel();await asanaSync();await laden(true);BUSY='';panel();toast('Stand aktualisiert.');}
 async function vtStorno(k){const v=vtDaten(k);if(!confirm('Den Vertrag in DocuSign zurückziehen? Die Unterzeichner können dann nicht mehr unterschreiben.'))return;
   BUSY='ds';panel();try{await api('/api/docusign',{aktion:'stornieren',envelopeId:v.envelopeId});v.storniert=new Date().toISOString();v.status='voided';await speichern(k,'DocuSign-Vertrag zurückgezogen');toast('Zurückgezogen.');}
@@ -694,6 +712,8 @@ document.addEventListener('change',e=>{const t=e.target;if(!t.isConnected)return
   if(t.dataset&&t.dataset.vwahl){const k=K.find(x=>x.id===SEL);if(!k)return;const v=vtDaten(k);v.auswahl=v.auswahl.filter(x=>x!==t.dataset.vwahl);if(t.checked)v.auswahl.push(t.dataset.vwahl);speichern(k);setTimeout(panel);return;}
   if(t.dataset&&t.dataset.mawahl){const k=K.find(x=>x.id===SEL);if(!k||k.pid)return;const a=maDaten(k);a.auswahl=a.auswahl.filter(x=>x!==t.dataset.mawahl);if(t.checked)a.auswahl.push(t.dataset.mawahl);speichern(k);setTimeout(panel);return;}
   const k=K.find(x=>x.id===SEL);if(!k||k.pid)return;
+  if(t.id==='vt-m2name'){vtDaten(k).mieter2Name=t.value.trim();speichern(k,'Mieter 2 für den Vertrag: '+(t.value.trim()||'keiner'));setTimeout(panel);return;}
+  if(t.id==='vt-versand'){const x=t.value.trim().toLowerCase();if(!x)return;const v=vtDaten(k);if(/pdf/.test(x))v.versand='pdf';else if(/docu/.test(x))v.versand='docusign';else{toast('Bitte aus der Liste wählen.');return;}speichern(k);setTimeout(panel);return;}
   if(t.id==='f-obj'){const o=O.find(x=>objLabel(x)===t.value);if(!o){if(t.value)toast('Bitte eine Immobilie aus der Liste wählen.');return;}k.wohnung={objekt_id:o.id};speichern(k);setTimeout(()=>{zeileNeu(k);panel();});return;}
   if(t.id==='f-ein'){const o=k.wohnung&&objVon(k.wohnung.objekt_id);const ei=o&&E.find(x=>x.objekt_id===o.id&&einLabel(x)===t.value);if(!ei){if(t.value)toast('Bitte eine Einheit aus der Liste wählen.');return;}
     k.wohnung={objekt_id:o.id,einheit_id:ei.id,label:o.kz+' '+ei.bezeichnung+' · '+(o.strasse||o.name||'')};speichern(k,'Wohnung gewählt: '+k.wohnung.label);setTimeout(()=>{zeileNeu(k);panel();});return;}
@@ -730,6 +750,8 @@ document.addEventListener('click',async e=>{const t=e.target;
     if(w==='msaab'&&k){if(!darfFreigeben())return;if(!confirm('Mieterselbstauskunft ablehnen? Der Mietinteressent wird ins Archiv gelegt.'))return;k.archiv={grund:'Selbstauskunft abgelehnt',am:HEUTE,von:ICH};k.seit=new Date().toISOString();await speichern(k,'Mieterselbstauskunft abgelehnt');SEL=null;render();toast('Abgelehnt und ins Archiv gelegt.');syncUndLaden();return;}
     if(w==='unterschreiben'&&k){unterschreiben(k);return;}
     if(w==='vtsenden'&&k){vtSenden(k);return;}
+    if(w==='vtpdferst'&&k){vtPdfErstellen(k);return;}
+    if(w==='vtpdfauf'&&k){const v=vtDaten(k);if(v.pdfErstellt)dateiOeffnen(v.pdfErstellt.pfad);return;}
     if(w==='masenden'&&k){maSenden(k);return;}
     if(w==='vormiete'&&k){const c=kalk(k);if(!confirm('Die Beträge des letzten Mietverhältnisses erneut als Miete alt und als Startwerte übernehmen? Die jetzigen Beträge werden überschrieben.'))return;POS.forEach(([p])=>{c.pos[p].neu='';});delete c.vormiete;vormiete(k,true);return;}
     if(w==='matext'&&k){const a=maDaten(k);delete a.betreff;delete a.text;speichern(k);panel();return;}
