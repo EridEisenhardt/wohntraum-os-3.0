@@ -28,6 +28,10 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',system-ui,-apple
 .foot-bar{padding:0 16px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 #msg{font-size:12px;color:var(--green)}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--surf2);border:1px solid var(--line);border-radius:var(--r);padding:10px 20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:99}.toast.show{opacity:1}
+#odCard>summary::-webkit-details-marker,.odGr>summary::-webkit-details-marker{display:none}
+.odPfeil{display:inline-block;width:14px;color:var(--muted)}#odCard[open] .odPfeil{transform:none}
+.odGr{border-bottom:1px solid var(--bord2)}.odGr>summary{cursor:pointer;list-style:none;padding:8px 4px;font-weight:700;font-size:12.5px;color:var(--dim)}
+.odGr>summary::before{content:'+';display:inline-block;width:14px;color:var(--muted)}.odGr[open]>summary::before{content:'−'}
 /* WTR-OS-FULLWIDTH */
 .wrap,.main,.layout,main{max-width:none!important;margin-left:0!important;margin-right:0!important}
 </style></head>
@@ -66,13 +70,13 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',system-ui,-apple
     <div style="padding:0 16px 12px;font-size:11.5px;color:var(--muted)">Eintritts- und Austrittsdatum oben steuern die Lohntabelle: Der Mitarbeiter erscheint ab dem Eintrittsmonat und bis einschließlich Austrittsmonat. Ein Änderungsvertrag mit „Gültig ab“ setzt Grundgehalt und Stundenlohn in der Lohntabelle ab diesem Monat. Noch nicht gesendete Dokumente werden beim Mailversand der Lohntabelle angehängt.</div>
   </div>
 
-  <div class="card" id="odCard">
-    <div class="card-hd" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-      <span>Ordner in OneDrive <span id="odPfad" style="font-weight:400;color:var(--muted);font-size:12px"></span></span>
-      <span style="display:flex;gap:8px"><a id="odWeb" class="btn sec" style="text-decoration:none;display:none" target="_blank">In OneDrive öffnen</a><button class="btn sec" onclick="loadOd(true)">Aktualisieren</button></span>
-    </div>
+  <details class="card" id="odCard" ontoggle="document.querySelector('.odPfeil').textContent=this.open?'−':'+';if(this.open&&!OD.geladen)loadOd()">
+    <summary class="card-hd" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer;list-style:none">
+      <span><span class="odPfeil">+</span> Ordner in OneDrive <span id="odPfad" style="font-weight:400;color:var(--muted);font-size:12px"></span></span>
+      <span style="display:flex;gap:8px"><a id="odWeb" class="btn sec" style="text-decoration:none;display:none" target="_blank" onclick="event.stopPropagation()">In OneDrive öffnen</a><button class="btn sec" onclick="event.preventDefault();event.stopPropagation();$('odCard').open=true;loadOd(true)">Aktualisieren</button></span>
+    </summary>
     <div id="odInhalt" style="padding:12px 16px;font-size:13px"></div>
-  </div>
+  </details>
 
   <div class="card" id="gegCard">
     <div class="card-hd" style="display:flex;justify-content:space-between;align-items:center">
@@ -235,7 +239,7 @@ async function dokWeg(id){ const d=DOK.find(x=>x.id===id); if(!d||!confirm(d.art
 
 // ——— Ordner in OneDrive (8.000 Personal/Mitarbeiter/NACHNAME Vorname) ———
 const OD_BASIS='Prozesslandkarte 3.0/8.000 Personal';
-let OD={ordner:null,dateien:[],laden:false}, OD_LISTE=null;
+let OD={ordner:null,dateien:[],geladen:false}, OD_LISTE=null;
 async function odApi(body){ const {data}=await sb.auth.getSession(); const tok=(data&&data.session&&data.session.access_token)||''; let r;
   try{ r=await fetch('/api/onedrive',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(body)}); }catch(e){ throw new Error('OneDrive nicht erreichbar.'); }
   let j=null; try{ j=await r.json(); }catch(e){} if(!j) throw new Error('OneDrive nicht erreichbar ('+r.status+').'); if(j.error) throw new Error(j.error); return j; }
@@ -244,16 +248,19 @@ function odOrdnerFinden(m){ if(!OD_LISTE)return null; const nn=odNorm(m.name), v
   const mitN=OD_LISTE.filter(o=>odNorm(o.name).startsWith(nn+' ')||odNorm(o.name)===nn);
   return mitN.find(o=>v1&&odNorm(o.name).split(' ').slice(1).includes(v1))||(mitN.length===1?mitN[0]:null); }
 async function loadOd(neu){
-  const box=$('odInhalt'); $('odWeb').style.display='none'; $('odPfad').textContent='';
+  const box=$('odInhalt'); OD.geladen=false;
+  document.querySelector('.odPfeil').textContent=$('odCard').open?'−':'+';
+  if(!$('odCard').open){ box.innerHTML=''; $('odWeb').style.display='none'; $('odPfad').textContent=''; return; }
+  OD.geladen=true; $('odWeb').style.display='none'; $('odPfad').textContent='';
   if(!cur){ box.innerHTML='<span style="color:var(--muted)">Mitarbeiter zuerst speichern.</span>'; return; }
   const ich=cur.id; box.innerHTML='<span style="color:var(--muted)">Wird geladen …</span>';
   try{
     if(!OD_LISTE||neu){ const L=[]; for(const t of ['Mitarbeiter','Mitarbeiter Archiv']){ const r=await odApi({aktion:'ordner',pfad:OD_BASIS+'/'+t}); (r.eintraege||[]).filter(x=>x.ordner).forEach(x=>L.push(Object.assign(x,{pfad:OD_BASIS+'/'+t+'/'+x.name,archiv:t!=='Mitarbeiter'}))); } OD_LISTE=L; }
     if(!cur||cur.id!==ich)return;
     const o=odOrdnerFinden(cur);
-    if(!o){ OD={ordner:null,dateien:[]}; box.innerHTML='<span style="color:var(--muted)">Kein Ordner „'+esc(odNorm(cur.name)+' '+(cur.vorname||'').trim())+'“ unter 8.000 Personal/Mitarbeiter gefunden.</span> <button class="btn sec" style="margin-left:8px" onclick="odAnlegen()">Ordner anlegen</button>'; return; }
+    if(!o){ OD={ordner:null,dateien:[],geladen:true}; box.innerHTML='<span style="color:var(--muted)">Kein Ordner „'+esc(odNorm(cur.name)+' '+(cur.vorname||'').trim())+'“ unter 8.000 Personal/Mitarbeiter gefunden.</span> <button class="btn sec" style="margin-left:8px" onclick="odAnlegen()">Ordner anlegen</button>'; return; }
     const r=await odApi({aktion:'baum',pfad:o.pfad,tiefe:3}); if(!cur||cur.id!==ich)return;
-    OD={ordner:o,dateien:r.dateien||[]}; $('odPfad').textContent=o.pfad.replace('Prozesslandkarte 3.0/','')+(o.archiv?' (Archiv)':'');
+    OD={ordner:o,dateien:r.dateien||[],geladen:true}; $('odPfad').textContent=o.pfad.replace('Prozesslandkarte 3.0/','')+(o.archiv?' (Archiv)':'');
     if(o.web){ $('odWeb').href=o.web; $('odWeb').style.display=''; }
     renderOd();
   }catch(e){ box.innerHTML='<span style="color:var(--red)">'+esc(e.message||e)+'</span>'; }
@@ -273,11 +280,11 @@ function renderOd(){
   if(!gruppen.length){ $('odInhalt').innerHTML='<span style="color:var(--muted)">Der Ordner ist leer.</span>'; return; }
   const inDok=id=>DOK.some(d=>d.od_id===id);
   const td='style="padding:5px 8px;border-bottom:1px solid var(--bord2)"';
-  $('odInhalt').innerHTML='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:700px">'+gruppen.map(g=>
-    '<tr><td colspan="3" style="padding:10px 8px 4px;font-weight:700;font-size:12px;color:var(--dim)">'+esc(g||'Hauptordner')+'</td></tr>'+
+  const offen=new Set([...document.querySelectorAll('.odGr[open]')].map(e=>e.dataset.g));
+  $('odInhalt').innerHTML=gruppen.map(g=>'<details class="odGr" data-g="'+esc(g)+'"'+(offen.has(g)?' open':'')+'><summary>'+esc(g||'Hauptordner')+' <span style="font-weight:400;color:var(--muted)">('+G[g].length+')</span></summary><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:700px">'+
     G[g].sort((a,b)=>a.name.localeCompare(b.name,'de')).map(f=>'<tr><td '+td+'><a href="'+esc(f.web||'#')+'" target="_blank">'+esc(f.name)+'</a></td><td style="padding:5px 8px;border-bottom:1px solid var(--bord2);color:var(--muted);white-space:nowrap">'+(f.geaendert?dmy(String(f.geaendert).slice(0,10)):'')+'</td><td '+td+' align="right">'+
-      (inDok(f.id)?'<span style="color:var(--muted);font-size:11.5px">in Dokumenten</span>':'<button class="btn sec" style="padding:3px 8px;font-size:11px" onclick="odUebernehmen(\''+esc(f.id)+'\')">In Dokumente übernehmen</button>')+'</td></tr>').join('')
-  ).join('')+'</table></div><div style="font-size:11.5px;color:var(--muted);margin-top:8px">„In Dokumente übernehmen“ trägt die Datei oben bei den Dokumenten ein. Noch nicht gesendete Dokumente gehen mit der nächsten Lohntabelle an den Steuerberater.</div>';
+      (inDok(f.id)?'<span style="color:var(--muted);font-size:11.5px">in Dokumenten</span>':'<button class="btn sec" style="padding:3px 8px;font-size:11px" onclick="odUebernehmen(\''+esc(f.id)+'\')">In Dokumente übernehmen</button>')+'</td></tr>').join('')+'</table></div></details>'
+  ).join('')+'<div style="font-size:11.5px;color:var(--muted);margin-top:8px">„In Dokumente übernehmen“ trägt die Datei oben bei den Dokumenten ein. Noch nicht gesendete Dokumente gehen mit der nächsten Lohntabelle an den Steuerberater.</div>';
 }
 async function odUebernehmen(id){ const f=OD.dateien.find(x=>x.id===id); if(!f||!cur)return;
   const m=f.name.match(/(\d{4}-\d{2}-\d{2})/); const art=odArt(f.name);
