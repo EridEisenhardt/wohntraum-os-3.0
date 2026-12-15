@@ -971,8 +971,18 @@ async function mahnDruckMitNachweis(k){ const i=k.indexOf('|'), datum=k.slice(0,
     const u=URL.createObjectURL(new Blob([await out.save()],{type:'application/pdf'})); if(w) w.location.href=u; else window.open(u,'_blank'); }
   catch(e){ if(w) w.close(); toast('Drucken nicht möglich: '+(e.message||e),7000); } }
 function bkaMahnListe(id){ const out=[]; for(const d of Object.keys(MAHN).sort()){ const L=MAHN[d]; for(const p of Object.values(L.posten||{})) if(p.art==='bka'&&p.bka===id&&!p.storno) out.push({d,p,frist:L.frist}); } return out; }
+var BMZ_AUF={};
 function bkaMahnZeilen(y){ if(y.typ!=='Nachzahlung') return ''; let h='';
   for(const {d,p,frist} of bkaMahnListe(y.id)){ const k=esc(d+'|'+p.nr), v=p.versand||'', B=p.bilder||[], bote=/bote|briefkasten/i.test(v);
+    /* Nachweis hochgeladen: nur noch „Zugestellt am … per …“ und die Nachweise anzeigen, Felder über „ändern“ wieder einblenden */
+    if(B.length&&!BMZ_AUF[d+'|'+p.nr]){ const am=p.versandAm?dmy(p.versandAm):p.mail?dmy(String(p.mail.am).slice(0,10)):'';
+      h+='<tr class="bmz"><td></td><td colspan="8" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:8px">'
+        +'<span class="sub"><b>'+esc(p.stufe)+'</b> '+esc(p.nr)+' vom '+esc(dmy(d))+' · '+eur(p.betrag)+' · Frist '+esc(dmy(frist))+'</span>'
+        +'<span class="pos"><b>Zugestellt'+(am?' am '+esc(am):'')+(v?' per '+esc(v):'')+'</b>'+(p.sendung?' · '+esc(p.sendung):'')+'</span>'
+        +'<button class="ghost small" data-mpdf="'+k+'">Mahnung (PDF)</button>'
+        +B.map((b,i)=>'<a class="lnk" data-bmzauf="'+k+'|'+i+'" style="cursor:pointer">'+esc(b.n||('Nachweis '+(i+1)))+'</a>').join(' ')
+        +'<button class="ghost small" data-bmzaendern="'+k+'">ändern</button></div></td></tr>';
+      continue; }
     h+='<tr class="bmz"><td></td><td colspan="8" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:6px">'
       +'<span class="sub"><b>'+esc(p.stufe)+'</b> '+esc(p.nr)+' vom '+esc(dmy(d))+' · '+eur(p.betrag)+' · Frist '+esc(dmy(frist))+'</span>'
       +'<button class="ghost small" data-mpdf="'+k+'">PDF öffnen</button>'
@@ -984,6 +994,7 @@ function bkaMahnZeilen(y){ if(y.typ!=='Nachzahlung') return ''; let h='';
       +'<label class="ghost small" style="cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:4px 10px">Bild hochladen<input type="file" accept="image/*,application/pdf" multiple style="display:none" data-bmzbild="'+k+'"></label>'
       +(y.zv?'<button class="ghost small" data-zvopen="1">Ratenzahlung öffnen</button>':'<button class="small" data-bkarz="'+esc(y.pid+'|'+y.id)+'" title="Ratenzahlungsvereinbarung für diese Nachzahlung erstellen, alle Daten werden übernommen">Ratenzahlung</button>')
       +B.map((b,i)=>'<span class="sub"><a class="lnk" data-bmzauf="'+k+'|'+i+'" style="cursor:pointer">'+esc(b.n||('Bild '+(i+1)))+'</a> <a class="lnk" data-bmzweg="'+k+'|'+i+'" style="cursor:pointer;color:var(--muted)">entfernen</a></span>').join('')
+      +(B.length?'<button class="ghost small" data-bmzaendern="'+k+'">fertig</button>':'')
       +'</div></td></tr>'; }
   return h; }
 async function mahnPostenPatch(datum,nr,patch,hist){ const lauf=MAHN[datum], p=lauf&&(lauf.posten||{})[nr]; if(!p) return false;
@@ -1021,6 +1032,7 @@ document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t
   if(d.bkaopen){ bkaOpen=true; if(!BKA.abr) bkaLaden(); render(); return; }
   if(d.bkaclose){ if(/[?&]nur=1/.test(location.search)&&window.parent!==window){ window.parent.postMessage({bkaClose:1},'*'); return; } bkaOpen=false; render(); return; }
   if(d.bkamahn){ bkaMahnen(d.bkamahn); return; }
+  if(d.bmzaendern){ BMZ_AUF[d.bmzaendern]=!BMZ_AUF[d.bmzaendern]; render(); return; }
   if(d.bkaallemahnen){ bkaAlleMahnen(); return; }
   if(d.bkamahnb){ const i=d.bkamahnb.indexOf('|'); bkaMahnenBka(d.bkamahnb.slice(0,i),d.bkamahnb.slice(i+1)); return; }
   if(d.bkakonto){ M.sel=d.bkakonto; modal=true; render(); return; }
