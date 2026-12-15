@@ -66,6 +66,14 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',system-ui,-apple
     <div style="padding:0 16px 12px;font-size:11.5px;color:var(--muted)">Eintritts- und Austrittsdatum oben steuern die Lohntabelle: Der Mitarbeiter erscheint ab dem Eintrittsmonat und bis einschließlich Austrittsmonat. Ein Änderungsvertrag mit „Gültig ab“ setzt Grundgehalt und Stundenlohn in der Lohntabelle ab diesem Monat. Noch nicht gesendete Dokumente werden beim Mailversand der Lohntabelle angehängt.</div>
   </div>
 
+  <div class="card" id="odCard">
+    <div class="card-hd" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <span>Ordner in OneDrive <span id="odPfad" style="font-weight:400;color:var(--muted);font-size:12px"></span></span>
+      <span style="display:flex;gap:8px"><a id="odWeb" class="btn sec" style="text-decoration:none;display:none" target="_blank">In OneDrive öffnen</a><button class="btn sec" onclick="loadOd(true)">Aktualisieren</button></span>
+    </div>
+    <div id="odInhalt" style="padding:12px 16px;font-size:13px"></div>
+  </div>
+
   <div class="card" id="gegCard">
     <div class="card-hd" style="display:flex;justify-content:space-between;align-items:center">
       <span>Ausgehändigte Gegenstände</span>
@@ -110,8 +118,8 @@ function renderForm(){
 function fillSelect(){
   $('maSel').innerHTML=MA.map(m=>`<option value="${m.id}" ${cur&&cur.id===m.id?'selected':''}>${esc(label(m))}${m.unternehmen?' · '+esc(m.unternehmen):''}</option>`).join('');
 }
-function pick(id){ cur=MA.find(m=>m.id===id)||null; pendingBeleg=null; renderForm(); loadGeg(); loadDok(); }
-function neu(){ cur=null; pendingBeleg=null; renderForm(); $('maSel').value=''; loadGeg(); loadDok(); }
+function pick(id){ cur=MA.find(m=>m.id===id)||null; pendingBeleg=null; renderForm(); loadGeg(); loadDok(); loadOd(); }
+function neu(){ cur=null; pendingBeleg=null; renderForm(); $('maSel').value=''; loadGeg(); loadDok(); loadOd(); }
 
 // ——— Ausgehändigte Gegenstände ———
 let GEG=[];
@@ -197,6 +205,7 @@ function renderDok(){
     return '<tr><td '+td+'><b>'+esc(d.art)+'</b></td><td '+td+'>'+dmy(d.datum)+'</td><td '+td+'>'+datei+'</td><td '+td+'>'+dmy(d.gueltig_ab)+'</td><td '+td+'>'+eurTxt(d.monatslohn)+'</td><td '+td+'>'+eurTxt(d.stundenlohn)+'</td><td '+td+'>'+ges+'</td><td '+td+' align="center"><button class="btn sec" style="padding:3px 8px;font-size:11px" onclick="dokWeg(\''+d.id+'\')">Entfernen</button></td></tr>';
   }).join(''):'<tr><td colspan="8" style="padding:14px;color:var(--muted)">Noch keine Dokumente.</td></tr>';
   $('dokTbl').innerHTML=head+'<tbody>'+body+'</tbody>';
+  if(typeof OD!=='undefined'&&OD.ordner)renderOd();
 }
 async function dokNeu(){
   if(!cur)return; const art=$('dk_art').value.trim(); const file=$('dk_file').files[0]; const datum=$('dk_datum').value||null;
@@ -223,10 +232,64 @@ async function dokGesendet(id,val){ const { error }=await sb.from('mitarbeiter_d
 async function dokWeg(id){ const d=DOK.find(x=>x.id===id); if(!d||!confirm(d.art+' entfernen?'))return;
   const { error }=await sb.from('mitarbeiter_dokumente').delete().eq('id',id); if(error){ toast('Fehler: '+error.message); return; }
   if(d.pfad) await sb.storage.from(d.bucket||DOK_BUCKET).remove([d.pfad]); loadDok(); }
+
+// ——— Ordner in OneDrive (8.000 Personal/Mitarbeiter/NACHNAME Vorname) ———
+const OD_BASIS='Prozesslandkarte 3.0/8.000 Personal';
+let OD={ordner:null,dateien:[],laden:false}, OD_LISTE=null;
+async function odApi(body){ const {data}=await sb.auth.getSession(); const tok=(data&&data.session&&data.session.access_token)||''; let r;
+  try{ r=await fetch('/api/onedrive',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tok},body:JSON.stringify(body)}); }catch(e){ throw new Error('OneDrive nicht erreichbar.'); }
+  let j=null; try{ j=await r.json(); }catch(e){} if(!j) throw new Error('OneDrive nicht erreichbar ('+r.status+').'); if(j.error) throw new Error(j.error); return j; }
+const odNorm=t=>String(t||'').normalize('NFC').toUpperCase().replace(/\s+/g,' ').trim();
+function odOrdnerFinden(m){ if(!OD_LISTE)return null; const nn=odNorm(m.name), v1=odNorm(m.vorname).split(' ')[0];
+  const mitN=OD_LISTE.filter(o=>odNorm(o.name).startsWith(nn+' ')||odNorm(o.name)===nn);
+  return mitN.find(o=>v1&&odNorm(o.name).split(' ').slice(1).includes(v1))||(mitN.length===1?mitN[0]:null); }
+async function loadOd(neu){
+  const box=$('odInhalt'); $('odWeb').style.display='none'; $('odPfad').textContent='';
+  if(!cur){ box.innerHTML='<span style="color:var(--muted)">Mitarbeiter zuerst speichern.</span>'; return; }
+  const ich=cur.id; box.innerHTML='<span style="color:var(--muted)">Wird geladen …</span>';
+  try{
+    if(!OD_LISTE||neu){ const L=[]; for(const t of ['Mitarbeiter','Mitarbeiter Archiv']){ const r=await odApi({aktion:'ordner',pfad:OD_BASIS+'/'+t}); (r.eintraege||[]).filter(x=>x.ordner).forEach(x=>L.push(Object.assign(x,{pfad:OD_BASIS+'/'+t+'/'+x.name,archiv:t!=='Mitarbeiter'}))); } OD_LISTE=L; }
+    if(!cur||cur.id!==ich)return;
+    const o=odOrdnerFinden(cur);
+    if(!o){ OD={ordner:null,dateien:[]}; box.innerHTML='<span style="color:var(--muted)">Kein Ordner „'+esc(odNorm(cur.name)+' '+(cur.vorname||'').trim())+'“ unter 8.000 Personal/Mitarbeiter gefunden.</span> <button class="btn sec" style="margin-left:8px" onclick="odAnlegen()">Ordner anlegen</button>'; return; }
+    const r=await odApi({aktion:'baum',pfad:o.pfad,tiefe:3}); if(!cur||cur.id!==ich)return;
+    OD={ordner:o,dateien:r.dateien||[]}; $('odPfad').textContent=o.pfad.replace('Prozesslandkarte 3.0/','')+(o.archiv?' (Archiv)':'');
+    if(o.web){ $('odWeb').href=o.web; $('odWeb').style.display=''; }
+    renderOd();
+  }catch(e){ box.innerHTML='<span style="color:var(--red)">'+esc(e.message||e)+'</span>'; }
+}
+function odArt(n){ const t=n.toLowerCase();
+  if(/änderungsvertrag|aenderungsvertrag|vertragsänderung/.test(t))return 'Änderungsvertrag';
+  if(/personalfragebogen|fragebogen/.test(t))return 'Personalfragebogen';
+  if(/befreiung/.test(t))return 'Befreiungsantrag Rentenversicherung';
+  if(/akv|tätigkeitsbeschreibung/.test(t))return 'Tätigkeitsbeschreibung AKV';
+  if(/arbeitsvertrag/.test(t))return 'Arbeitsvertrag';
+  if(/kündigung/.test(t))return 'Kündigung';
+  if(/aufhebung/.test(t))return 'Aufhebungsvertrag';
+  return 'Sonstiges'; }
+function renderOd(){
+  const G={}; OD.dateien.forEach(f=>{ const i=f.rel.lastIndexOf('/'); const g=i<0?'':f.rel.slice(0,i); (G[g]=G[g]||[]).push(f); });
+  const gruppen=Object.keys(G).sort((a,b)=>a.localeCompare(b,'de'));
+  if(!gruppen.length){ $('odInhalt').innerHTML='<span style="color:var(--muted)">Der Ordner ist leer.</span>'; return; }
+  const inDok=id=>DOK.some(d=>d.od_id===id);
+  const td='style="padding:5px 8px;border-bottom:1px solid var(--bord2)"';
+  $('odInhalt').innerHTML='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:700px">'+gruppen.map(g=>
+    '<tr><td colspan="3" style="padding:10px 8px 4px;font-weight:700;font-size:12px;color:var(--dim)">'+esc(g||'Hauptordner')+'</td></tr>'+
+    G[g].sort((a,b)=>a.name.localeCompare(b.name,'de')).map(f=>'<tr><td '+td+'><a href="'+esc(f.web||'#')+'" target="_blank">'+esc(f.name)+'</a></td><td style="padding:5px 8px;border-bottom:1px solid var(--bord2);color:var(--muted);white-space:nowrap">'+(f.geaendert?dmy(String(f.geaendert).slice(0,10)):'')+'</td><td '+td+' align="right">'+
+      (inDok(f.id)?'<span style="color:var(--muted);font-size:11.5px">in Dokumenten</span>':'<button class="btn sec" style="padding:3px 8px;font-size:11px" onclick="odUebernehmen(\''+esc(f.id)+'\')">In Dokumente übernehmen</button>')+'</td></tr>').join('')
+  ).join('')+'</table></div><div style="font-size:11.5px;color:var(--muted);margin-top:8px">„In Dokumente übernehmen“ trägt die Datei oben bei den Dokumenten ein. Noch nicht gesendete Dokumente gehen mit der nächsten Lohntabelle an den Steuerberater.</div>';
+}
+async function odUebernehmen(id){ const f=OD.dateien.find(x=>x.id===id); if(!f||!cur)return;
+  const m=f.name.match(/(\d{4}-\d{2}-\d{2})/); const art=odArt(f.name);
+  const row={mitarbeiter_id:cur.id,art,datum:m?m[1]:null,name:f.name,od_id:f.id};
+  const { error }=await sb.from('mitarbeiter_dokumente').insert(row); if(error){ toast('Fehler: '+error.message); return; }
+  toast(art+' übernommen'); await loadDok(); }
+async function odAnlegen(){ if(!cur)return; const n=(odNorm(cur.name)+' '+String(cur.vorname||'').trim()).replace(/[\\/:*?"<>|#%]/g,'_');
+  try{ await odApi({aktion:'anlegen',pfad:OD_BASIS+'/Mitarbeiter/'+n+'/Einstellung'}); toast('Ordner angelegt'); loadOd(true); }catch(e){ toast('Fehler: '+(e.message||e)); } }
 async function load(){
   const { data }=await sb.from('mitarbeiter').select('*').order('pos',{ascending:true}).order('created_at',{ascending:true});
   MA=data||[]; if(!cur && MA.length) cur=MA[0]; if(cur) cur=MA.find(m=>m.id===cur.id)||MA[0]||null;
-  fillSelect(); renderForm(); loadGeg(); loadDok();
+  fillSelect(); renderForm(); loadGeg(); loadDok(); loadOd();
 }
 (async()=>{ const {data:{session}}=await sb.auth.getSession(); if(!session){$('main').innerHTML='<div style="padding:60px;text-align:center;color:var(--muted)">Bitte zuerst im OS einloggen.</div>';return;} load(); })();
 </script>
