@@ -30,7 +30,7 @@
   }
 
   const QUELLEN = [
-    ['alle_mieter', 'Alle Mieter (Namen)'], ['besichtigung', 'Besichtigung am'], ['betriebskosten_zahl', 'Betriebskosten (Betrag)'],
+    ['alle_mieter', 'Mieter laut Vertrag (Mieter 1 und 2, ohne Mitbewohner)'], ['besichtigung', 'Besichtigung am'], ['betriebskosten_zahl', 'Betriebskosten (Betrag)'],
     ['einheit', 'Einheit (z. B. WE 2)'], ['garage_zahl', 'Garage / Stellplatz (Betrag)'], ['gesamtmiete_zahl', 'Gesamtmiete (Betrag)'],
     ['heizkosten_zahl', 'Heizkosten (Betrag)'], ['heute', 'Heutiges Datum'], ['kaltmiete_worte', 'Kaltmiete in Worten'], ['kaltmiete_zahl', 'Kaltmiete (Betrag)'],
     ['kaution_worte', 'Kaution in Worten'], ['kaution_zahl', 'Kaution (Betrag)'], ['lage', 'Lage / Geschoss'], ['mietbeginn', 'Mietbeginn'],
@@ -60,14 +60,16 @@
     const adr = [o.strasse || o.name, [o.plz, o.ort].filter(Boolean).join(' ')].filter(Boolean).join(', ')
     const heute = (x => p2(x.getDate()) + '.' + p2(x.getMonth() + 1) + '.' + x.getFullYear())(new Date())
     const pers = Number(k.personen) || (1 + weitere.length)
+    /* Vertragspartner: Mieter 1 und ggf. Mieter 2 – nicht alle Personen, die in der Wohnung wohnen */
+    const mieter2 = weitere.map(w => w.replace(/\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*$/, '').trim()).find(w => w && w.toLowerCase() !== name1.toLowerCase()) || ''
     const wfl = zahl(c.wfl) || zahl(e.flaeche)
     return {
-      alle_mieter: [name1].concat(weitere).filter(Boolean).join(', '), besichtigung: dmy(d.besichtigung || ''),
+      alle_mieter: [name1, mieter2].filter(Boolean).join(' und '), besichtigung: dmy(d.besichtigung || ''),
       betriebskosten_zahl: betrag(bk), einheit: e.bezeichnung || '', garage_zahl: betrag(garage), gesamtmiete_zahl: betrag(gesamt),
       heizkosten_zahl: betrag(hk), heute, kaltmiete_zahl: betrag(kalt), kaltmiete_worte: worte(kalt), kaution_zahl: betrag(kaution), kaution_worte: worte(kaution),
       lage: c.lage || e.lage || '', mietbeginn: dmy(c.beginn || ''), mieter_anrede_name: [k.anrede && k.anrede !== 'Familie' ? k.anrede : '', name1].filter(Boolean).join(' '),
       mieter_anschrift: k.anschrift || d.adresse || '', mieter_email: k.email || d.email || '', mieter_geburtsdatum: dmy(d.geburtsdatum || ''), mieter_name: name1,
-      mieter_telefon: k.tel || d.telefon || '', mieter2_name: weitere.map(w => w.replace(/\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*$/, '').trim()).find(w => w && w.toLowerCase() !== name1.toLowerCase()) || '', moebel_ebk_zahl: betrag(moebel + ebk),
+      mieter_telefon: k.tel || d.telefon || '', mieter2_name: mieter2, moebel_ebk_zahl: betrag(moebel + ebk),
       nebenkosten_zahl: betrag(bk + hk + strom + wlan), objekt_adresse: adr, objekt_adresse_we: adr + (e.bezeichnung ? ', ' + e.bezeichnung : ''), objekt_kz: o.kz || '',
       personen: String(pers), personen_text: pers + (pers === 1 ? ' Person' : ' Personen'), strom_zahl: betrag(strom),
       vermieter: vermieter || '', vermieter_anschrift: vermieterAnschrift || '',
