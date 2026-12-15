@@ -975,12 +975,13 @@ var BMZ_AUF={};
 function bkaMahnZeilen(y){ if(y.typ!=='Nachzahlung') return ''; let h='';
   for(const {d,p,frist} of bkaMahnListe(y.id)){ const k=esc(d+'|'+p.nr), v=p.versand||'', B=p.bilder||[], bote=/bote|briefkasten/i.test(v);
     /* Nachweis hochgeladen: nur noch „Zugestellt am … per …“ und die Nachweise anzeigen, Felder über „ändern“ wieder einblenden */
-    if(B.length&&!BMZ_AUF[d+'|'+p.nr]){ const am=p.versandAm?dmy(p.versandAm):p.mail?dmy(String(p.mail.am).slice(0,10)):'';
+    if((B.length||p.bestaetigt)&&!BMZ_AUF[d+'|'+p.nr]){ const am=p.versandAm?dmy(p.versandAm):p.mail?dmy(String(p.mail.am).slice(0,10)):'';
       h+='<tr class="bmz"><td></td><td colspan="8" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:8px">'
         +'<span class="sub"><b>'+esc(p.stufe)+'</b> '+esc(p.nr)+' vom '+esc(dmy(d))+' · '+eur(p.betrag)+' · Frist '+esc(dmy(frist))+'</span>'
         +'<span class="pos"><b>Zugestellt'+(am?' am '+esc(am):'')+(v?' per '+esc(v):'')+'</b>'+(p.sendung?' · '+esc(p.sendung):'')+'</span>'
         +'<button class="ghost small" data-mpdf="'+k+'">Mahnung (PDF)</button>'
         +B.map((b,i)=>'<a class="lnk" data-bmzauf="'+k+'|'+i+'" style="cursor:pointer">'+esc(b.n||('Nachweis '+(i+1)))+'</a>').join(' ')
+        +(p.bestaetigt&&!B.length?'<span class="sub">ohne Nachweis bestätigt'+(p.bestaetigt.von?' von '+esc(p.bestaetigt.von):'')+(p.bestaetigt.am?' am '+esc(dmy(p.bestaetigt.am)):'')+'</span>':'')
         +'<button class="ghost small" data-bmzaendern="'+k+'">ändern</button></div></td></tr>';
       continue; }
     h+='<tr class="bmz"><td></td><td colspan="8" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:6px">'
@@ -994,7 +995,8 @@ function bkaMahnZeilen(y){ if(y.typ!=='Nachzahlung') return ''; let h='';
       +'<label class="ghost small" style="cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:4px 10px">Bild hochladen<input type="file" accept="image/*,application/pdf" multiple style="display:none" data-bmzbild="'+k+'"></label>'
       +(y.zv?'<button class="ghost small" data-zvopen="1">Ratenzahlung öffnen</button>':'<button class="small" data-bkarz="'+esc(y.pid+'|'+y.id)+'" title="Ratenzahlungsvereinbarung für diese Nachzahlung erstellen, alle Daten werden übernommen">Ratenzahlung</button>')
       +B.map((b,i)=>'<span class="sub"><a class="lnk" data-bmzauf="'+k+'|'+i+'" style="cursor:pointer">'+esc(b.n||('Bild '+(i+1)))+'</a> <a class="lnk" data-bmzweg="'+k+'|'+i+'" style="cursor:pointer;color:var(--muted)">entfernen</a></span>').join('')
-      +(B.length?'<button class="ghost small" data-bmzaendern="'+k+'">fertig</button>':'')
+      +(p.bestaetigt?'<button class="ghost small" data-bmzbest="'+k+'|0">Bestätigung zurücknehmen</button>':B.length?'':'<button class="ghost small" data-bmzbest="'+k+'|1" title="Zum Beispiel per Post oder persönlich übergeben, ohne Nachweis zum Hochladen">Zustellung bestätigen</button>')
+      +(B.length||p.bestaetigt?'<button class="ghost small" data-bmzaendern="'+k+'">fertig</button>':'')
       +'</div></td></tr>'; }
   return h; }
 async function mahnPostenPatch(datum,nr,patch,hist){ const lauf=MAHN[datum], p=lauf&&(lauf.posten||{})[nr]; if(!p) return false;
@@ -1032,6 +1034,9 @@ document.addEventListener('click',e=>{ const t=e.target.closest('button'); if(!t
   if(d.bkaopen){ bkaOpen=true; if(!BKA.abr) bkaLaden(); render(); return; }
   if(d.bkaclose){ if(/[?&]nur=1/.test(location.search)&&window.parent!==window){ window.parent.postMessage({bkaClose:1},'*'); return; } bkaOpen=false; render(); return; }
   if(d.bkamahn){ bkaMahnen(d.bkamahn); return; }
+  if(d.bmzbest){ const [datum,nr,an]=d.bmzbest.split('|'), p=((MAHN[datum]||{}).posten||{})[nr]; if(!p) return;
+    if(an==='1'&&!p.versand){ toast('Bitte zuerst eintragen, wie übergeben wurde.'); return; } if(an==='1'&&!p.versandAm&&!p.mail){ toast('Bitte zuerst das Datum der Übergabe eintragen.'); return; }
+    mahnPostenPatch(datum,nr,{bestaetigt:an==='1'?{von:ICH||'',am:today}:null},'Mahnung '+nr+': Zustellung '+(an==='1'?'ohne Nachweis bestätigt':'Bestätigung zurückgenommen')).then(ok=>{ if(ok){ BMZ_AUF[datum+'|'+nr]=false; toast(an==='1'?'Zustellung bestätigt.':'Bestätigung zurückgenommen.'); render(); } }); return; }
   if(d.bmzaendern){ BMZ_AUF[d.bmzaendern]=!BMZ_AUF[d.bmzaendern]; render(); return; }
   if(d.bkaallemahnen){ bkaAlleMahnen(); return; }
   if(d.bkamahnb){ const i=d.bkamahnb.indexOf('|'); bkaMahnenBka(d.bkamahnb.slice(0,i),d.bkamahnb.slice(i+1)); return; }

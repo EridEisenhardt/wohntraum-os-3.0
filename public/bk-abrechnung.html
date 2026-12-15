@@ -387,11 +387,17 @@ function zustDoc(x){ const m=x.m, e=D.ein.find(z=>z.id===m.einheit_id)||{}, o=D.
 /* Nachweis hochgeladen: nur noch „Zugestellt am … per …“ und die Nachweise, Felder über „ändern“ wieder einblenden */
 var ZUST_AUF={};
 function zustAendern(id){ ZUST_AUF[id]=!ZUST_AUF[id]; render(); }
+/* Zustellung ohne Nachweis (z. B. per Post oder persönlich) von Hand bestätigen */
+async function zustBestaetigen(id,an){ const m=D.mvs.find(x=>x.id===id); if(!m) return; const z=Object.assign({},m.zustellung||{});
+  if(an){ if(!z.art){ toast('Bitte zuerst eintragen, wie übergeben wurde.'); return; } if(!zustNicht(z)&&!z.datum){ toast('Bitte zuerst das Datum der Übergabe eintragen.'); return; } if(zustNicht(z)&&!z.notiz){ toast('Bitte zuerst den Grund eintragen.'); return; }
+    z.bestaetigt={von:ICH||'',am:new Date().toISOString().slice(0,10)}; } else delete z.bestaetigt;
+  if(await zustSpeichern(m,z)){ ZUST_AUF[id]=false; toast(an?'Zustellung bestätigt.':'Bestätigung zurückgenommen.'); render(); } }
 function zustHtml(m){ const z=m.zustellung||{}, B=z.bilder||[];
-  if(B.length&&!ZUST_AUF[m.id]) return '<tr><td></td><td colspan="9" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:8px">'
+  if((B.length||z.bestaetigt)&&!ZUST_AUF[m.id]) return '<tr><td></td><td colspan="9" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:8px">'
     +'<span style="font-weight:600;color:var('+(zustNicht(z)?'--neg':'--pos')+')">'+(zustNicht(z)?'Nicht verschickt':'Zugestellt'+(z.datum?' am '+esc(dmy(z.datum)):'')+(z.art?' '+esc(z.art):''))+'</span>'
     +(z.notiz?'<span class="sub">'+esc(z.notiz)+'</span>':'')
     +B.map((b,i)=>'<a class="lnk" onclick="sbOeffnen(\''+esc(b.sb)+'\')">'+esc(b.n||('Nachweis '+(i+1)))+'</a>').join('')
+    +(z.bestaetigt&&!B.length?'<span class="sub">ohne Nachweis bestätigt'+(z.bestaetigt.von?' von '+esc(z.bestaetigt.von):'')+(z.bestaetigt.am?' am '+esc(dmy(z.bestaetigt.am)):'')+'</span>':'')
     +'<button class="small" onclick="zustAendern(\''+m.id+'\')">ändern</button></div></td></tr>';
   return '<tr><td></td><td colspan="9" style="padding-top:0;border-top:0"><div class="acts" style="margin:0;flex-wrap:wrap;align-items:center;gap:6px"><span class="sub">Übergabe:</span>'
     +'<input class="inp'+(!z.art&&m.schreiben!==false?' fehlt':'')+'" list="dl-zust" data-wahl="1" style="width:220px'+(z.art?';font-weight:600;color:var('+(zustNicht(z)?'--neg':'--pos')+')':'')+'" value="'+esc(z.art||'')+'" placeholder="Wie übergeben?" onchange="zustSetzen(\''+m.id+'\',\'art\',this.value)">'
@@ -400,7 +406,8 @@ function zustHtml(m){ const z=m.zustellung||{}, B=z.bilder||[];
     +(/mail/i.test(z.art||'')?'<button class="small" onclick="zustMail(\''+m.id+'\')">Mail senden</button>':'')
     +(/brief ?kasten|bote/i.test(z.art||'')?'<button class="small" title="Formular für den Boten: Name, Datum, Uhrzeit, Unterschrift. Unterschrieben danach über „Bild hochladen“ ablegen." onclick="zustNachweis(\''+m.id+'\',this)">Zustellnachweis drucken</button>':'')
     +'<label class="small" style="cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:4px 10px;background:var(--card)">Bild hochladen<input type="file" accept="image/*,application/pdf" multiple style="display:none" onchange="zustBild(\''+m.id+'\',this)"></label>'
-    +(B.length?'<button class="small" onclick="zustAendern(\''+m.id+'\')">fertig</button>':'')
+    +(z.bestaetigt?'<button class="small" onclick="zustBestaetigen(\''+m.id+'\',false)">Bestätigung zurücknehmen</button>':B.length?'':'<button class="small" title="Zum Beispiel per Post oder persönlich übergeben, ohne Nachweis zum Hochladen" onclick="zustBestaetigen(\''+m.id+'\',true)">Zustellung bestätigen</button>')
+    +(B.length||z.bestaetigt?'<button class="small" onclick="zustAendern(\''+m.id+'\')">fertig</button>':'')
     +(B.length?'<div style="flex-basis:100%;width:100%;display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:4px">'+B.map((b,i)=>'<span class="sub"><a class="lnk" onclick="sbOeffnen(\''+esc(b.sb)+'\')">'+esc(b.n||('Bild '+(i+1)))+'</a> <a class="lnk" style="color:var(--muted)" onclick="zustBildWeg(\''+m.id+'\','+i+',this)">entfernen</a></span>').join('')+'</div>':'')
     +'</div></td></tr>'; }
 async function zustSpeichern(m,z){ const {error}=await sb.from('bk_mietverhaeltnisse').update({zustellung:z}).eq('id',m.id); if(error){ toast('Nicht gespeichert: '+error.message); return false; } m.zustellung=z; return true; }
