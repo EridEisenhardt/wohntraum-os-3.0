@@ -219,6 +219,26 @@ export async function POST(req) {
       return antwort({ ok: true, pfad: p })
     }
 
+    if (a === 'verschieben') {
+      // Ordner oder Datei in einen anderen Ordner verschieben und/oder umbenennen (z. B. Mieterordner ins Archiv). Es wird nichts gelöscht.
+      const d = await drive(); const von = pruefe(b.pfad); const ziel = pruefe(b.ziel || von.split('/').slice(0, -1).join('/'))
+      const name = String(b.name || von.split('/').pop()).replace(/[\\/:*?"<>|#%]/g, '_').trim()
+      if (!name) return antwort({ error: 'Name fehlt.' }, 400)
+      const quelle = await graph('/drives/' + d + '/root:/' + enc(von), { erlaube404: true })
+      if (!quelle) return antwort({ error: 'Nicht gefunden: ' + von }, 404)
+      let akt = ''
+      for (const t of ziel.split('/')) {
+        const naechst = akt ? akt + '/' + t : t
+        const da = await graph('/drives/' + d + '/root:/' + enc(naechst), { erlaube404: true })
+        if (!da) await graph(akt ? '/drives/' + d + '/root:/' + enc(akt) + ':/children' : '/drives/' + d + '/root/children', { method: 'POST', json: { name: t, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' } })
+        akt = naechst
+      }
+      const zi = await graph('/drives/' + d + '/root:/' + enc(ziel) + '?$select=id')
+      if (ziel + '/' + name !== von && await graph('/drives/' + d + '/root:/' + enc(ziel + '/' + name), { erlaube404: true })) return antwort({ error: 'Am Ziel gibt es schon „' + name + '“.' }, 409)
+      await graph('/drives/' + d + '/items/' + quelle.id, { method: 'PATCH', json: { parentReference: { id: zi.id }, name } })
+      return antwort({ ok: true, pfad: ziel + '/' + name })
+    }
+
     if (a === 'hochladen') {
       // kleine Dateien (bis ca. 3 MB) direkt über den Server
       const d = await drive(); const p = pruefe(b.pfad); const name = String(b.name || '').replace(/[\\/:*?"<>|#%]/g, '_')

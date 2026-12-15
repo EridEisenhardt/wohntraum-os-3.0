@@ -43,6 +43,8 @@ details.ein>summary{cursor:pointer;list-style:none;padding:11px 15px;font-size:1
 details.ein>summary::before{content:'+';display:inline-block;width:14px;color:var(--muted)}details.ein[open]>summary::before{content:'−'}
 .ov{display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:50;align-items:center;justify-content:center;padding:20px}.ov .box{background:#fff;border-radius:12px;width:100%;max-width:1100px;max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)}
 .ov .kopf{display:flex;justify-content:space-between;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line)}.ov .fuss{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
+.mk{font-size:10.5px;font-weight:600;color:#8a5a00}.auto{background:#fff6e5;border:1px solid #f1d39a;border-radius:8px;padding:8px 12px;font-size:12.5px;margin-bottom:8px;line-height:1.6}
+.fld{display:block;font-size:11px;color:var(--muted);font-weight:600;margin-top:8px}.fld input,.fld textarea{display:block;width:100%;margin-top:3px;font:inherit;font-size:13px;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-weight:400}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--surf2);border:1px solid var(--line);border-radius:var(--r);padding:10px 20px;font-size:13px;opacity:0;transition:.3s;pointer-events:none;z-index:60}.toast.show{opacity:1}
 </style></head><body>
 <div class="hdr"><div class="logo">MACHER OS</div><div><div class="hdr-title">Personal · Stundenzettel</div><div class="hdr-sub">Crewmeister-Stundenzettel je Monat · Soll · Ist · über EE ausgezahlt · Endstand · Lohntabelle für den Steuerberater</div></div></div>
@@ -65,9 +67,11 @@ details.ein>summary::before{content:'+';display:inline-block;width:14px;color:va
   </div>
 
   <div class="card">
-    <div class="card-hd" id="ltTitel">Lohntabelle<span class="rechts"><button class="btn sec" id="btnZu" onclick="abschluss()">Monat abschließen</button><button class="btn" onclick="exportExcel()">Excel für den Steuerberater herunterladen</button></span></div>
+    <div class="card-hd" id="ltTitel">Lohntabelle<span class="rechts"><button class="btn sec" id="btnZu" onclick="abschluss()">Monat abschließen</button><button class="btn sec" onclick="exportExcel()">Excel herunterladen</button><button class="btn" onclick="mailOeffnen()">Per Mail an den Steuerberater</button></span></div>
     <div class="tablewrap pad" id="ltTab"></div>
     <div class="pad" style="padding-top:0">
+      <div id="mailStatus" class="mut" style="margin-bottom:6px"></div>
+      <div id="autoInfos"></div>
       <div class="mut" style="font-weight:600;margin-bottom:4px">Infos an den Steuerberater (z. B. An- und Abmeldungen, neue Bankverbindung)</div>
       <textarea id="infos" onchange="infosSpeichern(this.value)" placeholder="Keine Infos für diesen Monat"></textarea>
       <div class="hinweis">Blau und kursiv = Vorschlag des OS (aus Stundenzettel, Vormonat oder Personalakte), noch nicht gespeichert. Beim Herunterladen der Excel-Datei werden alle Werte des Monats gespeichert. Zusatzstd. der Minijob-Zeile EE kommen aus „über EE ausgezahlt“, Urlaubstage aus dem Stundenzettel.</div>
@@ -86,6 +90,17 @@ details.ein>summary::before{content:'+';display:inline-block;width:14px;color:va
   <div class="kopf"><b id="ovTitel">Stundenzettel übernehmen</b><span style="cursor:pointer;color:var(--muted)" onclick="ovZu()">Schließen</span></div>
   <div class="pad" id="ovBody"></div>
   <div class="fuss"><button class="btn sec" onclick="ovZu()">Abbrechen</button><button class="btn" id="ovOk" onclick="uebernehmen()">Übernehmen</button></div>
+</div></div>
+<div class="ov" id="ovMail"><div class="box" style="max-width:760px">
+  <div class="kopf"><b id="mailTitel">Lohntabelle per Mail an den Steuerberater</b><span style="cursor:pointer;color:var(--muted)" onclick="mailZu()">Schließen</span></div>
+  <div class="pad">
+    <label class="fld">An<input id="ml-an"></label>
+    <label class="fld">Betreff<input id="ml-betreff"></label>
+    <label class="fld">Text<textarea id="ml-text" rows="12"></textarea></label>
+    <div class="fld">Anhänge</div><div id="ml-anh" style="font-size:12.5px;line-height:1.9"></div>
+    <div class="hinweis">Absender ist das Postfach der Hausverwaltung. Angehakte Dokumente aus der Personalakte werden danach als „an Steuerberater gesendet“ markiert und beim nächsten Monat nicht erneut angehängt.</div>
+  </div>
+  <div class="fuss"><button class="btn sec" onclick="mailStandard()">Empfänger und Text als Standard speichern</button><button class="btn sec" onclick="mailZu()">Abbrechen</button><button class="btn" id="ml-send" onclick="mailSenden()">Jetzt senden</button></div>
 </div></div>
 <datalist id="dlJN"><option value="Ja"><option value="Nein"></datalist>
 <datalist id="dlMa"></datalist>
@@ -109,11 +124,11 @@ function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');set
 const EE_FIRMA='Eric Eisenhardt';
 const FIRMEN=['Eric Eisenhardt','Wohntraum Kibo GmbH','Wohn(T)raum Rheinhessen GmbH'];
 const FIRMA_TXT={'Eric Eisenhardt':'Minijob Eric Eisenhardt','Wohntraum Kibo GmbH':'Wohntraum KiBo GmbH','Wohn(T)raum Rheinhessen GmbH':'Wohntraum Rheinhessen GmbH'};
-let MA=[],ST=[],SS={},LT=[],DOCS={},PERS=[],JAHR=0,MONAT=0;
+let MA=[],ST=[],SS={},LT=[],DOCS={},PERS=[],JAHR=0,MONAT=0,MA_ALL=[],PERS_ALL=[],DOKS=[];
 
 function nm(m){return((m.vorname||'')+' '+(m.name||'')).trim();}
-function personen(){
-  const G={};MA.forEach(m=>{const k=nrm(nm(m));(G[k]=G[k]||[]).push(m);});
+function personen(liste){
+  const G={};(liste||MA).forEach(m=>{const k=nrm(nm(m));(G[k]=G[k]||[]).push(m);});
   return Object.values(G).map(rows=>{
     const main=rows.find(r=>r.unternehmen!==EE_FIRMA)||rows[0];
     const s=SS[main.id]||{};
@@ -143,17 +158,18 @@ function konto(pid){
 function initJahr(){const y=new Date().getFullYear();let o='';for(let j=y-1;j<=y+1;j++)o+=`<option ${j===y?'selected':''}>${j}</option>`;$('jahr').innerHTML=o;JAHR=y;}
 async function load(){
   JAHR=+$('jahr').value;
-  const [a,b,c,d,e]=await Promise.all([
-    sb.from('mitarbeiter').select('id,vorname,name,unternehmen,beschaeftigung,berufsbezeichnung,stundenlohn,monatslohn,aktiv,pos').eq('aktiv',true).order('pos'),
+  const [a,b,c,d,e,f]=await Promise.all([
+    sb.from('mitarbeiter').select('id,vorname,name,unternehmen,beschaeftigung,berufsbezeichnung,stundenlohn,monatslohn,aktiv,pos,eintrittsdatum,austrittsdatum').order('pos'),
     sb.from('personal_stunden').select('*'),
     sb.from('personal_stunden_stamm').select('*'),
     sb.from('personal_lohntabelle').select('*'),
-    sb.from('os_docs').select('app,pfad,data').eq('app','personal')]);
-  MA=a.data||[];ST=b.data||[];SS={};(c.data||[]).forEach(x=>SS[x.mitarbeiter_id]=x);LT=d.data||[];
+    sb.from('os_docs').select('app,pfad,data').eq('app','personal'),
+    sb.from('mitarbeiter_dokumente').select('*').order('created_at')]);
+  MA_ALL=a.data||[];DOKS=(f&&f.data)||[];MA=MA_ALL.filter(m=>m.aktiv!==false||m.austrittsdatum);ST=b.data||[];SS={};(c.data||[]).forEach(x=>SS[x.mitarbeiter_id]=x);LT=d.data||[];
   DOCS={};(e.data||[]).forEach(x=>DOCS[x.pfad]=x.data||{});
   ST.forEach(x=>{x.jahr=+x.jahr;x.monat=+x.monat;});LT.forEach(x=>{x.jahr=+x.jahr;x.monat=+x.monat;});
-  PERS=personen();
-  $('dlMa').innerHTML=PERS.map(p=>`<option value="${esc(p.name)}">`).join('');
+  PERS_ALL=personen(MA);PERS=PERS_ALL;
+  $('dlMa').innerHTML=PERS_ALL.map(p=>`<option value="${esc(p.name)}">`).join('');
   if(!MONAT){const mit=ST.filter(x=>x.jahr===JAHR).map(x=>x.monat);const jetzt=new Date();MONAT=mit.length?Math.max(...mit):(jetzt.getFullYear()===JAHR?Math.max(1,jetzt.getMonth()):12);}
   render();
 }
@@ -162,8 +178,45 @@ function setMonat(m){MONAT=m;render();}
 const zuDoc=()=>DOCS['stundenzettel/abschluss']||{};
 const istZu=()=>!!zuDoc()[ym(JAHR,MONAT)];
 
+
+/* ---------- Eintritt, Austritt, Vertragsänderung (aus der Personalakte) ---------- */
+const mAnf=(y,m)=>ym(y,m)+'-01';
+const mEnd=(y,m)=>ym(y,m)+'-'+String(new Date(y,m,0).getDate()).padStart(2,'0');
+const dmy=d=>d?String(d).slice(8,10)+'.'+String(d).slice(5,7)+'.'+String(d).slice(0,4):'';
+const kOf=d=>mkey(+String(d).slice(0,4),+String(d).slice(5,7));
+function imMonat(m,y,mo){
+  if(m.eintrittsdatum&&m.eintrittsdatum>mEnd(y,mo))return false;
+  if(m.austrittsdatum&&m.austrittsdatum<mAnf(y,mo))return false;
+  if(m.aktiv===false&&!m.austrittsdatum)return false;
+  return true;}
+const istAend=d=>/änderung/i.test(d.art||'')&&d.gueltig_ab&&(d.monatslohn!=null||d.stundenlohn!=null);
+function aendFuer(id,y,m){const e=mEnd(y,m);let best=null;DOKS.forEach(d=>{if(d.mitarbeiter_id!==id||!istAend(d)||d.gueltig_ab>e)return;if(!best||d.gueltig_ab>best.gueltig_ab)best=d;});return best;}
+const imM=(d,y,m)=>d&&d>=mAnf(y,m)&&d<=mEnd(y,m);
+function marker(ma){const o=[];
+  if(imM(ma.eintrittsdatum,JAHR,MONAT))o.push('Neu ab '+dmy(ma.eintrittsdatum));
+  if(imM(ma.austrittsdatum,JAHR,MONAT))o.push('Austritt zum '+dmy(ma.austrittsdatum));
+  DOKS.filter(d=>d.mitarbeiter_id===ma.id&&istAend(d)&&imM(d.gueltig_ab,JAHR,MONAT)).forEach(d=>o.push('Änderung ab '+dmy(d.gueltig_ab)));
+  return o;}
+function lohnTxt(ml,sl){return [ml!=null?'Grundgehalt '+eur(ml):'',sl!=null?'Stundenlohn '+eur(sl):''].filter(Boolean).join(', ');}
+function autoAlle(){const L=[];
+  MA.forEach(ma=>{const f=FIRMA_TXT[ma.unternehmen]||ma.unternehmen||'';
+    if(imM(ma.eintrittsdatum,JAHR,MONAT)){const l=lohnTxt(ma.monatslohn,ma.stundenlohn);
+      L.push({k:'an:'+ma.id,t:'Anmeldung: '+nm(ma)+', '+f+(ma.beschaeftigung?', '+ma.beschaeftigung:'')+' ab '+dmy(ma.eintrittsdatum)+(l?' ('+l+')':'')+(DOKS.some(d=>d.mitarbeiter_id===ma.id&&!d.gesendet_am&&(d.pfad||d.od_id))?'. Unterlagen im Anhang.':'')});}
+    if(imM(ma.austrittsdatum,JAHR,MONAT))L.push({k:'ab:'+ma.id,t:'Abmeldung: '+nm(ma)+', '+f+' zum '+dmy(ma.austrittsdatum)});
+    DOKS.filter(d=>d.mitarbeiter_id===ma.id&&istAend(d)&&imM(d.gueltig_ab,JAHR,MONAT)).forEach(d=>
+      L.push({k:'ae:'+d.id,t:'Vertragsänderung: '+nm(ma)+', '+f+' ab '+dmy(d.gueltig_ab)+': '+lohnTxt(d.monatslohn,d.stundenlohn)+((d.pfad||d.od_id)?'. Änderungsvertrag im Anhang.':'')}));});
+  return L;}
+const infDoc=()=>DOCS['lohntabelle/'+ym(JAHR,MONAT)]||{};
+function autoOffen(){const u=infDoc().autoUebernommen||[];return autoAlle().filter(x=>!u.includes(x.k));}
+function infoZeilen(){return autoOffen().map(x=>x.t).concat(String(infDoc().infos||'').split('\n').map(x=>x.trim()).filter(Boolean));}
+async function autoUebernehmen(){const off=autoOffen();if(!off.length)return;const d=infDoc();
+  const t=[String(d.infos||'').trim(),off.map(x=>x.t).join('\n')].filter(Boolean).join('\n');
+  await infosSpeichern(t,{autoUebernommen:(d.autoUebernommen||[]).concat(off.map(x=>x.k))});renderLT();}
+function renderAuto(){const off=autoOffen(),zu=istZu();
+  $('autoInfos').innerHTML=off.length?'<div class="auto"><div class="mut" style="font-weight:600;margin-bottom:4px">Automatisch aus der Personalakte (geht mit in die Excel und die Mail)</div>'+off.map(x=>'<div>'+esc(x.t)+'</div>').join('')+(zu?'':'<button class="btn sec" style="margin-top:6px" onclick="autoUebernehmen()">In den Text übernehmen und bearbeiten</button>')+'</div>':'';}
+
 /* ---------- Anzeige ---------- */
-function render(){renderTabs();renderStunden();renderEin();renderLT();}
+function render(){MA=MA_ALL.filter(m=>imMonat(m,JAHR,MONAT));PERS=personen();renderTabs();renderStunden();renderEin();renderLT();}
 function renderTabs(){const zu=zuDoc();
   $('mtabs').innerHTML=MON.map((x,i)=>{const m=i+1;const hat=ST.some(s=>s.jahr===JAHR&&s.monat===m)||LT.some(s=>s.jahr===JAHR&&s.monat===m);
     return `<button class="tab ${m===MONAT?'active':''} ${hat?'hat':''} ${zu[ym(JAHR,m)]?'zu':''}" title="${zu[ym(JAHR,m)]?'abgeschlossen':''}" onclick="setMonat(${m})">${MONK[i]}</button>`;}).join('');}
@@ -226,6 +279,7 @@ function ltWerte(ma,y,m){
     sachbezug:hatPv?pv.sachbezug:null,
     zusatz_std:ee?eeStunden(ma,y,m):(hatPv?pv.zusatz_std:null)};
   const p=PERS.find(p=>p.main.id===ma.id); if(p){const r=stOf(ma.id,y,m); d.urlaub_tage=r&&r.urlaub_tage!=null?r.urlaub_tage:null;}
+  const c=aendFuer(ma.id,y,m); if(c&&kOf(c.gueltig_ab)>(hatPv?mkey(pv.jahr,pv.monat):-1)){ if(c.monatslohn!=null)d.grundgehalt=c.monatslohn; if(c.stundenlohn!=null)d.stundenlohn=c.stundenlohn; }
   LTF.forEach(f=>{v[f]=d[f]==null?null:d[f]; if(v[f]!=null)vor[f]=true;});
   return {v,vor,rec:null};
 }
@@ -238,7 +292,8 @@ function renderLT(){
   let sum=0;
   ltZeilen().forEach(ma=>{const {v,vor}=ltWerte(ma,JAHR,MONAT);const on=f=>`saveLT('${ma.id}','${f}',this.value)`;const c=f=>vor[f]?'vor':'';
     const g=gesamt(v);sum+=g;
-    h+=`<tr><td class="l"><b>${esc(nm(ma))}</b></td><td class="l">${esc(ma.berufsbezeichnung||'')}</td><td class="l">${esc(FIRMA_TXT[ma.unternehmen]||ma.unternehmen||'')}</td>
+    const mk=marker(ma);
+    h+=`<tr><td class="l"><b>${esc(nm(ma))}</b>${mk.map(x=>`<div class="mk">${esc(x)}</div>`).join('')}</td><td class="l">${esc(ma.berufsbezeichnung||'')}</td><td class="l">${esc(FIRMA_TXT[ma.unternehmen]||ma.unternehmen||'')}</td>
       <td>${inp(v.grundgehalt,on('grundgehalt'),c('grundgehalt'),zu)}</td><td>${inp(v.zusatz_std,on('zusatz_std'),c('zusatz_std')+' s',zu)}</td><td>${inp(v.stundenlohn,on('stundenlohn'),c('stundenlohn')+' s',zu)}</td>
       <td class="calc">${eur(aushilfe(v))}</td><td class="calc">${eur(g)}</td>
       <td>${inp(v.sachbezug,on('sachbezug'),c('sachbezug')+' s',zu)}</td><td>${inp(v.urlaub_tage,on('urlaub_tage'),c('urlaub_tage')+' s',zu)}</td>
@@ -246,7 +301,8 @@ function renderLT(){
       <td><input class="c d" type="date" value="${esc(v.au_von||'')}" ${zu?'disabled':''} onchange="${on('au_von')}"></td><td><input class="c d" type="date" value="${esc(v.au_bis||'')}" ${zu?'disabled':''} onchange="${on('au_bis')}"></td></tr>`;});
   h+=`<tr class="sum"><td class="l" colspan="7">Summe</td><td>${eur(sum)}</td><td colspan="6"></td></tr>`;
   $('ltTab').innerHTML=h+'</tbody></table>';
-  const inf=DOCS['lohntabelle/'+ym(JAHR,MONAT)]; $('infos').value=inf&&inf.infos||''; $('infos').disabled=zu;
+  const inf=DOCS['lohntabelle/'+ym(JAHR,MONAT)]; $('infos').value=inf&&inf.infos||''; $('infos').disabled=zu; renderAuto();
+  const g=infDoc().gesendet; $('mailStatus').textContent=g?'Per Mail gesendet am '+dmy(String(g.am).slice(0,10))+' an '+g.an:'';
 }
 
 /* ---------- Speichern ---------- */
@@ -274,7 +330,7 @@ async function ltSchreiben(id,obj){
 async function saveLT(id,f,val){let v;
   if(['au_abfrage','au_lag_vor'].includes(f))v=(val||'').trim()||null;else if(['au_von','au_bis'].includes(f))v=val||null;else v=numDE(val);
   if(await ltSchreiben(id,{[f]:v})){renderLT();toast('Gespeichert');}}
-async function infosSpeichern(t){const pfad='lohntabelle/'+ym(JAHR,MONAT);const data=Object.assign({},DOCS[pfad]||{},{infos:t});
+async function infosSpeichern(t,extra){const pfad='lohntabelle/'+ym(JAHR,MONAT);const data=Object.assign({},DOCS[pfad]||{},t==null?{}:{infos:t},extra||{});
   const{error}=await sb.from('os_docs').upsert({app:'personal',pfad,data,updated_at:new Date().toISOString()},{onConflict:'app,pfad'});if(error){toast('Fehler: '+error.message);return;}DOCS[pfad]=data;toast('Gespeichert');}
 async function abschluss(){const d=Object.assign({},zuDoc());const k=ym(JAHR,MONAT);
   if(d[k])delete d[k];else d[k]=new Date().toISOString().slice(0,10);
@@ -283,7 +339,14 @@ async function abschluss(){const d=Object.assign({},zuDoc());const k=ym(JAHR,MON
 
 /* ---------- Excel für den Steuerberater ---------- */
 async function exportExcel(){
-  if(!window.ExcelJS){toast('Excel-Bibliothek konnte nicht geladen werden');return;}
+  const x=await excelBauen(); if(!x)return;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x.buf],{type:XLSX_TYP}));
+  a.download=x.name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);
+  renderLT();toast('Lohntabelle erstellt');
+}
+const XLSX_TYP='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+async function excelBauen(){
+  if(!window.ExcelJS){toast('Excel-Bibliothek konnte nicht geladen werden');return null;}
   const Z=ltZeilen().map(ma=>({ma,...ltWerte(ma,JAHR,MONAT)}));
   if(!istZu()) for(const z of Z) if(!z.rec) await ltSchreiben(z.ma.id,{});   // Werte des Monats festhalten
   const wb=new ExcelJS.Workbook(); const ws=wb.addWorksheet('Tabelle1');
@@ -305,15 +368,53 @@ async function exportExcel(){
   ws.getRow(4).font=F(20);ws.getRow(4).height=28;
   for(let i=0;i<rows.length;i++){const row=ws.getRow(5+i);row.font=F(14);ws.getCell('A'+(5+i)).font=F(14,true);
     ['D','F','G','H'].forEach(c=>ws.getCell(c+(5+i)).numFmt=EUR);['L','M'].forEach(c=>ws.getCell(c+(5+i)).numFmt='dd.mm.yyyy');}
-  const inf=(DOCS['lohntabelle/'+ym(JAHR,MONAT)]||{}).infos||'';
   let r=5+rows.length+1; ws.getCell('A'+r).value='Infos ';ws.getCell('A'+r).font=F(22);
-  inf.split('\n').map(x=>x.trim()).filter(Boolean).forEach(t=>{r++;ws.getCell('A'+r).value=t;ws.getCell('A'+r).font=F(14);});
+  infoZeilen().forEach(t=>{r++;ws.getCell('A'+r).value=t;ws.getCell('A'+r).font=F(14);});
   [20.8,33.5,33,18.8,15.5,25.2,12.5,32.2,18.2,19.5,15,15,15].forEach((w,i)=>ws.getColumn(i+1).width=w);
   const buf=await wb.xlsx.writeBuffer();
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-  a.download=`WT_${ym(JAHR,MONAT)}_Lohntabelle.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);
-  renderLT();toast('Lohntabelle erstellt');
+  return {buf,name:`WT_${ym(JAHR,MONAT)}_Lohntabelle.xlsx`};
 }
+
+
+/* ---------- Mail an den Steuerberater ---------- */
+async function token(){const {data}=await sb.auth.getSession();return data&&data.session?data.session.access_token:'';}
+async function api(pfad,body){let r;try{r=await fetch(pfad,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+await token()},body:JSON.stringify(body)});}catch(e){throw new Error('Dienst nicht erreichbar.');}
+  let j=null;try{j=await r.json();}catch(e){}if(!j)throw new Error('Dienst nicht erreichbar ('+r.status+').');if(j.error)throw new Error(j.error);return j;}
+const MAIL_STD={an:'Dmitrij Drobyazko <dmitrij@everest.tax>',betreff:'Lohntabelle {monat}',
+  text:'Hallo Herr Drobyazko,\n\nanbei erhalten Sie die Lohntabelle für {monat}.\n\n{infos}\n\nMit freundlichen Grüßen\n\nWohn(T)raum Rheinhessen GmbH\nbewusst sozial engagiert\nFrau Romanelli\nAssistentin der Geschäftsleitung\nE-Mail: hallo@andersmacher.info\nTelefon: 0151-59164111\nDalheimer Str. 70, 55278 Dexheim\nHRB 45997, Amtsgericht Mainz\nGeschäftsführer: Eric Eisenhardt'};
+let MAIL=null;
+const mailCfg=()=>Object.assign({},MAIL_STD,DOCS['stamm/lohnmail']||{});
+function mailFuellen(s){const z=infoZeilen();
+  return String(s||'').replace(/\{monat\}/g,MON[MONAT-1]+' '+JAHR)
+    .replace(/\{infos\}/g,z.length?'Bitte beachten Sie für diesen Monat:\n'+z.map(x=>'- '+x).join('\n'):'Für diesen Monat gibt es keine Besonderheiten.');}
+function mailOeffnen(){const C=mailCfg();const ids=new Set(MA.map(m=>m.id));
+  const docs=DOKS.filter(d=>ids.has(d.mitarbeiter_id)&&!d.gesendet_am&&(d.pfad||d.od_id));
+  MAIL={docs:docs.map(d=>({d,an:true}))};
+  $('mailTitel').textContent='Lohntabelle '+MON[MONAT-1]+' '+JAHR+' per Mail an den Steuerberater';
+  $('ml-an').value=C.an;$('ml-betreff').value=mailFuellen(C.betreff);$('ml-text').value=mailFuellen(C.text);
+  const maN=id=>{const m=MA_ALL.find(x=>x.id===id);return m?nm(m):'';};
+  $('ml-anh').innerHTML='<label><input type="checkbox" checked disabled> WT_'+ym(JAHR,MONAT)+'_Lohntabelle.xlsx</label>'
+    +MAIL.docs.map((x,i)=>'<br><label><input type="checkbox" checked onchange="MAIL.docs['+i+'].an=this.checked"> '+esc(x.d.name||x.d.art)+' <span class="mut">('+esc(maN(x.d.mitarbeiter_id))+', '+esc(x.d.art)+(x.d.od_id&&!x.d.pfad?', OneDrive':'')+')</span></label>').join('')
+    +(MAIL.docs.length?'':'<div class="mut">Keine offenen Dokumente in der Personalakte für diesen Monat.</div>');
+  $('ml-send').disabled=false;$('ml-send').textContent='Jetzt senden';$('ovMail').style.display='flex';}
+function mailZu(){$('ovMail').style.display='none';}
+async function mailStandard(){const C=mailCfg();const data={an:$('ml-an').value.trim(),betreff:C.betreff,text:C.text};
+  const tx=prompt('Standardtext bearbeiten. Platzhalter: {monat} und {infos}.',C.text.replace(/\n/g,'\\n'));if(tx==null)return;data.text=tx.replace(/\\n/g,'\n');
+  const{error}=await sb.from('os_docs').upsert({app:'personal',pfad:'stamm/lohnmail',data,updated_at:new Date().toISOString()},{onConflict:'app,pfad'});if(error){toast('Fehler: '+error.message);return;}
+  DOCS['stamm/lohnmail']=data;$('ml-text').value=mailFuellen(data.text);toast('Als Standard gespeichert');}
+async function mailSenden(){const an=$('ml-an').value.trim();if(!an){toast('Bitte Empfänger eintragen');return;}
+  const btn=$('ml-send');btn.disabled=true;btn.textContent='Wird gesendet …';
+  try{const x=await excelBauen();if(!x)throw new Error('Excel konnte nicht erstellt werden');
+    const pfad='personal/lohntabelle/'+x.name;
+    const up=await sb.storage.from('vertraege').upload(pfad,new Blob([x.buf],{type:XLSX_TYP}),{upsert:true,contentType:XLSX_TYP});if(up.error)throw up.error;
+    const gew=MAIL.docs.filter(y=>y.an).map(y=>y.d);
+    const anh=[{typ:'speicher',bucket:'vertraege',pfad,name:x.name,contentType:XLSX_TYP}].concat(gew.map(d=>d.pfad?{typ:'speicher',bucket:d.bucket||'vertraege',pfad:d.pfad,name:d.name||d.art}:{typ:'onedrive',id:d.od_id}));
+    if(anh.length>20)throw new Error('Höchstens 20 Anhänge pro Mail');
+    await api('/api/postfach',{aktion:'senden',modus:'neu',an,betreff:$('ml-betreff').value,text:$('ml-text').value,anhaenge:anh});
+    const jetzt=new Date().toISOString();
+    if(gew.length){await sb.from('mitarbeiter_dokumente').update({gesendet_am:jetzt}).in('id',gew.map(d=>d.id));gew.forEach(d=>d.gesendet_am=jetzt);}
+    await infosSpeichern(null,{gesendet:{am:jetzt,an}});mailZu();renderLT();toast('Mail an den Steuerberater gesendet');
+  }catch(e){toast('Fehler: '+(e.message||e));btn.disabled=false;btn.textContent='Jetzt senden';}}
 
 /* ---------- Stundenzettel einlesen ---------- */
 if(window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -387,8 +488,8 @@ async function dateien(files){
   const L=[...files];if(!L.length)return;$('upStatus').textContent='Lese '+L.length+' Datei(en) …';UP=[];
   for(const f of L){let z,r;try{if(/\.pdf$/i.test(f.name)){z=await pdfZeilen(f);r=stzParse(z);}else{const A=await xlsxLesen(f);r=xlsxParse(A);z=A.map(x=>x.join(''));}}catch(e){UP.push({file:f,fehler:'Datei konnte nicht gelesen werden: '+e.message});continue;}
     if(!r.monat||(!r.name&&!r.nurEE)){UP.push({file:f,fehler:z.join('').length<40?'Kein Text gefunden (eingescanntes Blatt?) – bitte Werte von Hand eintragen.':'Monat oder Mitarbeiter nicht erkannt – ist das ein Crewmeister-Stundenzettel?'});continue;}
-    if(!r.name){const t=nrm(f.name);const p=PERS.find(p=>t.includes(nrm(p.main.name))&&t.includes(nrm(p.main.vorname)));if(p)r.name=p.name;}
-    const p=PERS.find(p=>nrm(p.name)===nrm(r.name))||PERS.find(p=>nrm(r.name).includes(nrm(p.main.name)));
+    if(!r.name){const t=nrm(f.name);const p=PERS_ALL.find(p=>t.includes(nrm(p.main.name))&&t.includes(nrm(p.main.vorname)));if(p)r.name=p.name;}
+    const p=PERS_ALL.find(p=>nrm(p.name)===nrm(r.name))||PERS_ALL.find(p=>nrm(r.name).includes(nrm(p.main.name)));
     if(p&&(SS[p.main.id]||{}).ohne_stunden){UP.push({file:f,fehler:p.name+': Stunden werden nicht erfasst (unter Einstellungen einschaltbar).'});continue;}
     UP.push({file:f,r,pid:p?p.main.id:null,pname:p?p.name:(r.name||''),on:!!p});}
   $('upStatus').textContent='';zeigeUp();
@@ -407,7 +508,7 @@ function zeigeUp(){
   $('ovBody').innerHTML=h+'</tbody></table></div><div class="hinweis">„Über EE ausgezahlt“ wird nur übernommen, wenn es im Stundenzettel steht. Sonst trägst du den Wert danach in der Monatstabelle ein. „EE-Kategorie“ = Stunden mit der Zeitkategorie „EE Private Immobilien“ (nur zur Kontrolle).</div>';
   $('ovOk').disabled=!UP.some(u=>u.on);$('ov').style.display='flex';
 }
-function upMa(i,val){const p=PERS.find(p=>nrm(p.name)===nrm(val));UP[i].pid=p?p.main.id:null;UP[i].pname=val;UP[i].on=!!p;zeigeUp();}
+function upMa(i,val){const p=PERS_ALL.find(p=>nrm(p.name)===nrm(val));UP[i].pid=p?p.main.id:null;UP[i].pname=val;UP[i].on=!!p;zeigeUp();}
 function ovZu(){$('ov').style.display='none';UP=[];}
 async function uebernehmen(){
   $('ovOk').disabled=true;let ok=0;

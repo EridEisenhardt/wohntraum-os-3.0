@@ -4,10 +4,11 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="/vertrag-pdf.js?v=20261022a"></script>
+<script src="/vertrag-pdf.js?v=20261215d"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="/mietangebot-pdf.js?v=20261026d"></script>
 <script src="/os-dateiname.js?v=20261026a"></script>
+<script src="/nv-msa.js?v=20261215a"></script>
 <style>
 :root{--bg:#f3f5f8;--card:#ffffff;--ink:#18202c;--muted:#5f6b7a;--line:#e0e5eb;--soft:#eef1f5;--accent:#2f5d8a;--accent-ink:#ffffff;--accent-soft:#e3ecf5;--pos:#1d7a4c;--pos-bg:#e5f4ec;--warn:#946200;--warn-bg:#fff4d6;--neg:#b42318;--neg-bg:#fcebe9;--chip:#edf1f6}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -171,13 +172,26 @@ async function laden(ohneSync){
   const [k,o,e,u,m,vv,ein]=await Promise.all([sb.from('os_docs').select('data').eq('app','oc').like('pfad','neuvermietung/%'),
     sb.from('obj_objekte').select('id,kz,name,strasse,plz,ort,status,gesellschaft,eigentuemer,mietkonto_iban,mietkonto_bank,baujahr,heizung').order('sort'),
     sb.from('obj_einheiten').select('id,objekt_id,bezeichnung,lage,art,flaeche,zimmer,nahaus_id,aktiv,sort,ausstattung,heizung').order('sort'),sb.auth.getUser(),
-    sb.from('mieterselbstauskunft').select('id,token,karte_id,status,daten,unterschrift,eingegangen_at,created_at'),
+    sb.from('mieterselbstauskunft').select('id,token,art,karte_id,status,daten,vorbelegt,unterschrift,eingegangen_at,created_at,erstellt_von,entscheidung,entschieden_von,entschieden_at,interessent_id'),
     sb.from('os_docs').select('data').eq('app','oc').like('pfad','vertragsvorlagen/%'),sb.from('os_docs').select('data').eq('app','oc').eq('pfad','einstellungen/neuvermietung').maybeSingle()]);
   EINST=(ein&&ein.data&&ein.data.data)||EINST;
   VORL=((vv&&vv.data)||[]).map(r=>r.data).filter(x=>x&&x.aktiv!==false).sort((a,b)=>String(a.name).localeCompare(String(b.name),'de'));
   if(k.error){document.getElementById('app').innerHTML='<div class="leer">Bitte im Wohntraum OS anmelden.</div>';return;}
   K=(k.data||[]).map(r=>r.data).filter(Boolean);O=(o.data||[]).filter(x=>x.status!=='Verkauft');E=e.data||[];
   MSA={};(m.data||[]).forEach(r=>{if(r.karte_id&&(!MSA[r.karte_id]||String(r.created_at)>String(MSA[r.karte_id].created_at)))MSA[r.karte_id]=r;});
+  /* Selbstauskünfte aus Erics Bereich „Selbstauskünfte“: fehlende Karten anlegen, Karte mit der Auskunft verknüpfen, Erics Entscheidung übernehmen */
+  try{const RM={};(m.data||[]).forEach(r=>{RM[r.id]=r;});
+    for(const r of (m.data||[])){ if(r.art!=='person'||r.karte_id||r.entscheidung==='abgelehnt')continue; if(K.some(x=>x.msaId===r.id||(r.interessent_id&&(x.id===r.interessent_id||x.iid===r.interessent_id))))continue;
+      /* gibt es die Person schon als Karte (gleiche Wohnung und gleicher Nachname, z. B. hier angelegt): nur verknüpfen, keine zweite Karte */
+      { const v=r.vorbelegt||{}, dd=r.daten||{}, nn=String(dd.nachname||v.nachname||'').trim().toLowerCase(), ei=v.wohnung&&v.wohnung.einheit_id;
+        const gl=nn&&K.find(x=>!x.msaId&&!x.archiv&&String(x.name||'').trim().toLowerCase()===nn&&(!ei||!(x.wohnung&&x.wohnung.einheit_id)||x.wohnung.einheit_id===ei));
+        if(gl){ gl.msaId=r.id; await speichern(gl,'Mit der Selbstauskunft aus dem Bereich Selbstauskünfte verknüpft'); continue; } }
+      const nk=await window.nvMsaKarte(sb,r,'OS'); if(nk)K.push(nk); }
+    for(const kk of K){ const r=kk.msaId&&RM[kk.msaId]; if(!r)continue; if(!MSA[kk.id])MSA[kk.id]=r;
+      if(r.interessent_id&&!kk.iid){kk.iid=r.interessent_id;}
+      if(r.entscheidung==='uebernommen'&&!kk.freigabeMsa){kk.freigabeMsa={von:r.entschieden_von||'',am:r.entschieden_at||new Date().toISOString()};await speichern(kk,'Selbstauskunft im Bereich Selbstauskünfte übernommen'+(r.entschieden_von?' von '+r.entschieden_von:''));}
+      else if(r.entscheidung==='abgelehnt'&&!kk.archiv){kk.archiv={grund:'Selbstauskunft abgelehnt',am:r.entschieden_at||new Date().toISOString(),von:r.entschieden_von||''};await speichern(kk,'Selbstauskunft im Bereich Selbstauskünfte abgelehnt'+(r.entschieden_von?' von '+r.entschieden_von:''));} } }
+  catch(e){console.warn('Selbstauskünfte',e);}
   const us=u&&u.data&&u.data.user;if(us){ICHMAIL=String(us.email||'').toLowerCase();ICH=NUTZER[ICHMAIL]||us.email||'';}
   // eingegangene Selbstauskünfte: leere Felder der Karte füllen
   for(const kk of K){const s=MSA[kk.id];if(s&&s.status==='eingegangen'&&s.daten&&!kk.msaUebernommen){const d=s.daten;
@@ -217,9 +231,30 @@ async function unterschreiben(k){if(k.pid)return;const f=fehlt(k);if(f.length){t
   try{await mieterkontoAnlegen(k);}catch(e){BUSY='';render();toast('Mieterkonto nicht angelegt: '+(e.message||e),8000);return;}
   if(k.spalte!=='unterschrieben'){k.spalte='unterschrieben';k.seit=new Date().toISOString();}
   await speichern(k,'Mietvertrag unterschrieben – Mieterkonto angelegt');eriSync(k);
+  try{await vormieterArchiv(k);}catch(x){toast('Ordner des Vormieters nicht verschoben: '+(x.message||x),8000);}
   try{await dokumenteUebernehmen(k,true);}catch(x){}
   let hinweis='';try{const r=await api('/api/neuvermietung',{aktion:'einzug',id:k.id});if(r&&r.einzug){k.asana=k.asana||{};k.asana.einzug=r.einzug;}else if(r&&r.hinweis)hinweis=r.hinweis;}catch(e){hinweis='Asana-Projekt nicht angelegt: '+(e.message||e);}
   BUSY='';render();toast(hinweis||'Mieterkonto angelegt und Asana-Projekt 03_EINZUG erstellt.',hinweis?9000:5000);}
+/* Ordner des Vormieters derselben Wohnung (01 Aktuelle Mieter) ins Archiv – ehemalige Mieter verschieben,
+   nur wenn sein Mieterkonto ein Mietende vor dem neuen Mietbeginn hat; vorher Rückfrage. Es wird nichts gelöscht. */
+async function vormieterArchiv(k){const e=k.wohnung&&einVon(k.wohnung.einheit_id),o=e&&objVon(e.objekt_id),beginn=kalk(k).beginn;if(!e||!o||!beginn)return;
+  const pre=(OsDateiname.einheit(e.bezeichnung)+'_').toUpperCase();
+  const r=await api('/api/onedrive',{aktion:'mieterordner',kz:o.kz});if(!r||!r.basis)return;
+  const akt=(r.ordner||[]).filter(f=>!f.archiv&&String(f.name).toUpperCase().startsWith(pre));if(!akt.length)return;
+  const [mk,ed]=await Promise.all([sb.from('os_docs').select('pfad,data').eq('app','oc').like('pfad','mietkonten/%'),sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/mietkonten-edit').maybeSingle()]);
+  const E=(ed.data&&ed.data.data&&ed.data.data.e)||{},kand=[];
+  for(const f of akt){for(const row of (mk.data||[])){const d=row.data||{};if(d.obj!==o.kz||d.pid===k.pid)continue;const x=E[d.pid]||{};const od=x.od||d.od||'';if(od!==f.pfad)continue;
+      const bis=/^\d{4}-\d{2}-\d{2}/.test(String(x.bis||''))?String(x.bis).slice(0,10):/^\d{4}-\d{2}-\d{2}/.test(String(d.bis||''))?String(d.bis).slice(0,10):'';
+      if(bis&&bis<beginn)kand.push({f,pid:d.pid,bis,name:x.mieter||d.mieter||f.name});}}
+  if(!kand.length)return;
+  if(!confirm('Ordner des Vormieters ins Archiv verschieben?\n\n'+kand.map(c=>c.f.name+' (Auszug '+dmy(c.bis)+')').join('\n')+'\n\nnach „02 Mieter/02 Archiv – ehemalige Mieter“. Es wird nichts gelöscht.'))return;
+  for(const c of kand){const neu=String(c.f.name).replace(/_bis \d{4}-\d{2}-\d{2}$/,'')+'_bis '+c.bis;
+    const v=await api('/api/onedrive',{aktion:'verschieben',pfad:c.f.pfad,ziel:r.basis+'/02 Mieter/02 Archiv – ehemalige Mieter',name:neu});
+    const {data:cur}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/mietkonten-edit').maybeSingle();const doc=(cur&&cur.data)||{e:{}};doc.e=doc.e||{};doc.e[c.pid]=Object.assign({},doc.e[c.pid]||{},{od:v.pfad});
+    await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/mietkonten-edit',data:doc,updated_at:new Date().toISOString()});
+    const ts=new Date().toISOString();try{await sb.from('os_docs').upsert({app:'oc',pfad:'historie/'+c.pid+'__'+Date.now(),data:{pid:c.pid,id:c.pid+'__'+Date.now(),d:ts,erfasst:ts,art:'Änderung',t:'Mieterordner ins Archiv – ehemalige Mieter verschoben (Neuvermietung '+nameVoll(k)+'): '+neu,by:ICH||'unbekannt',manuell:false},updated_at:ts});}catch(x){}
+    (k.verlauf=k.verlauf||[]).push({t:ts,von:ICH,text:'Ordner des Vormieters ins Archiv verschoben: '+neu});}
+  await speichern(k);toast(kand.length===1?'Ordner des Vormieters ins Archiv verschoben.':kand.length+' Ordner ins Archiv verschoben.');}
 function fehlt(k){const c=kalk(k),f=[];if(!k.name&&!k.vorname)f.push('Name');if(!k.wohnung||!k.wohnung.einheit_id)f.push('Wohnung');if(!c.beginn)f.push('Mietbeginn');if(!posWert(c,'kalt','neu'))f.push('Kaltmiete');return f;}
 
 /* Mieterkonto im OS anlegen: erscheint in Mieterkonten, beim Objekt und in den Übergabeprotokollen */
@@ -246,7 +281,7 @@ const endung=n=>{const m=String(n||'').match(/\.[A-Za-z0-9]{2,5}$/);return m?m[0
 async function blobB64(b){return await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=rej;r.readAsDataURL(b);});}
 async function dokumenteUebernehmen(k,still){if(!k.pid)return;const e=k.wohnung&&einVon(k.wohnung.einheit_id),o=e&&objVon(e.objekt_id);if(!e||!o){if(!still)toast('Wohnung nicht gefunden.');return;}
   const fertig=new Set(k.uebernommen||[]),Q=[];
-  (k.dateien||[]).forEach(d=>Q.push({key:d.pfad,pfad:d.pfad,name:nvDatei(k,d.art||String(d.name).replace(/\.[^.]+$/,''),String(d.am||'').slice(0,10)||undefined).replace(/\.pdf$/,'')+endung(d.name),ordner:'01 Mietbeginn'}));
+  (k.dateien||[]).forEach(d=>Q.push({key:d.pfad,pfad:d.pfad,name:nvDatei(k,d.art||String(d.name).replace(/\.[^.]+$/,''),String(d.am||'').slice(0,10)||undefined).replace(/\.pdf$/,'')+endung(d.name),ordner:/^mietvertrag unterschrieben/i.test(d.art||'')?'02 Vertrag & Nachträge':'01 Mietbeginn'}));
   const a=k.angebot||{};(a.versand||[]).forEach(x=>(x.dateien||[]).forEach(d=>Q.push({key:d.pfad,pfad:d.pfad,name:d.name,ordner:'01 Mietbeginn'})));
   const v=k.vertrag||{};if(v.pdf)Q.push({key:v.pdf,pfad:v.pdf,name:nvDatei(k,'Mietvertrag',String(v.fertig||'').slice(0,10)||undefined),ordner:'02 Vertrag & Nachträge'});
   try{const m=msaPdf(k,true);if(m)Q.push({key:'msa:'+k.id,blob:m.blob,name:m.name,ordner:'01 Mietbeginn'});}catch(x){}
@@ -310,7 +345,7 @@ function msaPdf(k,alsBlob){const s=MSA[k.id];if(!s||!s.daten)return null;const {
   doc.save(name);}
 
 /* ---------- Dateien je Mietinteressent ---------- */
-const DT_ARTEN=['Ausweis','Einkommensnachweis','Kostenübernahme / Bescheid','Mietschuldenfreiheit','Schufa','Selbstauskunft','Sonstiges'];
+const DT_ARTEN=['Ausweis','Einkommensnachweis','Kostenübernahme / Bescheid','Mietschuldenfreiheit','Mietvertrag unterschrieben','Schufa','Selbstauskunft','Sonstiges'];
 const SPNAME={selbstauskunft:'Mieterselbstauskunft',kalkulation:'Mietkalkulation',angebot:'Mietangebot',vertrag:'Mietvertrag',unterschrieben:'Mietvertrag unterschrieben'};
 function dateienKarte(k){const L=(k.dateien||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),'de',{numeric:true}));
   return `<div class="card"><div class="ch">Dateien<span class="sub">${L.length?L.length+' Datei'+(L.length===1?'':'en'):''}</span></div>
@@ -349,7 +384,7 @@ function karte(k){const c=kalk(k),w=warm(k),tage=k.seit?Math.floor((Date.now()-D
     ${!k.pid&&k.asana&&k.asana[k.spalte]&&k.asana[k.spalte].gid&&!k.asana[k.spalte].erledigt?`<span class="pill p-blau">Asana: ${esc((ASW[k.spalte]||'').split(':')[0])}</span>`:''}${k.pid?'<span class="pill p-ok">Mieterkonto angelegt</span>':''}${!k.pid&&tage>=7?`<span class="pill p-warn">seit ${tage} Tagen hier</span>`:''}<span class="rechts">${auf?'Zuklappen':'Bearbeiten'}</span></div>${auf?'<div class="ws" id="ws"></div>':''}`;}
 function render(){const q=SUCHE.trim().toLowerCase();
   const L=K.filter(k=>!!k.archiv===ARCH&&(!q||[nameVoll(k),k.kontakt,k.wohnung&&k.wohnung.label,k.ziel].join(' ').toLowerCase().includes(q)));
-  let h=`<div class="kopf"><div><h1>Neuvermietung</h1><div class="sub">Mietinteressenten, die Eric an das Team übergeben hat oder die ihr mit „Neuer Mietinteressent“ selbst anlegt. Die Selbstauskunft wird vorher unter „Selbstauskünfte“ verschickt. Auf einen Namen klicken, dann wird in der Kachel direkt gearbeitet. Ist ein Schritt erledigt, geht es mit „Fertig – weiter“ in die nächste Kachel. Zu jedem Schritt legt das OS eine Asana-Aufgabe an; ist sie erledigt, springt der Mieter automatisch weiter. Bei „Unterschrieben“ legt das OS das Mieterkonto und in Asana das Projekt 03_EINZUG an.</div></div>
+  let h=`<div class="kopf"><div><h1>Neuvermietung</h1><div class="sub">Mietinteressenten, die Eric an das Team übergeben hat oder die ihr mit „Neuer Mietinteressent“ selbst anlegt. Verschickt Eric den Link zur Selbstauskunft in seinem Bereich „Selbstauskünfte“, erscheint der Mietinteressent hier automatisch. Auf einen Namen klicken, dann wird in der Kachel direkt gearbeitet. Ist ein Schritt erledigt, geht es mit „Fertig – weiter“ in die nächste Kachel. Zu jedem Schritt legt das OS eine Asana-Aufgabe an; ist sie erledigt, springt der Mieter automatisch weiter. Bei „Unterschrieben“ legt das OS das Mieterkonto und in Asana das Projekt 03_EINZUG an.</div></div>
     <div class="acts"><input class="inp" type="search" id="suche" placeholder="Name oder Wohnung suchen …" value="${esc(SUCHE)}" style="width:220px">${ARCH?'':'<button class="primary" data-a="neu">Neuer Mietinteressent</button>'}<button data-a="arch">${ARCH?'Zum Board':'Archiv'}</button></div></div>`;
   if(BUSY==='mk')h+='<div class="note">Mieterkonto wird angelegt …</div>';
   if(ARCH)h+='<div class="spalte">'+(L.length?'<div class="zeilen">'+L.map(k=>`<div class="zeile${SEL===k.id?' on':''}" data-k="${esc(k.id)}"><span class="n">${esc(nameVoll(k))}</span><span class="z">${esc(k.archiv.grund||'')} · ${esc(dmy(k.archiv.am))} · ${esc(k.archiv.von||'')}</span><span class="rechts">${SEL===k.id?'Zuklappen':'Öffnen'}</span></div>${SEL===k.id?'<div class="ws" id="ws"></div>':''}`).join('')+'</div>':'<div class="leer">Das Archiv ist leer.</div>')+'</div>';
@@ -475,12 +510,15 @@ const DS_STATUS={sent:'versendet, wartet auf Unterschriften',delivered:'geöffne
 const DS_EMPF={created:'wartet',sent:'Mail erhalten',delivered:'hat geöffnet',completed:'hat unterschrieben',signed:'hat unterschrieben',declined:'hat abgelehnt',autoresponded:'Mail nicht zustellbar'};
 function vtBasis(k){const e=k.wohnung&&einVon(k.wohnung.einheit_id),o=e&&objVon(e.objekt_id),s=MSA[k.id];
   const vermieter=(o&&(o.eigentuemer||WG_GES[o.gesellschaft]))||'Wohntraum Rheinhessen GmbH';
-  return VertragPdf.werte({karte:k,msa:s&&s.daten||{},objekt:o||{},einheit:e||{},vermieter,vermieterAnschrift:WG_ANSCHRIFT});}
+  const V=VertragPdf.werte({karte:k,msa:s&&s.daten||{},objekt:o||{},einheit:e||{},vermieter,vermieterAnschrift:WG_ANSCHRIFT});
+  /* Mieter 2 von Hand eingetragen (leer = kein zweiter Mieter) */
+  const vv=k.vertrag||{};if(vv.mieter2Name!=null)V.mieter2_name=String(vv.mieter2Name).trim();V.alle_mieter=[V.mieter_name,V.mieter2_name].filter(Boolean).join(' und ');return V;}
 function vtDaten(k){const v=k.vertrag=k.vertrag||{};v.texte=v.texte||{};const kt=mietkonto(k);if(kt){if(!v.texte.IBAN)v.texte.IBAN=kt.iban;if(!v.texte.Bank&&kt.bank)v.texte.Bank=kt.bank;if(!v.texte.BIC&&kt.bic)v.texte.BIC=kt.bic;}if(!v.auswahl)v.auswahl=VORL.filter(x=>x.standard&&(x.bereich||'Neuvermietung')==='Neuvermietung').map(x=>x.id);v.texte=v.texte||{};
   v.vermieter=v.vermieter||{name:'Eric Eisenhardt',email:ERIC};return v;}
 function vtGewaehlt(k){const v=vtDaten(k);return VORL.filter(x=>v.auswahl.includes(x.id)).sort((a,b)=>(Number(a.sort)||99)-(Number(b.sort)||99)||String(a.name).localeCompare(String(b.name),'de'));}
 function vertragKarte(k){const v=vtDaten(k),V=vtBasis(k),ro=!!k.pid;
-  let h='<div class="card"><div class="ch">Verträge über DocuSign</div>';
+  const pdfNur=v.versand==='pdf';
+  let h='<div class="card"><div class="ch">'+(pdfNur?'Verträge als PDF':'Verträge über DocuSign')+'</div>';
   if(v.envelopeId&&!v.storniert){
     h+=`<div class="${v.status==='completed'?'ok':'note'}">${esc(DS_STATUS[v.status]||v.status||'versendet')}${v.gesendet?' · gesendet am '+esc(zeit(v.gesendet)):''}${v.fertig?' · fertig am '+esc(zeit(v.fertig)):''}</div>
       <div class="sub" style="margin:6px 0">${esc((v.namen||[]).join(', '))}</div>
@@ -497,13 +535,16 @@ function vertragKarte(k){const v=vtDaten(k),V=vtBasis(k),ro=!!k.pid;
   const rollen=new Set();gew.forEach(x=>VertragPdf.rollenIn(x.text,V).forEach(r=>rollen.add(r)));
   h+='<div class="ch" style="font-size:13.5px;margin-top:10px">Wer unterschreibt</div><div class="g3">';
   if(rollen.has('mieter1'))h+=`<label class="fl">Mieter 1<input value="${esc(V.mieter_name)}" disabled></label><label class="fl">E-Mail Mieter 1<input value="${esc(k.email||'')}" disabled></label><div class="sub" style="margin-top:20px">${/@/.test(k.email||'')?'':'E-Mail bitte unten bei „Mieter und Wohnung“ eintragen.'}</div>`;
-  if(rollen.has('mieter2'))h+=`<label class="fl">Mieter 2<input value="${esc(V.mieter2_name)}" disabled></label><label class="fl">E-Mail Mieter 2<input id="vt-m2mail" value="${esc(v.mieter2Email||'')}" autocomplete="off"></label><div></div>`;
+  if(rollen.has('mieter1')||rollen.has('mieter2'))h+=`<label class="fl">Mieter 2<input id="vt-m2name" value="${esc(V.mieter2_name)}" placeholder="kein zweiter Mieter" autocomplete="off"${ro?' disabled':''}></label><label class="fl">E-Mail Mieter 2<input id="vt-m2mail" value="${esc(v.mieter2Email||'')}" autocomplete="off"${V.mieter2_name?'':' disabled'}></label><div class="sub" style="margin-top:20px">${v.mieter2Name!=null?'von Hand eingetragen, leer = kein zweiter Mieter':'aus „Weitere Mieter“, hier änderbar'}</div>`;
   if(rollen.has('vermieter'))h+=`<label class="fl">Für den Vermieter unterschreibt<input id="vt-vname" value="${esc(v.vermieter.name)}" autocomplete="off"></label><label class="fl">E-Mail<input id="vt-vmail" value="${esc(v.vermieter.email)}" autocomplete="off"></label><div class="sub" style="margin-top:20px">unterschreibt nach den Mietern</div>`;
-  h+=`</div><div class="acts" style="margin-top:6px"><button data-a="vtvorschau"${gew.length?'':' disabled'}>Vorschau</button><button class="primary" data-a="vtsenden"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='ds'?'Wird gesendet …':'Über DocuSign senden'}</button></div></div>`;
+  h+=`</div><div class="acts" style="margin-top:6px;align-items:flex-end"><label class="fl" style="width:290px">Wie geht der Vertrag raus?<input id="vt-versand" list="dl-vtversand" data-wahl="1" value="${pdfNur?'Nur PDF erstellen (zum Ausdrucken)':'Über DocuSign'}" autocomplete="off"${ro?' disabled':''}><datalist id="dl-vtversand"><option value="Über DocuSign"><option value="Nur PDF erstellen (zum Ausdrucken)"></datalist></label>
+    <button data-a="vtvorschau"${gew.length?'':' disabled'}>Vorschau</button>${pdfNur?`<button class="primary" data-a="vtpdferst"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='pdf'?'Wird erstellt …':'PDF erstellen'}</button>`:`<button class="primary" data-a="vtsenden"${gew.length&&!BUSY&&!ro?'':' disabled'}>${BUSY==='ds'?'Wird gesendet …':'Über DocuSign senden'}</button>`}</div>`
+    +(pdfNur&&v.pdfErstellt?`<div class="sub" style="margin-top:6px">PDF erstellt am ${esc(zeit(v.pdfErstellt.am))} und unter Unterlagen abgelegt. <a class="lnk" href="#" data-a="vtpdfauf">öffnen</a></div>`+vtMailHtml(k,v,ro):'')
+    +(pdfNur?'<div class="sub" style="margin-top:4px">Das PDF wird ohne DocuSign erstellt und unter Unterlagen abgelegt. Nach der Unterschrift auf Papier geht es unten mit „Ohne DocuSign weiter“ weiter.</div>':'')+'</div>';
   return h;}
 function vtErstellen(k,vorschau){const v=vtDaten(k),V=vtBasis(k),gew=vtGewaehlt(k);const fuss=k.wohnung&&k.wohnung.label?k.wohnung.label.split(' · ')[0]:'';
   const dok=[],felder=[],rollen=new Set();let gesamt=null;
-  for(const [i,x] of gew.entries()){const r=VertragPdf.erstellen(x.text,V,v.texte,{titel:x.titel||x.name,fuss,vorschau,start:vorschau?gesamt:null,dok:i+1});
+  for(const [i,x] of gew.entries()){const r=VertragPdf.erstellen(x.text,V,v.texte,{titel:x.titel||x.name,fuss,vorschau,papier:v.versand==='pdf',start:vorschau?gesamt:null,dok:i+1});
     if(vorschau)gesamt=r.doc;else dok.push({name:nvDatei(k,x.name).replace(/\.pdf$/,''),base64:r.doc.output('datauristring').split(',').pop()});
     felder.push(...r.felder);VertragPdf.rollenIn(x.text,V).forEach(z=>rollen.add(z));}
   return {dok,felder,rollen:[...rollen],gesamt,V};}
@@ -523,6 +564,45 @@ async function vtSenden(k){const v=vtDaten(k);if(!vtGewaehlt(k).length){toast('B
     await speichern(k,'Über DocuSign gesendet: '+namen.join(', '));toast('Über DocuSign gesendet.');}
   catch(e){toast('Nicht gesendet: '+(e.message||e),9000);}
   BUSY='';panel();render();}
+/* Vertrags-PDF per Mail an den Mieter oder an den Betreuer, jeweils mit Standardtext */
+let BETR=null;
+function betrLaden(){if(BETR)return;BETR=[];sb.from('hv_kontakte').select('vorname,name,email,firma_id,kategorien').then(async({data})=>{let F=[];try{const r=await sb.from('hv_firmen').select('id,name');F=r.data||[];}catch(e){}
+  BETR=(data||[]).filter(x=>x.email&&(x.kategorien||[]).some(c=>/betreu|vermittler/i.test(c))).map(x=>{const voll=[x.vorname,x.name].filter(Boolean).join(' ').trim(),fi=(F.find(f=>f.id===x.firma_id)||{}).name||'';return {voll,label:voll+(fi?' - '+fi:''),email:x.email};}).sort((a,b)=>a.label.localeCompare(b.label,'de'));if(SEL)panel();}).catch(()=>{});}
+function vtMailStd(k,an){const V=vtBasis(k),wo=(V.objekt_adresse_we||'')+(V.mietbeginn?' ab dem '+V.mietbeginn:''),mieter=nameVoll(k),b=k.betreuer||{};
+  if(an==='betreuer')return 'Guten Tag'+(b.name?' '+String(b.name).split(' - ')[0]:'')+',\n\nanbei erhalten Sie den Mietvertrag für '+mieter+' für die Wohnung '+wo+'. Wir bitten Sie, den Vertrag gemeinsam mit '+mieter+' durchzugehen und an den markierten Stellen unterschreiben zu lassen. Den unterschriebenen Vertrag senden Sie bitte an uns zurück, per Post an Dalheimer Str. 70, 55278 Dexheim oder eingescannt per E-Mail.\n\nVielen Dank für Ihre Unterstützung.\n\n'+MA_SIGNATUR;
+  return (k.anrede==='Frau'?'Sehr geehrte Frau '+(k.name||''):k.anrede==='Herr'?'Sehr geehrter Herr '+(k.name||''):'Guten Tag'+(mieter?' '+mieter:''))+',\n\nanbei erhalten Sie den Mietvertrag für die Wohnung '+wo+'. Bitte lesen Sie den Vertrag in Ruhe durch, unterschreiben Sie ihn an den markierten Stellen und senden Sie ihn unterschrieben an uns zurück, per Post an Dalheimer Str. 70, 55278 Dexheim oder eingescannt per E-Mail.\n\nBei Fragen melden Sie sich gerne bei uns.\n\n'+MA_SIGNATUR;}
+function vtMailAn(k,v){return v.mailAn==='betreuer'?((k.betreuer||{}).email||''):(k.email||'');}
+function vtMailHtml(k,v,ro){betrLaden();const an=v.mailAn==='betreuer'?'betreuer':'mieter',b=k.betreuer||{};
+  let h='<div class="ch" style="font-size:13.5px;margin-top:12px">Per Mail senden</div><div class="g3">'
+    +`<label class="fl">An<input id="vt-mailan" list="dl-vtmailan" data-wahl="1" value="${an==='betreuer'?'Betreuer':'Mieter'}" autocomplete="off"${ro?' disabled':''}><datalist id="dl-vtmailan"><option value="Mieter"><option value="Betreuer"></datalist></label>`;
+  if(an==='betreuer')h+=`<label class="fl">Betreuer<input id="vt-betr" list="dl-vtbetr" value="${esc(b.name||'')}" placeholder="Name eingeben oder aus Kontakten wählen" autocomplete="off"${ro?' disabled':''}><datalist id="dl-vtbetr">${(BETR||[]).map(x=>`<option value="${esc(x.label)}">`).join('')}</datalist></label><label class="fl">E-Mail Betreuer<input id="vt-betrmail" value="${esc(b.email||'')}" autocomplete="off"${ro?' disabled':''}></label>`;
+  else h+=`<label class="fl">E-Mail Mieter<input value="${esc(k.email||'')}" disabled></label><div class="sub" style="margin-top:20px">${/@/.test(k.email||'')?'':'E-Mail bitte unten bei „Mieter und Wohnung“ eintragen.'}</div>`;
+  h+=`</div><label class="fl">Betreff<input id="vt-mbetreff" value="${esc(v.mailBetreff!=null?v.mailBetreff:'Ihr Mietvertrag '+(vtBasis(k).objekt_adresse_we||''))}" autocomplete="off"${ro?' disabled':''}></label>`
+    +`<label class="fl">Text<textarea id="vt-mtext" rows="9"${ro?' disabled':''}>${esc(v.mailText!=null?v.mailText:vtMailStd(k,an))}</textarea></label>`
+    +`<div class="acts"><button class="primary" data-a="vtmail"${BUSY||ro?' disabled':''}>${BUSY==='vtmail'?'Wird gesendet …':'Per Mail senden'}</button><button data-a="vtmailstd"${ro?' disabled':''}>Standardtext</button></div>`
+    +((v.mailVersand||[]).length?'<div class="sub" style="margin-top:4px">'+v.mailVersand.map(x=>'Gesendet am '+esc(zeit(x.t))+' an '+esc(x.an)+(x.von?' ('+esc(x.von)+')':'')).join('<br>')+'</div>':'');
+  return h;}
+async function vtMailSenden(k){const v=vtDaten(k),an=vtMailAn(k,v);if(!v.pdfErstellt){toast('Bitte zuerst das PDF erstellen.');return;}
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(an)){toast(v.mailAn==='betreuer'?'Bitte die E-Mail-Adresse des Betreuers eintragen.':'Bitte zuerst die E-Mail-Adresse des Mieters eintragen.');return;}
+  const betreff=v.mailBetreff!=null?v.mailBetreff:'Ihr Mietvertrag '+(vtBasis(k).objekt_adresse_we||''),text=v.mailText!=null?v.mailText:vtMailStd(k,v.mailAn==='betreuer'?'betreuer':'mieter');
+  if(!confirm('Mietvertrag per Mail senden?\n\nAn: '+an))return;
+  BUSY='vtmail';panel();
+  try{await api('/api/postfach',{aktion:'senden',modus:'neu',an,betreff,text,anhaenge:[{typ:'speicher',bucket:'vertraege',pfad:v.pdfErstellt.pfad,name:nvDatei(k,(vtGewaehlt(k).map(x=>x.name).join(' und '))||'Mietvertrag'),contentType:'application/pdf'}]});
+    (v.mailVersand=v.mailVersand||[]).push({t:new Date().toISOString(),an,von:ICH});await speichern(k,'Mietvertrag per Mail an '+an+' gesendet');toast('Gesendet.');}
+  catch(e){toast('Nicht gesendet: '+(e.message||e),8000);}
+  BUSY='';panel();}
+/* Verträge nur als PDF (ohne DocuSign): zusammenfügen, unter Unterlagen ablegen und öffnen */
+async function vtPdfErstellen(k){const v=vtDaten(k),gew=vtGewaehlt(k);if(!gew.length){toast('Bitte mindestens einen Vertrag auswählen.');return;}
+  const w=window.open('','_blank');BUSY='pdf';panel();
+  try{const {dok}=vtErstellen(k,false);const out=await PDFLib.PDFDocument.create();
+    for(const d of dok){const b=Uint8Array.from(atob(d.base64),c=>c.charCodeAt(0));const src=await PDFLib.PDFDocument.load(b);for(const pg of await out.copyPages(src,src.getPageIndices()))out.addPage(pg);}
+    const bytes=await out.save(),namen=gew.map(x=>x.name),name=nvDatei(k,namen.join(' und ')),pfad=k.id+'/vertrag/'+Date.now()+'.pdf';
+    const {error}=await sb.storage.from('vertraege').upload(pfad,new Blob([bytes],{type:'application/pdf'}),{contentType:'application/pdf'});if(error)throw new Error('Ablage nicht möglich: '+error.message);
+    (k.dateien=k.dateien||[]).push({pfad,name,art:'Mietvertrag',schritt:'vertrag',am:new Date().toISOString(),von:ICH});v.pdfErstellt={am:new Date().toISOString(),pfad};
+    await speichern(k,'Vertrag als PDF erstellt (ohne DocuSign): '+namen.join(', '));
+    const u=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));if(w)w.location.href=u;else window.open(u,'_blank');toast('PDF erstellt und unter Unterlagen abgelegt.');}
+  catch(e){if(w)w.close();toast('PDF nicht erstellt: '+(e.message||e),8000);}
+  BUSY='';panel();}
 async function vtStand(k){BUSY='ds';panel();await asanaSync();await laden(true);BUSY='';panel();toast('Stand aktualisiert.');}
 async function vtStorno(k){const v=vtDaten(k);if(!confirm('Den Vertrag in DocuSign zurückziehen? Die Unterzeichner können dann nicht mehr unterschreiben.'))return;
   BUSY='ds';panel();try{await api('/api/docusign',{aktion:'stornieren',envelopeId:v.envelopeId});v.storniert=new Date().toISOString();v.status='voided';await speichern(k,'DocuSign-Vertrag zurückgezogen');toast('Zurückgezogen.');}
@@ -603,7 +683,7 @@ function stammKarte(k,voll){const o=k.wohnung&&k.wohnung.objekt_id?objVon(k.wohn
   return `<div class="card"><div class="ch">Mieter und Wohnung</div>
     <div class="g3"><label class="fl">Anrede<input id="f-anrede" list="dl-anrede" value="${esc(k.anrede||'')}" autocomplete="off"><datalist id="dl-anrede"><option value="Frau"><option value="Herr"><option value="Familie"></datalist></label>${feld('f-vorname','Vorname',k.vorname)}${feld('f-name','Nachname',k.name)}</div>
     <div class="g3">${feld('f-email','E-Mail',k.email,'email')}${feld('f-tel','Telefon',k.tel,'tel')}${feld('f-personen','Personen',k.personen)}</div>
-    ${voll?`${feld('f-weitere','Weitere Mieter (Vor- und Nachname, mehrere mit Komma)',k.weitere)}<div class="g2">${feld('f-anschrift','Bisherige Anschrift',k.anschrift)}${feld('f-iban','IBAN des Mieters (für die Zuordnung der Zahlungen)',k.iban)}</div>`:''}
+    ${voll?`${feld('f-weitere','Weitere Mieter (Vor- und Nachname, mehrere mit Komma)',k.weitere)}<div class="g3">${feld('f-anschrift','Bisherige Anschrift',k.anschrift)}${feld('f-geb','Geburtsdatum Mieter 1',k.geburtsdatum||(MSA[k.id]&&MSA[k.id].daten&&MSA[k.id].daten.geburtsdatum)||'','date')}${feld('f-iban','IBAN des Mieters (für die Zuordnung der Zahlungen)',k.iban)}</div>`:''}
     <div class="g2"><label class="fl">Immobilie<input id="f-obj" list="dl-obj" value="${esc(objLabel(o))}" placeholder="Kürzel oder Straße eintippen …" autocomplete="off"><datalist id="dl-obj">${O.slice().sort((a,b)=>a.kz.localeCompare(b.kz,'de')).map(x=>`<option value="${esc(objLabel(x))}">`).join('')}</datalist></label>
       <label class="fl">Einheit<input id="f-ein" list="dl-ein" value="${esc(einLabel(e))}" placeholder="${o?'Einheit eintippen …':'zuerst die Immobilie wählen'}" autocomplete="off"${o?'':' disabled'}><datalist id="dl-ein">${o?E.filter(x=>x.objekt_id===o.id).map(x=>`<option value="${esc(einLabel(x))}">`).join(''):''}</datalist></label></div>
     ${e?`<div class="sub">${esc([e.art,e.flaeche?String(e.flaeche).replace('.',',')+' m²':'',e.zimmer?e.zimmer+' Zimmer':''].filter(Boolean).join(' · '))}</div>`:''}
@@ -650,7 +730,7 @@ document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.
 function zuWs(){setTimeout(()=>{const w=document.getElementById('ws');if(w){const z=w.previousElementSibling||w;z.scrollIntoView({behavior:'smooth',block:'start'});}},80);}
 
 /* ---------- Eingaben ---------- */
-const FELD={'f-anrede':'anrede','f-vorname':'vorname','f-name':'name','f-weitere':'weitere','f-email':'email','f-tel':'tel','f-personen':'personen','k-personen':'personen','f-anschrift':'anschrift','f-iban':'iban','f-notiz':'notiz'};
+const FELD={'f-anrede':'anrede','f-vorname':'vorname','f-name':'name','f-weitere':'weitere','f-email':'email','f-tel':'tel','f-personen':'personen','k-personen':'personen','f-anschrift':'anschrift','f-geb':'geburtsdatum','f-iban':'iban','f-notiz':'notiz'};
 const KALK={'k-beginn':'beginn','k-aenderung':'aenderung','k-wfl':'wfl','k-lage':'lage','k-ausstattung':'ausstattung','k-zielgruppe':'zielgruppe','k-kaution':'kaution'};
 let spT=null;
 function zeileNeu(k){const z=document.querySelector('.zeile[data-k="'+CSS.escape(k.id)+'"]');if(!z||k.archiv)return;const t=document.createElement('div');t.innerHTML=karte(k);z.replaceWith(t.firstElementChild);}
@@ -670,6 +750,8 @@ document.addEventListener('input',e=>{const t=e.target;
   if(t.dataset.kinfo!==undefined){c.info[t.dataset.kinfo]=t.value;spaeter(k,false);return;}
   if(t.dataset.vtext!==undefined){vtDaten(k).texte[t.dataset.vtext]=t.value;spaeter(k,false);return;}
   if(t.id==='vt-m2mail'){vtDaten(k).mieter2Email=t.value.trim();spaeter(k,false);return;}
+  if(t.id==='vt-mbetreff'){vtDaten(k).mailBetreff=t.value;spaeter(k,false);return;}
+  if(t.id==='vt-mtext'){vtDaten(k).mailText=t.value;spaeter(k,false);return;}
   if(t.id==='vt-vname'){vtDaten(k).vermieter.name=t.value;spaeter(k,false);return;}
   if(t.id==='vt-vmail'){vtDaten(k).vermieter.email=t.value.trim();spaeter(k,false);return;}
   if(t.dataset.mafrage!==undefined){maDaten(k).fragen[t.dataset.mafrage]=t.value;spaeter(k,false);return;}
@@ -680,6 +762,11 @@ document.addEventListener('change',e=>{const t=e.target;if(!t.isConnected)return
   if(t.dataset&&t.dataset.vwahl){const k=K.find(x=>x.id===SEL);if(!k)return;const v=vtDaten(k);v.auswahl=v.auswahl.filter(x=>x!==t.dataset.vwahl);if(t.checked)v.auswahl.push(t.dataset.vwahl);speichern(k);setTimeout(panel);return;}
   if(t.dataset&&t.dataset.mawahl){const k=K.find(x=>x.id===SEL);if(!k||k.pid)return;const a=maDaten(k);a.auswahl=a.auswahl.filter(x=>x!==t.dataset.mawahl);if(t.checked)a.auswahl.push(t.dataset.mawahl);speichern(k);setTimeout(panel);return;}
   const k=K.find(x=>x.id===SEL);if(!k||k.pid)return;
+  if(t.id==='vt-m2name'){vtDaten(k).mieter2Name=t.value.trim();speichern(k,'Mieter 2 für den Vertrag: '+(t.value.trim()||'keiner'));setTimeout(panel);return;}
+  if(t.id==='vt-mailan'){const x=t.value.trim().toLowerCase();if(!x)return;const v=vtDaten(k),neu=/betreu/.test(x)?'betreuer':/miet/.test(x)?'mieter':null;if(!neu){toast('Bitte Mieter oder Betreuer wählen.');return;}if(v.mailAn!==neu){v.mailAn=neu;delete v.mailText;}speichern(k);setTimeout(panel);return;}
+  if(t.id==='vt-betr'){const x=(BETR||[]).find(b=>b.label===t.value.trim());k.betreuer=Object.assign({},k.betreuer||{},{name:t.value.trim()});if(x)k.betreuer.email=x.email;const v=vtDaten(k);delete v.mailText;speichern(k);setTimeout(panel);return;}
+  if(t.id==='vt-betrmail'){k.betreuer=Object.assign({},k.betreuer||{},{email:t.value.trim()});speichern(k);return;}
+  if(t.id==='vt-versand'){const x=t.value.trim().toLowerCase();if(!x)return;const v=vtDaten(k);if(/pdf/.test(x))v.versand='pdf';else if(/docu/.test(x))v.versand='docusign';else{toast('Bitte aus der Liste wählen.');return;}speichern(k);setTimeout(panel);return;}
   if(t.id==='f-obj'){const o=O.find(x=>objLabel(x)===t.value);if(!o){if(t.value)toast('Bitte eine Immobilie aus der Liste wählen.');return;}k.wohnung={objekt_id:o.id};speichern(k);setTimeout(()=>{zeileNeu(k);panel();});return;}
   if(t.id==='f-ein'){const o=k.wohnung&&objVon(k.wohnung.objekt_id);const ei=o&&E.find(x=>x.objekt_id===o.id&&einLabel(x)===t.value);if(!ei){if(t.value)toast('Bitte eine Einheit aus der Liste wählen.');return;}
     k.wohnung={objekt_id:o.id,einheit_id:ei.id,label:o.kz+' '+ei.bezeichnung+' · '+(o.strasse||o.name||'')};speichern(k,'Wohnung gewählt: '+k.wohnung.label);setTimeout(()=>{zeileNeu(k);panel();});return;}
@@ -716,6 +803,10 @@ document.addEventListener('click',async e=>{const t=e.target;
     if(w==='msaab'&&k){if(!darfFreigeben())return;if(!confirm('Mieterselbstauskunft ablehnen? Der Mietinteressent wird ins Archiv gelegt.'))return;k.archiv={grund:'Selbstauskunft abgelehnt',am:HEUTE,von:ICH};k.seit=new Date().toISOString();await speichern(k,'Mieterselbstauskunft abgelehnt');SEL=null;render();toast('Abgelehnt und ins Archiv gelegt.');syncUndLaden();return;}
     if(w==='unterschreiben'&&k){unterschreiben(k);return;}
     if(w==='vtsenden'&&k){vtSenden(k);return;}
+    if(w==='vtpdferst'&&k){vtPdfErstellen(k);return;}
+    if(w==='vtmail'&&k){vtMailSenden(k);return;}
+    if(w==='vtmailstd'&&k){const v=vtDaten(k);delete v.mailText;delete v.mailBetreff;speichern(k);panel();return;}
+    if(w==='vtpdfauf'&&k){const v=vtDaten(k);if(v.pdfErstellt)dateiOeffnen(v.pdfErstellt.pfad);return;}
     if(w==='masenden'&&k){maSenden(k);return;}
     if(w==='vormiete'&&k){const c=kalk(k);if(!confirm('Die Beträge des letzten Mietverhältnisses erneut als Miete alt und als Startwerte übernehmen? Die jetzigen Beträge werden überschrieben.'))return;POS.forEach(([p])=>{c.pos[p].neu='';});delete c.vormiete;vormiete(k,true);return;}
     if(w==='matext'&&k){const a=maDaten(k);delete a.betreff;delete a.text;speichern(k);panel();return;}
