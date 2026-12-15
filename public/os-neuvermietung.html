@@ -231,9 +231,30 @@ async function unterschreiben(k){if(k.pid)return;const f=fehlt(k);if(f.length){t
   try{await mieterkontoAnlegen(k);}catch(e){BUSY='';render();toast('Mieterkonto nicht angelegt: '+(e.message||e),8000);return;}
   if(k.spalte!=='unterschrieben'){k.spalte='unterschrieben';k.seit=new Date().toISOString();}
   await speichern(k,'Mietvertrag unterschrieben – Mieterkonto angelegt');eriSync(k);
+  try{await vormieterArchiv(k);}catch(x){toast('Ordner des Vormieters nicht verschoben: '+(x.message||x),8000);}
   try{await dokumenteUebernehmen(k,true);}catch(x){}
   let hinweis='';try{const r=await api('/api/neuvermietung',{aktion:'einzug',id:k.id});if(r&&r.einzug){k.asana=k.asana||{};k.asana.einzug=r.einzug;}else if(r&&r.hinweis)hinweis=r.hinweis;}catch(e){hinweis='Asana-Projekt nicht angelegt: '+(e.message||e);}
   BUSY='';render();toast(hinweis||'Mieterkonto angelegt und Asana-Projekt 03_EINZUG erstellt.',hinweis?9000:5000);}
+/* Ordner des Vormieters derselben Wohnung (01 Aktuelle Mieter) ins Archiv – ehemalige Mieter verschieben,
+   nur wenn sein Mieterkonto ein Mietende vor dem neuen Mietbeginn hat; vorher Rückfrage. Es wird nichts gelöscht. */
+async function vormieterArchiv(k){const e=k.wohnung&&einVon(k.wohnung.einheit_id),o=e&&objVon(e.objekt_id),beginn=kalk(k).beginn;if(!e||!o||!beginn)return;
+  const pre=(OsDateiname.einheit(e.bezeichnung)+'_').toUpperCase();
+  const r=await api('/api/onedrive',{aktion:'mieterordner',kz:o.kz});if(!r||!r.basis)return;
+  const akt=(r.ordner||[]).filter(f=>!f.archiv&&String(f.name).toUpperCase().startsWith(pre));if(!akt.length)return;
+  const [mk,ed]=await Promise.all([sb.from('os_docs').select('pfad,data').eq('app','oc').like('pfad','mietkonten/%'),sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/mietkonten-edit').maybeSingle()]);
+  const E=(ed.data&&ed.data.data&&ed.data.data.e)||{},kand=[];
+  for(const f of akt){for(const row of (mk.data||[])){const d=row.data||{};if(d.obj!==o.kz||d.pid===k.pid)continue;const x=E[d.pid]||{};const od=x.od||d.od||'';if(od!==f.pfad)continue;
+      const bis=/^\d{4}-\d{2}-\d{2}/.test(String(x.bis||''))?String(x.bis).slice(0,10):/^\d{4}-\d{2}-\d{2}/.test(String(d.bis||''))?String(d.bis).slice(0,10):'';
+      if(bis&&bis<beginn)kand.push({f,pid:d.pid,bis,name:x.mieter||d.mieter||f.name});}}
+  if(!kand.length)return;
+  if(!confirm('Ordner des Vormieters ins Archiv verschieben?\n\n'+kand.map(c=>c.f.name+' (Auszug '+dmy(c.bis)+')').join('\n')+'\n\nnach „02 Mieter/02 Archiv – ehemalige Mieter“. Es wird nichts gelöscht.'))return;
+  for(const c of kand){const neu=String(c.f.name).replace(/_bis \d{4}-\d{2}-\d{2}$/,'')+'_bis '+c.bis;
+    const v=await api('/api/onedrive',{aktion:'verschieben',pfad:c.f.pfad,ziel:r.basis+'/02 Mieter/02 Archiv – ehemalige Mieter',name:neu});
+    const {data:cur}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/mietkonten-edit').maybeSingle();const doc=(cur&&cur.data)||{e:{}};doc.e=doc.e||{};doc.e[c.pid]=Object.assign({},doc.e[c.pid]||{},{od:v.pfad});
+    await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/mietkonten-edit',data:doc,updated_at:new Date().toISOString()});
+    const ts=new Date().toISOString();try{await sb.from('os_docs').upsert({app:'oc',pfad:'historie/'+c.pid+'__'+Date.now(),data:{pid:c.pid,id:c.pid+'__'+Date.now(),d:ts,erfasst:ts,art:'Änderung',t:'Mieterordner ins Archiv – ehemalige Mieter verschoben (Neuvermietung '+nameVoll(k)+'): '+neu,by:ICH||'unbekannt',manuell:false},updated_at:ts});}catch(x){}
+    (k.verlauf=k.verlauf||[]).push({t:ts,von:ICH,text:'Ordner des Vormieters ins Archiv verschoben: '+neu});}
+  await speichern(k);toast(kand.length===1?'Ordner des Vormieters ins Archiv verschoben.':kand.length+' Ordner ins Archiv verschoben.');}
 function fehlt(k){const c=kalk(k),f=[];if(!k.name&&!k.vorname)f.push('Name');if(!k.wohnung||!k.wohnung.einheit_id)f.push('Wohnung');if(!c.beginn)f.push('Mietbeginn');if(!posWert(c,'kalt','neu'))f.push('Kaltmiete');return f;}
 
 /* Mieterkonto im OS anlegen: erscheint in Mieterkonten, beim Objekt und in den Übergabeprotokollen */

@@ -1777,10 +1777,22 @@ async function akteAblegen(mk,ordner,name,blob,typ){
   const {error}=await sb.storage.from('mieterakten').upload(p,blob,{contentType:typ||blob.type||undefined,upsert:true}); if(error) throw error; return {pfad:p}; }
 async function odOeffnen(id,dl){ const w=window.open('','_blank'); try{ const r=await odApi({aktion:'link',id}); const u=dl?(r.download||r.web):(r.web||r.download); if(w) w.location.href=u; else window.open(u,'_blank'); }catch(e){ if(w) w.close(); toast(e.message||String(e)); } }
 
+/* Auszug: Mieterordner bekommt „_bis Datum“ im Namen; ist das Auszugsdatum erreicht, kommt er ins Archiv – ehemalige Mieter */
+const OD_ARCH='02 Archiv – ehemalige Mieter', ODAUS={};
+const odBisName=(name,bis)=>String(name).replace(/_bis \d{4}-\d{2}-\d{2}$/,'')+'_bis '+bis;
+async function odAuszug(pid,still){ const mk=MK[pid]; if(!mk||OD.status!=='ok') return; const p=odPfad(mk), bis=String(ed(mk).bis||'').slice(0,10);
+  if(!p||!/^\d{4}-\d{2}-\d{2}$/.test(bis)||!p.includes('/02 Mieter/')) return;
+  const name=p.split('/').pop(), neu=odBisName(name,bis), imArchiv=p.includes('/'+OD_ARCH+'/'), insArchiv=!imArchiv&&bis<=today;
+  if(neu===name&&!insArchiv) return; ODAUS[pid]=true;
+  const ziel=insArchiv?p.split('/02 Mieter/')[0]+'/02 Mieter/'+OD_ARCH:p.split('/').slice(0,-1).join('/');
+  try{ const r=await odApi({aktion:'verschieben',pfad:p,ziel,name:neu}); ODA[pid]=null; ODK[mk.obj]=null;
+    saveEdit(pid,{od:r.pfad},still?false:(insArchiv?'Mieterordner ins Archiv verschoben.':'Mieterordner umbenannt.'),(insArchiv?'Mieterordner ins Archiv – ehemalige Mieter verschoben: ':'Mieterordner umbenannt: ')+r.pfad.split('/').pop()); }
+  catch(e){ toast('Mieterordner nicht verschoben: '+(e.message||e),8000); } }
 function akteBox(x){ const mk=x.mk;
   if(OD.status===null){ odPruefen(); return docsBox(x); }
   if(OD.status!=='ok') return docsBox(x).replace('</summary>','</summary><div class="note warnbox">OneDrive nicht verbunden: '+esc(OD.fehler)+' – Ablage im OS wird genutzt.</div>');
   const p=odPfad(mk);
+  { const bis=String(ed(mk).bis||'').slice(0,10); if(p&&!ODAUS[mk.pid]&&p.includes('/01 Aktuelle Mieter/')&&/^\d{4}-\d{2}-\d{2}$/.test(bis)&&(!p.split('/').pop().endsWith('_bis '+bis)||bis<=today)){ ODAUS[mk.pid]=true; setTimeout(()=>odAuszug(mk.pid),0); } }
   let h='<details class="card docs sec" data-sec="docs"'+(SEC.docs?' open':'')+'><summary class="ch">Dokumente<span class="sub">OneDrive: '+esc(p?p.split('/').slice(-1)[0]:'noch kein Mieterordner zugeordnet')+'</span></summary>';
   if(!p||ODSEL[mk.pid]){ const K=ODK[mk.obj];
     if(!K||K==='lade'){ if(!K) odLadeOrdner(mk); return h+'<div class="sub">Suche Mieterordner in OneDrive …</div></details>'; }
@@ -2633,7 +2645,7 @@ document.addEventListener('click',async e=>{ const t=e.target.closest('button,tr
     const altB=String(alt.betreuer||'').trim(), neuB=String(neu.betreuer||'').trim(); if(altB!==neuB) neu.betreuerSeit=neuB?isoHeute():'';
     const log=diff.length?'Mieterdaten geändert – '+diff.join('; '):false;
     if(altB&&altB!==neuB){ BFRAGE={pid:M.sel,neu,log,altB,neuB,altSeit:alt.betreuerSeit||''}; render(); return; }
-    saveEdit(M.sel,neu,'Mieterdaten gespeichert.',log); return; }
+    saveEdit(M.sel,neu,'Mieterdaten gespeichert.',log); if('bis' in neu){ const pid0=M.sel; ODAUS[pid0]=false; setTimeout(()=>odAuszug(pid0),300); } return; }
   if(t.dataset.bfrage){ const F=BFRAGE; BFRAGE=null; if(!F||t.dataset.bfrage==='abbr'){ render(); if(F) toast('Nichts gespeichert.'); return; }
     let log=F.log; if(t.dataset.bfrage==='ja'){ F.neu.betreuerAlt=[{name:F.altB,von:F.altSeit,bis:isoHeute()}].concat(ed(MK[F.pid]).betreuerAlt||[]); log=(log||'Mieterdaten geändert')+'; bisheriger Betreuer archiviert: '+F.altB; }
     saveEdit(F.pid,F.neu,'Mieterdaten gespeichert.',log); return; } });
