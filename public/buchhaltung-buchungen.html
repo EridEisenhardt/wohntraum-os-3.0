@@ -1280,7 +1280,7 @@ async function belDupPruefen(d){ const f=d.file, nm=norm(f.name);
   const os=(BOS||[]).find(x=>norm(x.name)===nm); d.dup=os?{id:os.id,name:os.name,pfad:'',p:os.p}:null; render(); }
 async function belDupZuordnen(i){ const d=BEL.L[i], it=items().find(x=>x.id===BEL.id); if(!d||!d.dup||!it) return;
   const bl=(it.tx.bl||[]).slice(); if(!bl.some(b=>b.od===d.dup.id)) bl.push(Object.assign({od:d.dup.id,n:d.dup.name,pfad:d.dup.pfad,am:new Date().toISOString().slice(0,10)},d.dup.p?{p:d.dup.p}:{}));
-  BEL.L.splice(i,1); if(!BEL.L.length) BEL={id:'',L:[],busy:'',fehler:''}; await writeTx(it.doc,it.ix,{bl}); toast('Vorhandenen Beleg aus der Belegablage zugeordnet – nichts doppelt gespeichert.'); render(); }
+  BEL.L.splice(i,1); if(!BEL.L.length) BEL={id:'',L:[],busy:'',fehler:''}; await writeTx(it.doc,it.ix,{bl}); bvErfAuto([d.dup.id]); toast('Vorhandenen Beleg aus der Belegablage zugeordnet – nichts doppelt gespeichert.'); render(); }
 async function belNurOS(i){ const d=BEL.L[i], it=items().find(x=>x.id===BEL.id); if(!d||!it||!sb) return; const f=d.file;
   BEL.busy='Speichere im OS …'; render();
   try{ const path='belege/'+year+'/'+Date.now().toString(36)+'_'+String(f.name).replace(/[^A-Za-z0-9._-]+/g,'_');
@@ -1356,7 +1356,7 @@ async function belAblegen(){ const it=items().find(x=>x.id===BEL.id); if(!it){ B
     catch(e){ toast(d.file.name+': '+(e.message||e)); } }
   BEL.busy='';
   if(neuOS.length){ BOS=BOS.concat(neuOS); bvOsNeu(); try{ await saveStamm('belegeos',{liste:BOS}); }catch(e){ toast('Fehler beim Speichern der Belegliste.'); } }
-  if(n){ await writeTx(it.doc,it.ix,{bl}); if(weg.length&&sb) sb.storage.from('belege').remove(weg).catch(()=>{}); if(absGeaendert){ absMap=absNeu; saveStamm('belegabsender',{map:absNeu}); } }
+  if(n){ await writeTx(it.doc,it.ix,{bl}); bvErfAuto(neuOS.map(x=>x.id)); if(weg.length&&sb) sb.storage.from('belege').remove(weg).catch(()=>{}); if(absGeaendert){ absMap=absNeu; saveStamm('belegabsender',{map:absNeu}); } }
   if(!BEL.L.length) BEL={id:'',L:[],busy:'',fehler:''};
   const list=sortiert(filtered(items())), i=list.findIndex(x=>x.id===it.id), nx=n&&!BEL.L.length&&U.status==='beleg'?(list[i+1]||list[i-1]):null;
   toast(n?(n===1?'Beleg':n+' Belege')+' im OS gespeichert.'+(nx?' Weiter zur nächsten Buchung ohne Beleg.':''):'Nichts abgelegt.');
@@ -1436,6 +1436,7 @@ function spVorschlag(f,idx){ if(f.betrag==null) return null; const L=(idx.get(Ma
 function spZuordnen(f,it){ if(!canWrite){ toast('Nur Lesezugriff.'); return Promise.resolve(); } const bl=(it.tx.bl||[]).slice(); if(bl.some(b=>b.od===f.id)) return Promise.resolve();
   bl.push(Object.assign({od:f.id,n:f.name,pfad:f.pfad,am:new Date().toISOString().slice(0,10)},f.p?{p:f.p}:{})); const patch={bl}; if(it.tx.ol){ patch.ol=0; patch.olg=''; }
   if(istNeu(it)&&!it.split&&it.tx.b<0){ const z=belegKonto(f); if(z) Object.assign(patch,{m:1,ok:1,k:z.k,s:z.s,ka:z.ka,o:z.o,u:z.u||'',kv:''}); }
+  if(tab!=='belege') bvErfAuto([f.id]);
   return writeTx(it.doc,it.ix,patch); }
 /* Konto aus dem Beleg: Objekt aus Kürzel/Ordner, Art aus dem Ordner (04 Betriebskosten, 05 Instandhaltung, 07 WEG) */
 function belegKonto(f){ const p='/'+String(f.pfad||f.rel||'')+'/';
@@ -1990,6 +1991,10 @@ const bvErf=f=>ERF.has(f.id)||(!!ERFBIS&&!!bvEing(f)&&bvEing(f)<=ERFBIS&&!ERFNEI
 async function bvErfSetzen(f,an){ const m={}; for(const [k,v] of ERF) m[k]=v; const nein=new Set(ERFNEIN);
   if(an){ m[f.id]={am:new Date().toISOString().slice(0,10),von:(typeof ICH!=='undefined'&&ICH)||''}; nein.delete(f.id); } else { delete m[f.id]; if(ERFBIS&&bvEing(f)&&bvEing(f)<=ERFBIS) nein.add(f.id); }
   ERF=new Map(Object.entries(m)); ERFNEIN=nein; render(); try{ await saveStamm('belegerfasst',{map:m,bis:ERFBIS,nein:[...nein]}); }catch(e){ toast('Nicht gespeichert: '+(e.message||e)); } }
+/* Beleg unter Buchungen hochgeladen oder zugeordnet: gilt unter Belege gleich als erfasst (Kachel Offen bzw. Bezahlt statt Zuordnen) */
+async function bvErfAuto(ids){ ids=(ids||[]).filter(id=>id&&!ERF.has(id)); if(!ids.length) return; const m={}; for(const [k,v] of ERF) m[k]=v; const nein=new Set(ERFNEIN), heute=new Date().toISOString().slice(0,10);
+  for(const id of ids){ m[id]={am:heute,von:(typeof ICH!=='undefined'&&ICH)||'',quelle:'buchung'}; nein.delete(id); }
+  ERF=new Map(Object.entries(m)); ERFNEIN=nein; try{ await saveStamm('belegerfasst',{map:m,bis:ERFBIS,nein:[...nein]}); }catch(e){ toast('Erfasst-Haken nicht gespeichert: '+(e.message||e)); } }
 /* Von Hand eingetragene Beträge für Belege ohne Betrag im Dateinamen: stamm/belegbetrag {map:{od:{betrag,am,von,n}}} */
 function bvBetragAnwenden(){ const S=[].concat(SP.dateien||[],...Object.values(BV.FL||{}).map(F=>F.dateien||[]));
   for(const f of S){ if(f.bName===undefined||f.bName!=null) continue; const m=BBETR[f.id]; f.betrag=m?m.betrag:null; f.bMan=!!m; } }
