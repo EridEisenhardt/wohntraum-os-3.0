@@ -204,8 +204,15 @@ function autoAlle(){const L=[];
       L.push({k:'an:'+ma.id,t:'Anmeldung: '+nm(ma)+', '+f+(ma.beschaeftigung?', '+ma.beschaeftigung:'')+' ab '+dmy(ma.eintrittsdatum)+(l?' ('+l+')':'')+(DOKS.some(d=>d.mitarbeiter_id===ma.id&&!d.gesendet_am&&(d.pfad||d.od_id))?'. Unterlagen im Anhang.':'')});}
     if(imM(ma.austrittsdatum,JAHR,MONAT))L.push({k:'ab:'+ma.id,t:'Abmeldung: '+nm(ma)+', '+f+' zum '+dmy(ma.austrittsdatum)});
     DOKS.filter(d=>d.mitarbeiter_id===ma.id&&istAend(d)&&imM(d.gueltig_ab,JAHR,MONAT)).forEach(d=>
-      L.push({k:'ae:'+d.id,t:'Vertragsänderung: '+nm(ma)+', '+f+' ab '+dmy(d.gueltig_ab)+': '+lohnTxt(d.monatslohn,d.stundenlohn)+((d.pfad||d.od_id)?'. Änderungsvertrag im Anhang.':'')}));});
+      L.push({k:'ae:'+d.id,t:'Vertragsänderung: '+nm(ma)+', '+f+' ab '+dmy(d.gueltig_ab)+': '+lohnTxt(d.monatslohn,d.stundenlohn)+((d.pfad||d.od_id)?'. Änderungsvertrag im Anhang.':'')}));
+    if(!imM(ma.eintrittsdatum,JAHR,MONAT)) dokeDesMonats(ma).filter(d=>!istAend(d)).forEach(d=>L.push({k:'dk:'+d.id,t:dokZeile(ma,f,d)}));});
   return L;}
+/* weitere Dokumente aus der Personalakte (z. B. Lohnpfändung, Kündigung): noch nicht gesendet oder mit dieser Lohntabelle gesendet */
+function dokeDesMonats(ma){const mit=(infDoc().gesendet||{}).doks||[];const e=mEnd(JAHR,MONAT);
+  return DOKS.filter(d=>d.mitarbeiter_id===ma.id&&(d.pfad||d.od_id)&&(mit.includes(d.id)||(!d.gesendet_am&&String(d.datum||d.created_at||'').slice(0,10)<=e)));}
+function dokZeile(ma,f,d){const dt=d.datum?' vom '+dmy(d.datum):'';
+  if(/pfändung|überweisungsbeschluss/i.test(d.art))return 'Lohnpfändung: '+nm(ma)+', '+f+'. Pfändungs- und Überweisungsbeschluss'+dt+', bitte in der Lohnabrechnung berücksichtigen. Beschluss im Anhang.';
+  return d.art+': '+nm(ma)+', '+f+dt+'. Im Anhang.';}
 const infDoc=()=>DOCS['lohntabelle/'+ym(JAHR,MONAT)]||{};
 function autoOffen(){const u=infDoc().autoUebernommen||[];return autoAlle().filter(x=>!u.includes(x.k));}
 function infoZeilen(){return autoOffen().map(x=>x.t).concat(String(infDoc().infos||'').split('\n').map(x=>x.trim()).filter(Boolean));}
@@ -413,7 +420,7 @@ async function mailSenden(){const an=$('ml-an').value.trim();if(!an){toast('Bitt
     await api('/api/postfach',{aktion:'senden',modus:'neu',an,betreff:$('ml-betreff').value,text:$('ml-text').value,anhaenge:anh});
     const jetzt=new Date().toISOString();
     if(gew.length){await sb.from('mitarbeiter_dokumente').update({gesendet_am:jetzt}).in('id',gew.map(d=>d.id));gew.forEach(d=>d.gesendet_am=jetzt);}
-    await infosSpeichern(null,{gesendet:{am:jetzt,an}});mailZu();renderLT();toast('Mail an den Steuerberater gesendet');
+    await infosSpeichern(null,{gesendet:{am:jetzt,an,doks:gew.map(d=>d.id)}});mailZu();renderLT();toast('Mail an den Steuerberater gesendet');
   }catch(e){toast('Fehler: '+(e.message||e));btn.disabled=false;btn.textContent='Jetzt senden';}}
 
 /* ---------- Stundenzettel einlesen ---------- */
