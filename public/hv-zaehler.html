@@ -82,7 +82,7 @@ const ZTYPEN=['Stromzähler allgemein','Stromzähler WE','Stromzähler Zwischenz
 const ANLAESSE=['Ablesung','Jahresende','Jahresanfang','Zwischenablesung','Einzug','Auszug'];
 let OBJ=[],EIN=[],Z=[],ZS=[],ICH='',TAB='liste';
 const F={obj:'',typ:'',q:'',jahr:false,aus:false,fehlt:false};
-const JA={jahr:'',nurOffen:false};
+const JA={jahr:'',nurOffen:false}; let JAZ={}; /* Ablesezeitraum je Jahr: os_docs oc/stamm/jahresablesung {zeitraum:{2027:{von,bis}}} */
 let OFFEN={},VERL={},DET={};
 const A={obj:'',einh:'__alle',datum:heute(),anlass:'Ablesung',fotos:{},fertig:{},werte:{},notizen:{}};
 
@@ -94,7 +94,7 @@ async function laden(){
   const ids=Z.map(x=>x.id);for(let i=0;i<ids.length;i+=150){const {data}=await sb.from('objekt_zaehlerstaende').select('*').in('zaehler_id',ids.slice(i,i+150)).order('datum',{ascending:false}).order('created_at',{ascending:false});ZS=ZS.concat(data||[]);}
   $('dlObj').innerHTML=objListe().map(x=>'<option value="'+esc(objLabel(x))+'">').join('');
   $('dlTyp').innerHTML=[...new Set(ZTYPEN.concat(Z.map(x=>x.typ).filter(Boolean)))].map(t=>'<option value="'+esc(t)+'">').join('');
-  versListe(); await auftraegeLaden(); if(window.__zP){const zid=window.__zP;window.__zP='';if(Z.some(z=>z.id===zid))setTimeout(()=>ablesenEinzeln(zid),0);} if(window.__objP){const o=objVon(window.__objP);if(o){F.obj=objLabel(o);OFFEN[o.id]=true;}window.__objP='';}
+  versListe(); await jaLaden(); await auftraegeLaden(); if(window.__zP){const zid=window.__zP;window.__zP='';if(Z.some(z=>z.id===zid))setTimeout(()=>ablesenEinzeln(zid),0);} if(window.__objP){const o=objVon(window.__objP);if(o){F.obj=objLabel(o);OFFEN[o.id]=true;}window.__objP='';}
   $('dlAnl').innerHTML=ANLAESSE.map(t=>'<option value="'+esc(t)+'">').join('');
   render();
 }
@@ -109,9 +109,13 @@ function quelle(s){if(!s)return '';if(s.uebergabe_id)return '<a class="lnk" href
 const alt=s=>!s||(Date.now()-new Date(s.datum).getTime())>365*864e5;
 
 /* ---------- Jahresablesung: Status, was im Ablesezeitraum schon erfasst ist ----------
-   Ablesung Anfang des Jahres J für den Stichtag 31.12. des Vorjahres. Erfasst = ein Stand mit Datum vom 01.12. des Vorjahres bis 31.03. J. */
+   Ablesung Anfang des Jahres J für den Stichtag 31.12. des Vorjahres. Erfasst = ein Stand mit Datum im Ablesezeitraum (einstellbar, Standard 01.01. bis 31.01. J). */
+async function jaLaden(){ try{ const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/jahresablesung').maybeSingle(); JAZ=((data&&data.data)||{}).zeitraum||{}; }catch(e){ JAZ={}; } }
+async function jaZeitraum(feld,wert){ const J=jaJahr(), z=Object.assign({von:jaVon(),bis:jaBis()},JAZ[J]||{}); if(!/^\d{4}-\d{2}-\d{2}$/.test(wert||'')){ toast('Bitte ein gültiges Datum eintragen.'); render(); return; } z[feld]=wert; if(z.von>z.bis){ toast('Das Ende muss nach dem Beginn liegen.'); render(); return; }
+  const neu=Object.assign({},JAZ,{[J]:z}); const {error}=await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/jahresablesung',data:{zeitraum:neu},updated_at:new Date().toISOString()},{onConflict:'app,pfad'});
+  if(error){ toast('Nicht gespeichert: '+error.message); return; } JAZ=neu; render(); toast('Ablesezeitraum '+J+' gespeichert.'); }
 const jaJahr=()=>{ if(JA.jahr) return JA.jahr; const d=new Date(); return String(d.getMonth()>=6?d.getFullYear()+1:d.getFullYear()); };
-const jaVon=()=>(Number(jaJahr())-1)+'-12-01', jaBis=()=>jaJahr()+'-03-31';
+const jaVon=()=>(JAZ[jaJahr()]||{}).von||jaJahr()+'-01-01', jaBis=()=>(JAZ[jaJahr()]||{}).bis||jaJahr()+'-01-31';
 const jaZaehler=oid=>Z.filter(z=>z.aktiv!==false&&z.jahresablesung&&(!oid||String(z.object_id)===String(oid))&&(objVon(z.object_id)||{}).status!=='Verkauft');
 const jaStandZ=zid=>staende(zid).find(s=>s.datum>=jaVon()&&s.datum<=jaBis())||null;
 const jaStand=oid=>{ const L=jaZaehler(oid); return {n:L.length,e:L.filter(z=>jaStandZ(z.id)).length}; };
@@ -119,7 +123,8 @@ function renderJahr(){
   const J=jaJahr(), alle=jaZaehler(), erf=alle.filter(z=>jaStandZ(z.id)).length, offen=alle.length-erf;
   let h='<div class="bar"><label>Jahresablesung<input class="inp" list="dlJa" value="'+esc(J)+'" onchange="JA.jahr=(this.value.match(/20\\d\\d/)||[\'\'])[0];render()" style="width:120px"></label><datalist id="dlJa">'+[0,1,2].map(i=>'<option value="'+(new Date().getFullYear()+1-i)+'">').join('')+'</datalist>'
     +'<label class="cb"><input type="checkbox" '+(JA.nurOffen?'checked':'')+' onchange="JA.nurOffen=this.checked;render()"> nur offene Zähler zeigen</label>'
-    +'<div class="mut" style="margin-left:auto">Stichtag 31.12.'+(Number(J)-1)+' · zählt als erfasst: Stand vom '+dfmt(jaVon())+' bis '+dfmt(jaBis())+'</div></div>';
+    +'<label>Ablesezeitraum von<input class="inp" type="date" value="'+esc(jaVon())+'" onchange="jaZeitraum(\'von\',this.value)"></label><label>bis<input class="inp" type="date" value="'+esc(jaBis())+'" onchange="jaZeitraum(\'bis\',this.value)"></label>'
+    +'<div class="mut" style="margin-left:auto">Stichtag 31.12.'+(Number(J)-1)+' · als erfasst zählt nur ein Stand im Ablesezeitraum</div></div>';
   h+='<div class="kpis"><div class="kpi"><b>'+alle.length+'</b><span>Zähler mit Jahresablesung</span></div><div class="kpi"><b class="ok">'+erf+'</b><span>erfasst</span></div><div class="kpi"><b class="'+(offen?'warn':'ok')+'">'+offen+'</b><span>noch offen</span></div><div class="kpi"><b>'+(alle.length?Math.round(erf/alle.length*100):0)+' %</b><span>erledigt</span></div></div>';
   const objs=OBJ.filter(o=>jaZaehler(o.id).length).sort((a,b)=>nat(a.kz,b.kz));
   if(!objs.length){$('main').innerHTML=h+'<div class="empty">Keine Zähler mit Jahresablesung.</div>';return;}
