@@ -525,6 +525,11 @@ async function abschliessen(){if(BUSY)return;
     let pdfOd=null;const od=PR.pid?(MKE[PR.pid]||{}).od:'';
     if(od){try{const ziel=od+'/'+(PR.typ==='Auszug'?'06 Mietende':'01 Mietbeginn');pdfOd=await odHochladen(ziel,name,blob);pdfOd.pfad=ziel+'/'+name;}catch(e){hinw.push('OneDrive: '+(e.message||e));}}
     try{const n=await zaehlerUebernehmen();if(n)hinw.push(n+' Zählerstand'+(n===1?'':'e')+' übernommen');}catch(e){hinw.push('Zählerstände: '+(e.message||e));}
+    /* Auszug: neue Anschrift ins Mieterkonto (für Mahnung/Inkasso) und in offene Betriebskostenabrechnungen (Anschrift nach Auszug) übernehmen */
+    if(PR.typ==='Auszug'&&PR.pid){const adr=String((D.mieter||{}).adresse||'').trim();if(adr){try{const {data}=await sb.from('os_docs').select('data').eq('app','oc').eq('pfad','stamm/mietkonten-edit').maybeSingle();const doc=(data&&data.data)||{e:{}};doc.e=doc.e||{};
+      doc.e[PR.pid]=Object.assign({},doc.e[PR.pid]||{},{anschriftNeu:adr});const {error:e1}=await sb.from('os_docs').upsert({app:'oc',pfad:'stamm/mietkonten-edit',data:doc,updated_at:new Date().toISOString()},{onConflict:'app,pfad'});if(e1)throw e1;MKE=doc.e;
+      let nb=0;try{const {data:bm}=await sb.from('bk_mietverhaeltnisse').update({anschrift:adr}).eq('mk_pid',PR.pid).or('anschrift.is.null,anschrift.eq.').select('id');nb=(bm||[]).length;}catch(e){}
+      hinw.push('Neue Anschrift ins Mieterkonto'+(nb?' und in '+nb+' Betriebskostenabrechnung'+(nb===1?'':'en'):'')+' übernommen');}catch(e){hinw.push('Neue Anschrift nicht übernommen: '+(e.message||e));}}}
     if(PR.pid){try{const ts=new Date(),id=PR.pid+'__'+ts.getTime()+rid().slice(0,3);
       await sb.from('os_docs').upsert({app:'oc',pfad:'historie/'+id,data:{pid:PR.pid,id,d:PR.datum,erfasst:ts.toISOString(),art:'Übergabeprotokoll',t:'Übergabeprotokoll '+PR.typ+' erstellt'+(pdfOd?' und im Mieterordner abgelegt':'')+': '+name+(D.wgb_pdf&&mitWgb?' · Wohnungsgeberbestätigung: '+D.wgb_pdf.name:''),by:ICH||'unbekannt',mail:ICHMAIL,uid:ICHID,manuell:false},updated_at:ts.toISOString()});}catch(e){}}
     const zeile={status:'Abgeschlossen',pdf_pfad:pfad,pdf_od:pdfOd,daten:D,abgeschlossen_am:new Date().toISOString(),updated_at:new Date().toISOString()};
