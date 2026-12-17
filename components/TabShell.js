@@ -138,12 +138,27 @@ export default function TabShell() {
   // Reiter mit der Maus verschieben: nur die Reihenfolge in der Leiste ändert sich (pos), die Seiten bleiben geladen
   const [zieh, setZieh] = useState(null)
   const [ziel, setZiel] = useState(null)
-  const reihe = tabs.map((t, i) => Object.assign({ _i: i }, t)).sort((a, b) => (fest.includes(b.key) - fest.includes(a.key)) || ((a.pos || a._i + 1) - (b.pos || b._i + 1)))
+  // Angeheftete (FEST) Reiter: feste Reihenfolge gemäß gespeicherter FEST-Liste (ändert sich nur durch manuelles Ziehen/Anheften).
+  // Übrige Reiter: nach pos (bzw. Öffnungsreihenfolge).
+  const reihe = tabs.map((t, i) => Object.assign({ _i: i }, t)).sort((a, b) => {
+    const fa = fest.includes(a.key), fb = fest.includes(b.key)
+    if (fa !== fb) return fb ? 1 : -1
+    if (fa && fb) return fest.indexOf(a.key) - fest.indexOf(b.key)
+    return (a.pos || a._i + 1) - (b.pos || b._i + 1)
+  })
   const ablegen = (k, vor) => {
     if (!zieh || zieh === k) return
     const keys = reihe.map(t => t.key).filter(x => x !== zieh)
     let i = keys.indexOf(k); if (!vor) i++
     keys.splice(i, 0, zieh)
+    // Neue Reihenfolge der angehefteten Reiter dauerhaft speichern (nur so ändert sich ihre Reihenfolge)
+    const neueFestKeys = keys.filter(x => fest.includes(x))
+    if (neueFestKeys.length) {
+      const L = festLesen(); const byKey = {}; L.forEach(x => { byKey[x.key] = x })
+      const reordered = neueFestKeys.map(x => byKey[x]).filter(Boolean)
+      L.forEach(x => { if (!neueFestKeys.includes(x.key)) reordered.push(x) })
+      festSchreiben(reordered); setFest(reordered.map(x => x.key))
+    }
     setTabs(alt => alt.map(t => Object.assign({}, t, { pos: keys.indexOf(t.key) + 1 })))
   }
 
