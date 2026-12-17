@@ -260,10 +260,32 @@
   }
 
   // Eine Vorlage befüllen → Uint8Array (Formular bleibt bearbeitbar)
+  // Kommentare (FreeText) in den Vorlagen mit festen Beträgen für Strom oder WLAN, z. B. „40,00€ Strom“:
+  // Kommentar entfernen und an derselben Stelle den Betrag aus der Kalkulation eintragen (leer, wenn dort nichts steht)
+  function notizenAktualisieren(doc, V, font) {
+    const L = lib(), N = L.PDFName.of, farbe = L.rgb(0.05, 0.1, 0.35)
+    for (const p of doc.getPages()) {
+      const A = p.node.lookup(N('Annots')); if (!A || typeof A.size !== 'function') continue
+      for (let i = A.size() - 1; i >= 0; i--) {
+        const d = doc.context.lookup(A.get(i)); if (!d || typeof d.get !== 'function') continue
+        const typ = d.get(N('Subtype')); if (!typ || String(typ) !== '/FreeText') continue
+        const c = d.get(N('Contents')); const txt = c && typeof c.decodeText === 'function' ? c.decodeText() : ''
+        const art = /strom/i.test(txt) ? 'strom' : /wlan/i.test(txt) ? 'wlan' : ''
+        if (!art || !/\d/.test(txt)) continue
+        const r = d.get(N('Rect')); const R = r && typeof r.asArray === 'function' ? r.asArray().map(x => x.asNumber()) : null
+        A.remove(i)
+        if (!R || !zahl(V[art])) continue
+        const w = eur(V[art]) + (art === 'strom' ? ' € Strom' : ' € WLAN'), g = 9
+        p.drawText(w, { x: Math.min(R[0], R[2]) + 2, y: (R[1] + R[3]) / 2 - g / 3, size: g, font, color: farbe })
+      }
+    }
+  }
+
   async function ausfuellen(id, vorlageBytes, D, A, bilder) {
     const L = lib(), V = aufbereiten(D, A), doc = await L.PDFDocument.load(vorlageBytes)
     felderAusSeiten(doc)
     const font = await doc.embedFont(L.StandardFonts.Helvetica)
+    notizenAktualisieren(doc, V, font)
     const F = await FUELLEN[id](doc, V, zeichner(doc, font), bilder || {})
     if (F && F.fertig) F.fertig(font)
     return doc.save()
