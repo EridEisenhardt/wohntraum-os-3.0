@@ -2939,15 +2939,18 @@ const irObjListe=()=>objekte.map(o=>({kz:o.kz,ges:o.ges})).concat(OBJV||[]).sort
 const irPlus=(d,n)=>{ const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()+n); return x.toISOString().slice(0,10); };
 function irOeffnen(f,art0){ irObjLaden(); const OL=irObjListe(); const alt=BOFF[f.id]||{}; const obj=alt.obj!=null?alt.obj:(OL.some(o=>o.kz===f.pre)?f.pre:(f.bereich==='obj'?bvObjKz(f):''));
   const ges=alt.ges||((OL.find(o=>o.kz===obj)||{}).ges)||['EE','WT','KiBo'].find(g=>g.toLowerCase()===String(f.pre||'').toLowerCase())||'', d=alt.datum||bvDatum(f)||'';
-  BV.ir={f,ks:alt.ks||'',art:art0||alt.art||'inst',ges,obj:obj||'',abs:alt.abs||f.abs||'',datum:d,betrag:alt.betrag!=null?fnum.format(alt.betrag):(f.betrag!=null?fnum.format(f.betrag):''),faellig:alt.faellig||(d?irPlus(d,14):''),notiz:alt.notiz||'',neu:!BOFF[f.id],lese:BOFF[f.id]?'':'Lese die Rechnung …'};
+  BV.ir={f,ks:alt.ks||'',art:art0||alt.art||'inst',ges,obj:obj||'',abs:alt.abs||f.abs||'',rnr:alt.rnr||'',datum:d,betrag:alt.betrag!=null?fnum.format(alt.betrag):(f.betrag!=null?fnum.format(f.betrag):''),faellig:alt.faellig||(d?irPlus(d,14):''),notiz:alt.notiz||'',neu:!BOFF[f.id],lese:BOFF[f.id]?'':'Lese die Rechnung …'};
   BV.menu=''; render();
   if(!BOFF[f.id]) belText(f).then(t=>{ const a=BV.ir; if(!a||a.f!==f) return;
       const m=t.match(/(?:zahlbar\s+bis(?:\s+zum)?|fällig\s+(?:am|bis)|Zahlungsziel[^0-9]{0,20}|bis\s+spätestens(?:\s+zum)?|Fälligkeit(?:sdatum)?[^0-9]{0,10})\s*(\d{1,2}\.\d{1,2}\.\d{2,4})/i);
       if(m&&abIso(m[1])&&!a.faelligEdit) a.faellig=abIso(m[1]);
       else { const tg=t.match(/innerhalb\s+(?:von\s+)?(\d{1,3})\s+Tagen/i); if(tg&&a.datum&&!a.faelligEdit) a.faellig=irPlus(a.datum,Number(tg[1])); }
       if(!a.betrag&&!a.betragEdit){ const b=t.match(/(?:Gesamtbetrag|Rechnungsbetrag|Endbetrag|Gesamtsumme|zu zahlen(?:der Betrag)?)[^0-9]{0,40}(\d{1,3}(?:\.\d{3})*,\d{2})/i); if(b) a.betrag=b[1]; }
+      if(!a.rnr&&!a.rnrEdit){ const r=t.match(/Rechnungs(?:-?\s*Nr\.?|nummer|-?\s*Nummer)\s*[:.#]?\s*([A-Z0-9][A-Z0-9\-\/.]{2,})/i); if(r) a.rnr=r[1].replace(/\.$/,''); }
       a.lese='Aus der Rechnung gelesen – bitte prüfen.'; irNeu(); })
-    .catch(err=>{ const a=BV.ir; if(!a||a.f!==f) return; a.lese='Rechnung nicht gelesen – bitte die Felder prüfen.'; irNeu(); }); }
+    .catch(err=>{ const a=BV.ir; if(!a||a.f!==f) return; a.lese='Rechnung nicht gelesen – bitte die Felder prüfen.'; irNeu(); });
+  /* bereits erfasste Rechnung ohne Rechnungsnummer: nur die Nummer aus der Rechnung lesen */
+  else if(!alt.rnr) belText(f).then(t=>{ const a=BV.ir; if(!a||a.f!==f||a.rnr||a.rnrEdit) return; const r=t.match(/Rechnungs(?:-?\s*Nr\.?|nummer|-?\s*Nummer)\s*[:.#]?\s*([A-Z0-9][A-Z0-9\-\/.]{2,})/i); if(r){ a.rnr=r[1].replace(/\.$/,''); a.lese='Rechnungsnummer aus der Rechnung gelesen – bitte prüfen und speichern.'; irNeu(); } }).catch(()=>{}); }
 function irNeu(){ const el=$('ir-dlg'); if(!el){ render(); return; } const a=document.activeElement, id=a&&a.id; el.outerHTML=irHtmlDlg(); const n=id&&$(id); if(n&&!n.hasAttribute('list')) n.focus(); }
 function irHtmlDlg(){ const a=BV.ir; if(!a) return ''; const fld=(l,inner,cls)=>'<label class="ab-f'+(cls?' '+cls:'')+'">'+l+inner+'</label>';
   let h='<section class="bv-dlg ab-dlg" id="ir-dlg" role="dialog" aria-label="Offene Rechnung"><div class="bv-dh"><b>'+(a.neu?'Offene Rechnung erfassen':'Offene Rechnung bearbeiten')+'</b><button class="bb-lnk" data-irzu="1">Schließen</button></div><div class="bv-db ab-db">';
@@ -2959,6 +2962,7 @@ function irHtmlDlg(){ const a=BV.ir; if(!a) return ''; const fld=(l,inner,cls)=>
   if(a.art==='umbau'){ const K=umbLaufend(a.obj); if(!a.ks&&K.length===1) a.ks=K[0].id; const ku=UMB.find(u=>u.id===a.ks);
     h+=fld('Kostenstelle (Umbau)',K.length||ku?'<input type="text" id="ir-ks" list="ir-ks-l" value="'+esc(ku?umbLab(ku):'')+'" autocomplete="off"><datalist id="ir-ks-l">'+K.map(u=>'<option value="'+esc(umbLab(u))+'"></option>').join('')+'</datalist>':'<span class="sub" style="text-transform:none;font-weight:400;letter-spacing:0">'+(a.obj?'Für '+esc(a.obj)+' ist noch kein Umbau angelegt (Hausverwaltung › Umbau &amp; Sanierung).':'Bitte zuerst das Objekt wählen.')+'</span>'); }
   h+=fld('Absender / Handwerker','<input type="text" id="ir-abs" value="'+esc(a.abs)+'" autocomplete="off">');
+  h+=fld('Rechnungsnummer','<input type="text" id="ir-rnr" value="'+esc(a.rnr||'')+'" autocomplete="off">');
   h+=fld('Rechnungsdatum','<input type="date" id="ir-datum" value="'+esc(a.datum)+'">');
   h+=fld('Betrag brutto (€)','<input type="text" id="ir-betrag" inputmode="decimal" value="'+esc(a.betrag)+'" autocomplete="off">');
   h+=fld('Fällig am','<input type="date" id="ir-faellig" value="'+esc(a.faellig)+'">');
@@ -2972,7 +2976,7 @@ async function irSpeichern(){ const a=BV.ir; if(!a||a.busy) return; const b=abBe
   const ges=a.obj?((OL.find(o=>o.kz===a.obj)||{}).ges||a.ges):a.ges; if(!['EE','WT','KiBo'].includes(ges)){ toast('Bitte die Gesellschaft wählen (EE, WT oder KiBo).'); return; }
   if(a.art==='umbau'&&umbLaufend(a.obj).length&&!a.ks){ toast('Bitte die Kostenstelle des Umbaus wählen.'); return; }
   a.busy=true; irNeu();
-  const map=Object.assign({},BOFF,{[a.f.id]:{od:a.f.id,n:a.f.name,art:a.art,ks:a.art==='umbau'?(a.ks||''):'',ges,obj:a.obj||'',abs:String(a.abs||'').trim(),datum:a.datum||'',betrag:b,faellig:a.faellig,notiz:String(a.notiz||'').trim(),am:new Date().toISOString().slice(0,10),von:(typeof ICH!=='undefined'&&ICH)||''}});
+  const map=Object.assign({},BOFF,{[a.f.id]:{od:a.f.id,n:a.f.name,art:a.art,ks:a.art==='umbau'?(a.ks||''):'',ges,obj:a.obj||'',abs:String(a.abs||'').trim(),rnr:String(a.rnr||'').trim(),datum:a.datum||'',betrag:b,faellig:a.faellig,notiz:String(a.notiz||'').trim(),am:new Date().toISOString().slice(0,10),von:(typeof ICH!=='undefined'&&ICH)||''}});
   try{ await saveStamm('belegoffen',{map}); BOFF=map; BV.ir=null; render(); toast('Offene Rechnung gespeichert – erscheint im FinanzBlick im Monat '+abMonTxt(a.faellig)+'.'); rechnungenSnapshot().catch(()=>{}); }
   catch(e){ a.busy=false; irNeu(); toast('Nicht gespeichert: '+(e.message||e)); } }
 async function irWeg(){ const a=BV.ir; if(!a) return; const map=Object.assign({},BOFF); delete map[a.f.id];
@@ -2998,7 +3002,7 @@ document.addEventListener('change',e=>{ const t=e.target, a=BV.ir; if(!a||!t.id|
   else if(k==='faellig'){ a.faellig=v; a.faelligEdit=true; }
   else { a[k]=t.value; if(k==='betrag') a.betragEdit=true; return; }
   setTimeout(irNeu,0); });
-document.addEventListener('input',e=>{ const t=e.target, a=BV.ir; if(!a||!t.id||!t.id.startsWith('ir-')) return; const k=t.id.slice(3); if(['abs','betrag','notiz'].includes(k)){ a[k]=t.value; if(k==='betrag') a.betragEdit=true; } });
+document.addEventListener('input',e=>{ const t=e.target, a=BV.ir; if(!a||!t.id||!t.id.startsWith('ir-')) return; const k=t.id.slice(3); if(['abs','rnr','betrag','notiz'].includes(k)){ a[k]=t.value; if(k==='betrag') a.betragEdit=true; if(k==='rnr') a.rnrEdit=true; } });
 document.addEventListener('focusin',e=>{ const t=e.target; if(t&&['ir-art','ir-obj','ir-ges','ir-ks'].includes(t.id)){ t.dataset.alt=t.value; t.value=''; } });
 document.addEventListener('focusout',e=>{ const t=e.target; if(t&&['ir-art','ir-obj','ir-ges','ir-ks'].includes(t.id)&&!t.value&&t.dataset.alt) t.value=t.dataset.alt; });
 document.addEventListener('click',e=>{ const t=e.target.closest('[data-irzu],button[data-irok],button[data-irweg],button[data-bvir],button[data-bvupir]'); if(!t) return; const d=t.dataset;
