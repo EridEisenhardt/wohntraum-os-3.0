@@ -63,7 +63,7 @@ tr.dz td{background:var(--surf2);padding:4px 12px 14px}
 @media (max-width:700px){.main{padding:12px}.hdr{padding:12px}.tabs{margin-left:0}.kgrid{grid-template-columns:1fr}}
 </style></head><body>
 <div class="hdr"><div><div class="hdr-title">Zähler</div><div class="hdr-sub">Alle Zähler der Objekte · Zählerstände mit Foto · Stände aus Übergabeprotokollen</div></div>
-  <div class="tabs"><button data-t="liste" class="on">Übersicht</button><button data-t="ablesen">Ablesen</button></div></div>
+  <div class="tabs"><button data-t="liste" class="on">Übersicht</button><button data-t="ablesen">Ablesen</button><button data-t="jahr">Jahresablesung</button></div></div>
 <div class="main" id="main"><div class="empty">Lade Zähler …</div></div>
 <div class="toast" id="toast"></div>
 <datalist id="dlObj"></datalist><datalist id="dlVers"></datalist><datalist id="dlTyp"></datalist><datalist id="dlAnl"></datalist>
@@ -82,6 +82,7 @@ const ZTYPEN=['Stromzähler allgemein','Stromzähler WE','Stromzähler Zwischenz
 const ANLAESSE=['Ablesung','Jahresende','Jahresanfang','Zwischenablesung','Einzug','Auszug'];
 let OBJ=[],EIN=[],Z=[],ZS=[],ICH='',TAB='liste';
 const F={obj:'',typ:'',q:'',jahr:false,aus:false,fehlt:false};
+const JA={jahr:'',nurOffen:false};
 let OFFEN={},VERL={},DET={};
 const A={obj:'',einh:'__alle',datum:heute(),anlass:'Ablesung',fotos:{},fertig:{},werte:{},notizen:{}};
 
@@ -106,6 +107,34 @@ const staende=zid=>ZS.filter(s=>s.zaehler_id===zid);
 const letzter=zid=>staende(zid)[0]||null;
 function quelle(s){if(!s)return '';if(s.uebergabe_id)return '<a class="lnk" href="/hausverwaltung/uebergaben?id='+encodeURIComponent(s.uebergabe_id)+'" target="_top">'+esc(s.anlass||'Übergabe')+'</a>'+(s.notiz?'<div class="mut">'+esc(s.notiz)+'</div>':'');return esc(s.anlass||'');}
 const alt=s=>!s||(Date.now()-new Date(s.datum).getTime())>365*864e5;
+
+/* ---------- Jahresablesung: Status, was im Ablesezeitraum schon erfasst ist ----------
+   Ablesung Anfang des Jahres J für den Stichtag 31.12. des Vorjahres. Erfasst = ein Stand mit Datum vom 01.12. des Vorjahres bis 31.03. J. */
+const jaJahr=()=>{ if(JA.jahr) return JA.jahr; const d=new Date(); return String(d.getMonth()>=6?d.getFullYear()+1:d.getFullYear()); };
+const jaVon=()=>(Number(jaJahr())-1)+'-12-01', jaBis=()=>jaJahr()+'-03-31';
+const jaZaehler=oid=>Z.filter(z=>z.aktiv!==false&&z.jahresablesung&&(!oid||String(z.object_id)===String(oid))&&(objVon(z.object_id)||{}).status!=='Verkauft');
+const jaStandZ=zid=>staende(zid).find(s=>s.datum>=jaVon()&&s.datum<=jaBis())||null;
+const jaStand=oid=>{ const L=jaZaehler(oid); return {n:L.length,e:L.filter(z=>jaStandZ(z.id)).length}; };
+function renderJahr(){
+  const J=jaJahr(), alle=jaZaehler(), erf=alle.filter(z=>jaStandZ(z.id)).length, offen=alle.length-erf;
+  let h='<div class="bar"><label>Jahresablesung<input class="inp" list="dlJa" value="'+esc(J)+'" onchange="JA.jahr=(this.value.match(/20\\d\\d/)||[\'\'])[0];render()" style="width:120px"></label><datalist id="dlJa">'+[0,1,2].map(i=>'<option value="'+(new Date().getFullYear()+1-i)+'">').join('')+'</datalist>'
+    +'<label class="cb"><input type="checkbox" '+(JA.nurOffen?'checked':'')+' onchange="JA.nurOffen=this.checked;render()"> nur offene Zähler zeigen</label>'
+    +'<div class="mut" style="margin-left:auto">Stichtag 31.12.'+(Number(J)-1)+' · zählt als erfasst: Stand vom '+dfmt(jaVon())+' bis '+dfmt(jaBis())+'</div></div>';
+  h+='<div class="kpis"><div class="kpi"><b>'+alle.length+'</b><span>Zähler mit Jahresablesung</span></div><div class="kpi"><b class="ok">'+erf+'</b><span>erfasst</span></div><div class="kpi"><b class="'+(offen?'warn':'ok')+'">'+offen+'</b><span>noch offen</span></div><div class="kpi"><b>'+(alle.length?Math.round(erf/alle.length*100):0)+' %</b><span>erledigt</span></div></div>';
+  const objs=OBJ.filter(o=>jaZaehler(o.id).length).sort((a,b)=>nat(a.kz,b.kz));
+  if(!objs.length){$('main').innerHTML=h+'<div class="empty">Keine Zähler mit Jahresablesung.</div>';return;}
+  objs.forEach(o=>{ const zs=jaZaehler(o.id), st=jaStand(o.id), fertig=st.e===st.n, key='ja'+o.id, offenD=OFFEN[key]!=null?OFFEN[key]:false;
+    if(JA.nurOffen&&fertig) return;
+    h+='<details class="obj"'+(offenD?' open':'')+' ontoggle="OFFEN[\''+key+'\']=this.open;if(this.open&&!this.querySelector(\'table\'))render()"><summary><span class="kz">'+esc(o.kz)+'</span><span class="adr">'+esc((o.strasse||'')+(o.ort?', '+o.ort:''))+'</span><span class="rechts"><span class="'+(fertig?'ok':'warn')+'" style="font-weight:700">'+(fertig?'fertig':'offen')+' · '+st.e+' von '+st.n+' erfasst</span>'
+      +(fertig?'':' <button class="btn kl" onclick="event.preventDefault();ablesenStart(\''+o.id+'\')">Ablesen</button>')+'</span></summary><div class="inner">';
+    if(offenD){ const L=zs.filter(z=>!JA.nurOffen||!jaStandZ(z.id)).sort((a,b)=>{const ga=a.unit_id?einLabel(a.unit_id):'',gb=b.unit_id?einLabel(b.unit_id):'';return (ga===''?-1:gb===''?1:nat(ga,gb))||nat(a.typ,b.typ)||nat(a.nummer,b.nummer);});
+      h+='<table class="zt"><colgroup><col style="width:18%"><col style="width:26%"><col style="width:18%"><col style="width:20%"><col style="width:18%"></colgroup><thead><tr><th>Einheit</th><th>Zählertyp</th><th>Zählernummer</th><th>Stand '+esc(J)+'</th><th></th></tr></thead><tbody>';
+      L.forEach(z=>{ const s=jaStandZ(z.id);
+        h+='<tr><td>'+esc(einLabel(z.unit_id))+'</td><td>'+esc(z.typ||'')+'</td><td>'+esc(z.nummer||'—')+'</td><td>'+(s?'<span class="ok">'+zfmt(s.wert)+' am '+dfmt(s.datum)+'</span>'+(s.erfasst_von?'<div class="mut">'+esc(s.erfasst_von)+'</div>':''):'<span class="warn">offen</span>')+'</td>'
+          +'<td style="white-space:nowrap">'+(s?'':'<button class="btn ab" onclick="ablesenEinzeln(\''+z.id+'\')">Ablesen</button>')+'</td></tr>'; });
+      h+='</tbody></table>'; }
+    h+='</div></details>'; });
+  $('main').innerHTML=h; }
 
 /* ---------- Übersicht ---------- */
 function gefiltert(){const q=F.q.trim().toLowerCase();
@@ -214,7 +243,7 @@ function neuDialog(oid){const o=objVon(oid)||{};
    +'<label>Zählernummer<input class="inp" id="nN"></label><label>Standort<input class="inp" id="nS" placeholder="z. B. Keller links"></label>'
    +'<label>Versorger<input class="inp" id="nV" list="dlVers"></label><label>Kundennummer<input class="inp" id="nK"></label>'
    +'<label>Anfangsstand (optional)<input class="inp" id="nW" inputmode="decimal"></label><label>Datum<input class="inp" type="date" id="nD" value="'+heute()+'"></label>'
-   +'<label class="cb"><input type="checkbox" id="nJ"> Jahresablesung</label></div><div class="mut" id="nH"></div>'
+   +'<label class="cb"><input type="checkbox" id="nJ" checked> Jahresablesung</label></div><div class="mut" id="nH"></div>'
    +'<div class="dakt" style="justify-content:flex-end"><button class="btn zw" onclick="zu()">Abbrechen</button><button class="btn" id="nOk">Speichern</button></div>');
   $('nOk').onclick=async function(){const uid=einIdVon(oid,dv('nE'));if(uid===undefined){$('nH').innerHTML='<span class="warn">Diese Einheit gibt es im Objekt nicht.</span>';return;}
     const typ=dv('nT');if(!typ){$('nH').innerHTML='<span class="warn">Bitte den Zählertyp angeben.</span>';return;}
@@ -318,7 +347,8 @@ function ablesenEinzeln(zid){const z=Z.find(x=>x.id===zid);if(!z)return;A.obj=z.
 function renderAblesen(){
   if(!A.obj){let h='<div class="mut" style="margin-bottom:12px;font-size:15px">Objekt wählen</div><div class="ogrid">';
     objListe().filter(o=>Z.some(z=>String(z.object_id)===String(o.id)&&z.aktiv!==false)).forEach(o=>{const n=Z.filter(z=>String(z.object_id)===String(o.id)&&z.aktiv!==false).length;const d=Z.filter(z=>String(z.object_id)===String(o.id)&&z.aktiv!==false&&(letzter(z.id)||{}).datum===heute()).length;
-      h+='<button class="obtn" onclick="A.obj=\''+o.id+'\';A.einh=\'__alle\';A.nur=\'\';render()"><b>'+esc(o.kz)+'</b><span>'+esc(o.strasse||'')+'</span><br><span>'+n+' Zähler'+(d?' · heute '+d+' erfasst':'')+'</span></button>';});
+      const js=jaStand(o.id);
+      h+='<button class="obtn" onclick="A.obj=\''+o.id+'\';A.einh=\'__alle\';A.nur=\'\';render()"><b>'+esc(o.kz)+'</b><span>'+esc(o.strasse||'')+'</span><br><span>'+n+' Zähler'+(d?' · heute '+d+' erfasst':'')+'</span>'+(js.n?'<br><span class="'+(js.e===js.n?'ok':'warn')+'">Jahresablesung '+jaJahr()+': '+js.e+' von '+js.n+'</span>':'')+'</button>';});
     $('main').innerHTML=h+'</div>';return;}
   const o=objVon(A.obj)||{};const zs=Z.filter(z=>String(z.object_id)===String(A.obj)&&z.aktiv!==false);
   const gr=[...new Set(zs.map(z=>z.unit_id||''))].sort((a,b)=>a===''?-1:b===''?1:nat(einLabel(a),einLabel(b)));
@@ -358,7 +388,7 @@ async function foto(p){let b='objekt-zaehler',pf=p;if(/^uebergaben\//.test(p)){b
 /* ---------- Rahmen ---------- */
 function tabsSetzen(){document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===TAB));}
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;if(TAB==='ablesen'){A.nur='';}tabsSetzen();render();});
-function render(){if(TAB==='ablesen')renderAblesen();else renderListe();}
+function render(){if(TAB==='ablesen')renderAblesen();else if(TAB==='jahr')renderJahr();else renderListe();}
 /* Auswahlfelder: beim Anklicken leeren, damit alle Optionen sichtbar sind */
 document.addEventListener('focusin',e=>{const t=e.target;if(t.matches&&t.matches('input[list]')){t.dataset.alt=t.value;t.value='';}});
 document.addEventListener('focusout',e=>{const t=e.target;if(t.matches&&t.matches('input[list]')&&t.value===''&&t.dataset.alt){t.value=t.dataset.alt;}});
