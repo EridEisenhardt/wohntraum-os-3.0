@@ -215,6 +215,7 @@ tr.sum td{border-top:2px solid var(--text);font-weight:700;background:#fafbfd}
             <option value="12">monatlich</option>
             <option value="4">vierteljährlich</option>
             <option value="1">jährlich</option>
+            <option value="endfaellig">endfällig (Zinsen am Laufzeitende)</option>
           </select>
         </div>
       </div>
@@ -366,7 +367,7 @@ function params(){
     zbDate: ($('zbDate')?$('zbDate').value:''),
     veDate: ($('veDate')?$('veDate').value:''),
     aus:$('aus').value,
-    perJahr:parseInt($('zahlweise').value)||12, sicher:$('sicher').value.trim(),
+    perJahr:($('zahlweise').value==='endfaellig'?1:(parseInt($('zahlweise').value)||12)), zinsEndfaellig:($('zahlweise').value==='endfaellig'), sicher:$('sicher').value.trim(),
     dnr:$('dnr').value.trim(),
     zweck:($('zweck')?$('zweck').value.trim():''),
     methode:($('methode')?$('methode').value:'act/365'),
@@ -401,7 +402,7 @@ async function aufstockPick(){
   if(AUFSTOCK.zins!=null)$('zins').value=AUFSTOCK.zins;
   if(AUFSTOCK.tilg!=null&&AUFSTOCK.tilg!==0)$('tilg').value=AUFSTOCK.tilg;
   if(AUFSTOCK.methode&&$('methode'))$('methode').value=AUFSTOCK.methode;
-  if(meta){ if(meta.art)$('art').value=meta.art; if(meta.aus)$('aus').value=meta.aus; if(meta.laufzeitMon){ $('laufzeit').value=meta.laufzeitMon; $('lzEinheit').value='m'; } }
+  if(meta){ if(meta.art)$('art').value=meta.art; if(meta.aus)$('aus').value=meta.aus; if(meta.laufzeitMon){ $('laufzeit').value=meta.laufzeitMon; $('lzEinheit').value='m'; } if(meta.zahlweise&&$('zahlweise'))$('zahlweise').value=meta.zahlweise; }
   const alt=Number(AUFSTOCK.aktuell||AUFSTOCK.betrag||0);
   $('aufstockInfo').innerHTML='Aktueller Darlehensstand: <b>'+eur(alt)+'</b>'+(AUFSTOCK.status?' · Status '+bvEsc(AUFSTOCK.status):'');
   $('erhoehung').value=0;
@@ -431,14 +432,18 @@ function computeSchedule(p){
   const periods=[];
   let n=0;
   const nurEnde = (p.art==='endfaellig' || p.art==='zinsfrei');
+  const zinsEnde = !!p.zinsEndfaellig; let accrued=0;
   while(n<maxPer && (nurEnde ? n<totalPer : bal>0.005)){
     const interest=(p.art==='zinsfrei')?0:bal*i;
     let principal;
     if(p.art==='annuitaet'){ principal=pay-interest; if(principal>bal)principal=bal; if(principal<0)principal=0; }
     else if(p.art==='tilgung'){ principal=Math.min(principalFixed,bal); }
     else { principal=0; }
-    const payment=(p.art==='endfaellig')?interest:(p.art==='zinsfrei'?0:(interest+principal));
-    bal-=principal;
+    const newBal=bal-principal;
+    let payment;
+    if(zinsEnde){ accrued+=interest; const isLast = nurEnde ? (n>=totalPer-1) : (newBal<=0.005 || n>=maxPer-1); payment=principal+(isLast?accrued:0); }
+    else { payment=(p.art==='endfaellig')?interest:(p.art==='zinsfrei'?0:(interest+principal)); }
+    bal=newBal;
     periods.push({interest,principal,payment,bal:Math.max(bal,0)});
     n++;
   }
@@ -501,7 +506,7 @@ function lzText(p){
   return mo+' Monate ('+j.toFixed(1).replace('.',',')+' J.)';
 }
 function renderKpis(p,m){
-  const perLbl={12:'/Monat',4:'/Quartal',1:'/Jahr'}[p.perJahr];
+  const perLbl=p.zinsEndfaellig?' (endfällig)':{12:'/Monat',4:'/Quartal',1:'/Jahr'}[p.perJahr];
   const laufLbl = m.paidOff ? (m.periods/p.perJahr).toFixed(1).replace('.',',')+' Jahre' : (lzText(p)+' (Plan)');
   $('kpis').innerHTML=[
    ['Rate '+perLbl, eur2(m.ratePeriod), p.art==='tilgung'?'1. Periode (fallend)':(p.art==='endfaellig'?'nur Zinsen':(p.art==='zinsfrei'?'keine laufende Rate':'konstant'))],
@@ -522,7 +527,7 @@ function renderPlan(p,m){
   h+='</tbody>';
   $('planTbl').innerHTML=h;
   const artLbl={annuitaet:'Annuitätendarlehen',tilgung:'Tilgungsdarlehen',endfaellig:'Endfälliges Darlehen',zinsfrei:'Zins- und tilgungsfreies Darlehen'}[p.art];
-  $('planNote').textContent=`${artLbl} · ${p.zins.toLocaleString('de-DE',{minimumFractionDigits:2})} % p.a. · ${({12:'monatliche',4:'vierteljährliche',1:'jährliche'})[p.perJahr]} Zahlung · Auszahlung ${fmtD(p.aus)}. Werte gerundet.`;
+  $('planNote').textContent=`${artLbl} · ${p.zins.toLocaleString('de-DE',{minimumFractionDigits:2})} % p.a. · ${p.zinsEndfaellig?'endfällige':({12:'monatliche',4:'vierteljährliche',1:'jährliche'})[p.perJahr]} Zahlung · Auszahlung ${fmtD(p.aus)}. Werte gerundet.`;
 }
 
 function renderContract(){
@@ -544,7 +549,7 @@ function renderContract(){
     </div>`;
     return;
   }
-  const perWort={12:'monatlich',4:'vierteljährlich',1:'jährlich'}[p.perJahr];
+  const perWort=p.zinsEndfaellig?'endfällig (Zinsen am Laufzeitende)':{12:'monatlich',4:'vierteljährlich',1:'jährlich'}[p.perJahr];
   const endIso = p.aus ? addMonths(p.aus, p.laufzeitMon||0) : '';
   const typLbl = p.typ==='intern' ? 'Gesellschafter-/Konzerndarlehen' : (p.typ==='bank' ? 'Bankdarlehen (Annuitätendarlehen)' : 'Co-Investor-Darlehen');
   const pill = p.typ==='intern' ? '<span class="pill p-intern">Intern</span>' : (p.typ==='bank' ? '<span class="pill" style="background:rgba(24,95,165,.1);color:var(--accent)">Bank</span>' : '<span class="pill p-co">Co-Investor</span>');
@@ -705,7 +710,7 @@ async function saveLoan(){
     renderContract(); renderPlan(p,m);
     const vHtml=$('contract').innerHTML;
     const pHtml='<h2>Zins- und Tilgungsplan (Gesamtbetrag nach Erhöhung)</h2><p>'+($('planNote').textContent||'')+'</p><table class="plan">'+$('planTbl').innerHTML+'</table>';
-    const meta={aufstockung:true,dnr:p.dnr||null,bez:p.bez,geber:p.geber,nehmer:p.nehmer,betrag:p.betrag,betrag_alt:p.betragAlt,erhoehung:p.erhoehung,zins:upd.zins,art:p.art,laufzeitMon:p.laufzeitMon,aus:p.aus,datum:heute};
+    const meta={aufstockung:true,dnr:p.dnr||null,bez:p.bez,geber:p.geber,nehmer:p.nehmer,betrag:p.betrag,betrag_alt:p.betragAlt,erhoehung:p.erhoehung,zins:upd.zins,art:p.art,laufzeitMon:p.laufzeitMon,aus:p.aus,zahlweise:($('zahlweise')?$('zahlweise').value:'12'),datum:heute};
     const {error:e3}=await sb.from('loan_dokumente').insert({loan_id:AUFSTOCK.id,vertrag_html:vHtml,plan_html:pHtml,meta});
     if(e3){ toast('Erhöht, Nachtrag-Ablage fehlgeschlagen: '+e3.message); }
     else { toast('Darlehen Nr. '+(p.dnr||'—')+' um '+eur(p.erhoehung)+' erhöht · Nachtrag abgelegt ✓'); }
@@ -750,7 +755,7 @@ async function saveLoan(){
   const planHtml='<h2>Zins- und Tilgungsplan</h2>'
     +'<p>'+($('planNote').textContent||'')+'</p>'
     +'<table class="plan">'+$('planTbl').innerHTML+'</table>';
-  const meta={dnr:p.dnr||null,bez:p.bez,geber:p.geber,nehmer:p.nehmer,betrag:p.betrag,zins:rec.zins,art:p.art,laufzeitMon:p.laufzeitMon,aus:p.aus};
+  const meta={dnr:p.dnr||null,bez:p.bez,geber:p.geber,nehmer:p.nehmer,betrag:p.betrag,zins:rec.zins,art:p.art,laufzeitMon:p.laufzeitMon,aus:p.aus,zahlweise:($('zahlweise')?$('zahlweise').value:'12')};
   if(ins&&ins.id){
     let vertrag_pdf=null;
     if(EXT_FILE){
