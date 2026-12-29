@@ -696,19 +696,36 @@ function projSubsOf(id){return PROJSUBS.filter(s=>s.task_id===id).sort((a,b)=>(a
 function projTasksOf(sec){return projTasks().filter(t=>(t.abschnitt||null)===sec);}
 function projTaskCard(t){const sub=projSubsOf(t.id);const sd=sub.filter(s=>s.done).length;const over=t.faellig&&t.faellig<today&&t.status!=='erledigt';
   return `<div class="card" draggable="true" ondragstart="projDragTask(event,'${t.id}')" ondragover="event.preventDefault();event.stopPropagation();this.classList.add('pover')" ondragleave="this.classList.remove('pover')" ondrop="projDropOnTask(event,'${t.id}')" style="cursor:pointer;${t.status==='erledigt'?'background:#eafaf1;border-color:#bfe6cf;':''}" onclick="projOpenTask('${t.id}')"><div class="tt">${esc(t.titel)} <span title="Jahresrückblick: beenden / übertragen / stornieren / löschen" style="float:right;cursor:pointer;color:var(--muted);font-weight:700;padding:0 4px" onclick="event.stopPropagation();openZielAkt('${t.id}')">⋯</span></div><div class="meta">${stPill(t.status)}${t.faellig?`<span class="pill" style="${over?'color:var(--red);border-color:var(--red)':''}">📅 ${dfmt(t.faellig)}</span>`:''}${sub.length?`<span class="pill">☑ ${sd}/${sub.length}</span>`:''}</div></div>`;}
-function projCharts(done,total){
-  const offen=Math.max(total-done,0);
-  const pct=total?Math.round(done/total*100):0;
-  const r=30,c=2*Math.PI*r,off=c*(1-pct/100);
+function projCharts(C,total){
+  total=Math.max(total,1);
+  // Segmente in Reihenfolge; Erfüllt (grün) zuerst = Hauptzahl
+  const SEG=[
+    ['erfuellt','Erfüllt','✓','var(--green)'],
+    ['beendet','Beendet (teilw.)','📘','#4338ca'],
+    ['uebertragen','Folgejahr','➡️','#c2410c'],
+    ['geparkt','Ideenparkhaus','🅿️','#0f766e'],
+    ['storniert','Storniert','⊘','#9ca3af'],
+    ['offen','Offen','○','#e5e7eb'],
+  ];
+  const pctOf=v=>Math.round((v||0)/total*100);
+  const done=C.erfuellt||0, pct=pctOf(done);
+  // Mehrsegment-Donut
+  const r=30,c=2*Math.PI*r; let acc=0,arcs='';
+  SEG.forEach(([k,,,col])=>{const v=C[k]||0;if(v<=0)return;const frac=v/total,len=c*frac;
+    arcs+=`<circle cx="43" cy="43" r="${r}" fill="none" stroke="${col}" stroke-width="11" stroke-dasharray="${len.toFixed(2)} ${(c-len).toFixed(2)}" stroke-dashoffset="${(-acc*c).toFixed(2)}" transform="rotate(-90 43 43)"/>`;acc+=frac;});
   const donut=`<svg width="86" height="86" viewBox="0 0 86 86" style="flex:none">
-    <circle cx="43" cy="43" r="${r}" fill="none" stroke="var(--surf2)" stroke-width="11"/>
-    <circle cx="43" cy="43" r="${r}" fill="none" stroke="var(--green)" stroke-width="11" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 43 43)"/>
-    <text x="43" y="48" text-anchor="middle" font-size="19" font-weight="800" fill="currentColor">${pct}%</text></svg>`;
-  const tot=Math.max(total,1), dw=Math.round(220*done/tot);
-  const bars=`<div style="flex:1;min-width:200px">
-    <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span style="color:var(--green);font-weight:700">✓ Erfüllt: ${done}</span><span style="color:var(--muted)">Offen: ${offen}</span></div>
-    <div style="display:flex;height:22px;border-radius:7px;overflow:hidden;border:1px solid var(--line)"><div style="width:${dw}px;background:var(--green)"></div><div style="flex:1;background:var(--surf2)"></div></div>
-    <div style="font-size:11px;color:var(--muted);margin-top:5px">${done} von ${total} Zielen erfüllt</div></div>`;
+    <circle cx="43" cy="43" r="${r}" fill="none" stroke="#eef0f2" stroke-width="11"/>${arcs}
+    <text x="43" y="47" text-anchor="middle" font-size="18" font-weight="800" fill="var(--green)">${pct}%</text>
+    <text x="43" y="59" text-anchor="middle" font-size="8.5" fill="var(--muted)">erfüllt</text></svg>`;
+  // Gestapelter Balken über ALLE Kategorien
+  const segDiv=SEG.filter(([k])=>(C[k]||0)>0).map(([k,lbl,ic,col])=>`<div title="${ic} ${lbl}: ${C[k]} (${pctOf(C[k])}%)" style="width:${(100*(C[k]||0)/total).toFixed(2)}%;background:${col}"></div>`).join('');
+  // Legende: grün prominent, Rest mit Prozent
+  const leg=SEG.filter(([k])=>k!=='offen').filter(([k])=>(C[k]||0)>0||k==='erfuellt').map(([k,lbl,ic,col])=>
+    `<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;${k==='erfuellt'?'font-weight:700;color:var(--green)':'color:var(--muted)'}"><span style="width:9px;height:9px;border-radius:2px;background:${col};display:inline-block"></span>${ic} ${lbl}: ${C[k]||0} (${pctOf(C[k]||0)}%)</span>`).join('');
+  const legOffen=`<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted)"><span style="width:9px;height:9px;border-radius:2px;background:#cbd5e1;display:inline-block"></span>○ Offen: ${C.offen||0} (${pctOf(C.offen||0)}%)</span>`;
+  const bars=`<div style="flex:1;min-width:230px">
+    <div style="display:flex;height:22px;border-radius:7px;overflow:hidden;border:1px solid var(--line);background:#eef0f2">${segDiv}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:9px">${leg}${legOffen}</div></div>`;
   return `<div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:14px;background:var(--surf)">
     <div style="text-align:center"><div style="font-size:11px;color:var(--muted);font-weight:600;margin-bottom:4px">Erfüllungsgrad</div>${donut}</div>
     <div style="text-align:center;min-width:72px"><div style="font-size:11px;color:var(--muted);font-weight:600;margin-bottom:2px">Erfüllt</div><div style="font-size:30px;font-weight:800;color:var(--green);line-height:1">${done}</div><div style="font-size:11px;color:var(--muted)">von ${total}</div></div>
@@ -726,7 +743,9 @@ function projRender(){
   const ob=document.getElementById('proj_openonly');if(ob){ob.textContent=PROJOPENONLY?'👁 Erledigte einblenden':'👁 Nur offene zeigen';ob.classList.toggle('on',!PROJOPENONLY);}
   const body=document.getElementById('proj_body');
   if(!ts.length&&!secs.filter(s=>s.name).length){body.innerHTML='<div style="color:var(--muted);padding:24px;text-align:center">Keine Abschnitte/Aufgaben in diesem Projekt.</div>';return;}
-  const charts=akt.length?projCharts(done,akt.length):'';
+  const C={erfuellt:ts.filter(t=>t.status==='erledigt').length,beendet:ts.filter(t=>t.status==='beendet').length,uebertragen:nUeb,geparkt:nPark,storniert:nSto};
+  C.offen=Math.max(ts.length-(C.erfuellt+C.beendet+C.uebertragen+C.geparkt+C.storniert),0);
+  const charts=ts.length?projCharts(C,ts.length):'';
   const secLbl=s=>{const tl=projTasksOf(s.name);const d=tl.filter(t=>t.status==='erledigt').length;const ov=s.faellig&&s.faellig<today;
     return `${s.name?esc(s.name):'<span style="color:var(--muted)">Ohne Abschnitt</span>'}${s.faellig?` <span class="pill" style="${ov?'color:var(--red);border-color:var(--red)':''}">🎯 ${dfmt(s.faellig)}</span>`:''} <span class="pill">${d}/${tl.length}</span>`;};
   const secArgB=n=>(n==null?'':String(n)).replace(/'/g,"\\'");
