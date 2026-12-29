@@ -674,6 +674,24 @@ function projSubsOf(id){return PROJSUBS.filter(s=>s.task_id===id).sort((a,b)=>(a
 function projTasksOf(sec){return projTasks().filter(t=>(t.abschnitt||null)===sec);}
 function projTaskCard(t){const sub=projSubsOf(t.id);const sd=sub.filter(s=>s.done).length;const over=t.faellig&&t.faellig<today&&t.status!=='erledigt';
   return `<div class="card" draggable="true" ondragstart="projDragTask(event,'${t.id}')" ondragover="event.preventDefault();event.stopPropagation();this.classList.add('pover')" ondragleave="this.classList.remove('pover')" ondrop="projDropOnTask(event,'${t.id}')" style="cursor:pointer" onclick="projOpenTask('${t.id}')"><div class="tt">${esc(t.titel)}</div><div class="meta"><span class="pill" style="background:${t.status==='erledigt'?'#e7f6ef':'#fff'};color:${t.status==='erledigt'?'var(--green)':'var(--muted)'}">${STLBL[t.status||'todo']}</span>${t.faellig?`<span class="pill" style="${over?'color:var(--red);border-color:var(--red)':''}">📅 ${dfmt(t.faellig)}</span>`:''}${sub.length?`<span class="pill">☑ ${sd}/${sub.length}</span>`:''}</div></div>`;}
+function projCharts(done,total){
+  const offen=Math.max(total-done,0);
+  const pct=total?Math.round(done/total*100):0;
+  const r=30,c=2*Math.PI*r,off=c*(1-pct/100);
+  const donut=`<svg width="86" height="86" viewBox="0 0 86 86" style="flex:none">
+    <circle cx="43" cy="43" r="${r}" fill="none" stroke="var(--surf2)" stroke-width="11"/>
+    <circle cx="43" cy="43" r="${r}" fill="none" stroke="var(--green)" stroke-width="11" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 43 43)"/>
+    <text x="43" y="48" text-anchor="middle" font-size="19" font-weight="800" fill="currentColor">${pct}%</text></svg>`;
+  const tot=Math.max(total,1), dw=Math.round(220*done/tot);
+  const bars=`<div style="flex:1;min-width:200px">
+    <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span style="color:var(--green);font-weight:700">✓ Erfüllt: ${done}</span><span style="color:var(--muted)">Offen: ${offen}</span></div>
+    <div style="display:flex;height:22px;border-radius:7px;overflow:hidden;border:1px solid var(--line)"><div style="width:${dw}px;background:var(--green)"></div><div style="flex:1;background:var(--surf2)"></div></div>
+    <div style="font-size:11px;color:var(--muted);margin-top:5px">${done} von ${total} Zielen erfüllt</div></div>`;
+  return `<div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:14px;background:var(--surf)">
+    <div style="text-align:center"><div style="font-size:11px;color:var(--muted);font-weight:600;margin-bottom:4px">Erfüllungsgrad</div>${donut}</div>
+    <div style="text-align:center;min-width:72px"><div style="font-size:11px;color:var(--muted);font-weight:600;margin-bottom:2px">Erfüllt</div><div style="font-size:30px;font-weight:800;color:var(--green);line-height:1">${done}</div><div style="font-size:11px;color:var(--muted)">von ${total}</div></div>
+    ${bars}</div>`;
+}
 function projRender(){
   const ts=projTasks();
   const done=ts.filter(t=>t.status==='erledigt').length;
@@ -682,12 +700,13 @@ function projRender(){
   document.getElementById('proj_stats').innerHTML=`${secs.filter(s=>s.name).length} Abschnitte · ${ts.length} Aufgaben · <b style="color:var(--green)">${done}</b> erledigt${over?` · <b style="color:var(--red)">${over}</b> überfällig`:''}`;
   const body=document.getElementById('proj_body');
   if(!ts.length&&!secs.filter(s=>s.name).length){body.innerHTML='<div style="color:var(--muted);padding:24px;text-align:center">Keine Abschnitte/Aufgaben in diesem Projekt.</div>';return;}
+  const charts=ts.length?projCharts(done,ts.length):'';
   const secLbl=s=>{const tl=projTasksOf(s.name);const d=tl.filter(t=>t.status==='erledigt').length;const ov=s.faellig&&s.faellig<today;
     return `${s.name?esc(s.name):'<span style="color:var(--muted)">Ohne Abschnitt</span>'}${s.faellig?` <span class="pill" style="${ov?'color:var(--red);border-color:var(--red)':''}">🎯 ${dfmt(s.faellig)}</span>`:''} <span class="pill">${d}/${tl.length}</span>`;};
   const secArgB=n=>(n==null?'':String(n)).replace(/'/g,"\\'");
   if(PROJVIEW==='board'){
     // Spalten = Abschnitte (wie Asana-Board)
-    body.innerHTML='<div class="cols" style="min-height:200px">'+secs.map(s=>{
+    body.innerHTML=charts+'<div class="cols" style="min-height:200px">'+secs.map(s=>{
       const list=projTasksOf(s.name);
       return `<div class="col" ondragover="event.preventDefault();this.classList.add('psecover')" ondragleave="this.classList.remove('psecover')" ondrop="projHeaderDrop(event,'${secArgB(s.name)}')"><div class="col-h"><span style="flex:1">${secLbl(s)}</span></div>${list.map(projTaskCard).join('')||'<div style="color:var(--muted);font-size:12px;padding:6px">—</div>'}<button class="btn sec sm" style="margin:6px" onclick="projAddTask('${secArgB(s.name)}')">+ Aufgabe</button></div>`;
     }).join('')+'</div>'
@@ -696,7 +715,7 @@ function projRender(){
   }
   // Liste – Abschnitt → Aufgaben → Unteraufgaben
   const secArg=n=>(n==null?'':String(n)).replace(/'/g,"\\'");
-  body.innerHTML=secs.map(s=>{
+  body.innerHTML=charts+secs.map(s=>{
     const list=projTasksOf(s.name);
     const tasksHtml=list.map(t=>{
       const sub=projSubsOf(t.id);const sd=sub.filter(x=>x.done).length;
