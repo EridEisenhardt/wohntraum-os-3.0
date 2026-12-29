@@ -1,8 +1,8 @@
 'use client'
 import { useState, useEffect } from 'react'
 export default function JahreszielePage() {
-  const [src,setSrc]=useState('/eric-privat-jahresziele.html?v=20261229d')
-  useEffect(()=>{ setSrc('/eric-privat-jahresziele.html?v=20261229d'+(window.location.search?'&'+window.location.search.slice(1):'')) },[])
+  const [src,setSrc]=useState('/eric-privat-jahresziele.html?v=20261229e')
+  useEffect(()=>{ setSrc('/eric-privat-jahresziele.html?v=20261229e'+(window.location.search?'&'+window.location.search.slice(1):'')) },[])
   return (
     <div style={{ margin: '-26px -30px', height: '100vh' }}>
       <iframe
