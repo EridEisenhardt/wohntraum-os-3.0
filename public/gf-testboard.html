@@ -349,7 +349,8 @@ function dDelTag(tg){TAGS=TAGS.filter(x=>x!==tg);renderDTags();scheduleAutoSave(
 function artMatch(t){if(ART==='alle')return true;if(ART==='aufgabe'||ART==='ticket'||ART==='ankauf'||ART==='immoentwicklung'||ART==='routine')return (t.art||'aufgabe')===ART;if(ART.indexOf('m:')===0){const ms=Array.isArray(t.massnahme)?t.massnahme:(t.massnahme?[t.massnahme]:[]);return ms.indexOf(ART.slice(2))>=0;}return true;}
 function textMatch(t){if(!QUERY)return true;const q=QUERY;return [t.titel,t.beschreibung,t.notiz,t.projekt,t.kontakt_label,t.object_label,t.verantwortlich,Array.isArray(t.tags)?t.tags.join(' '):'',Array.isArray(t.beteiligte)?t.beteiligte.join(' '):''].some(x=>(x||'').toLowerCase().includes(q));}
 function setQuery(v){QUERY=(v||'').trim().toLowerCase();render();}
-function vis(){return TASKS.filter(t=>artMatch(t)&&(!WVONLY||(t.wiedervorlage&&t.wiedervorlage<=today&&t.status!=='erledigt'))&&personMatch(t)&&textMatch(t)&&(!HIDEDONE||t.status!=='erledigt'));}
+function istVorlage(t){return /vorlage/i.test((typeof t==='string'?t:(t&&t.projekt))||'');}
+function vis(){return TASKS.filter(t=>!istVorlage(t)&&artMatch(t)&&(!WVONLY||(t.wiedervorlage&&t.wiedervorlage<=today&&t.status!=='erledigt'))&&personMatch(t)&&textMatch(t)&&(!HIDEDONE||t.status!=='erledigt'));}
 function toggleDone(){HIDEDONE=!HIDEDONE;const b=document.getElementById('doneBtn');if(b){b.classList.toggle('pri',HIDEDONE);b.textContent=HIDEDONE?'✅ Nur offene (aktiv)':'✅ Nur offene';}render();}
 function setArt(a){ART=a;document.querySelectorAll('#artseg button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));
   VIEW='liste';document.querySelectorAll('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.v==='liste'));
@@ -564,12 +565,42 @@ async function openProjekte(){
         <span class="pill" style="color:var(--green)">${done} erledigt</span>${over?`<span class="pill" style="color:var(--red);border-color:var(--red)">${over} überfällig</span>`:''}</div>
       <div style="height:7px;background:var(--surf2);border-radius:999px;margin:10px 0 4px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div>
       <div style="font-size:12px;color:var(--muted)">${pct}% erledigt${next?` · nächster Zieltermin: ${dfmt(next.faellig)} (${esc(next.name)})`:''}</div>
+      ${istVorlage(n)?`<div style="margin-top:9px"><button class="btn sec sm" onclick="event.stopPropagation();jahrAusVorlage('${esc(n).replace(/'/g,"\\'")}')">＋ Jahr aus Vorlage anlegen</button> <span style="font-size:11px;color:var(--muted)">kopiert diese Vorlage in ein neues Jahr</span></div>`:''}
     </div>`;
   }).join('');
   document.getElementById('projidxov').classList.add('show');
 }
 function projIdxClose(){document.getElementById('projidxov').classList.remove('show');
   document.querySelectorAll('#artseg button').forEach(b=>b.classList.toggle('on',b.dataset.a===ART));}
+async function jahrAusVorlage(vorlage){
+  const jahr=(prompt('Welches Jahr anlegen? (z. B. 2027)','')||'').trim();
+  if(!/^20\d\d$/.test(jahr)){ if(jahr)toast('Bitte ein Jahr wie 2027 eingeben.'); return; }
+  const neu='Jahresplan '+jahr;
+  if(TASKS.some(t=>t.projekt===neu)||GFPROJ.includes(neu)){ toast('„'+neu+'" gibt es schon.'); return; }
+  const verantw=(prompt('Verantwortliche/r für alle Aufgaben (leer lassen = später festlegen):','Eric Eisenhardt')||'').trim();
+  if(!confirm('„'+neu+'" aus der Vorlage anlegen?\nAbschnitte Q1–Q4, alle Aufgaben und Unteraufgaben werden kopiert. Die Abschnitts-Zieltermine werden auf die Quartalsenden '+jahr+' gesetzt; einzelne Aufgaben-Termine bleiben leer.')) return;
+  toast('Lege „'+neu+'" an …');
+  try{
+    const {data:secs}=await sb.from('os_projekt_abschnitte').select('name,pos').eq('projekt',vorlage).order('pos');
+    const qEnd={Q1:jahr+'-03-31',Q2:jahr+'-06-30',Q3:jahr+'-09-30',Q4:jahr+'-12-31'};
+    const secRows=(secs||[]).map(s=>({projekt:neu,name:s.name,pos:s.pos,faellig:qEnd[s.name]||null}));
+    if(secRows.length){ const r=await sb.from('os_projekt_abschnitte').insert(secRows); if(r.error) throw new Error(r.error.message); }
+    const {data:vt}=await sb.from('os_tasks').select('id,titel,art,abschnitt,beschreibung,prio,pos').eq('projekt',vorlage).order('pos');
+    const map={};
+    for(const t of (vt||[])){
+      const rec={titel:t.titel,art:t.art||'aufgabe',status:'todo',verantwortlich:verantw||null,quelle:'os',projekt:neu,abschnitt:t.abschnitt||null,beschreibung:t.beschreibung||null,prio:t.prio||null,pos:t.pos||null};
+      const {data:ins,error}=await sb.from('os_tasks').insert(rec).select('id').maybeSingle();
+      if(error) throw new Error(error.message);
+      map[t.id]=ins.id;
+    }
+    const alt=Object.keys(map);
+    let subRows=[];
+    for(let i=0;i<alt.length;i+=100){ const {data:subs}=await sb.from('os_task_subtasks').select('task_id,titel,pos,massnahme').in('task_id',alt.slice(i,i+100)); (subs||[]).forEach(s=>subRows.push({task_id:map[s.task_id],titel:s.titel,pos:s.pos,done:false,massnahme:s.massnahme||null})); }
+    for(let i=0;i<subRows.length;i+=200){ const r=await sb.from('os_task_subtasks').insert(subRows.slice(i,i+200)); if(r.error) throw new Error(r.error.message); }
+    toast('„'+neu+'" angelegt ✓ ('+(vt||[]).length+' Aufgaben, '+subRows.length+' Unteraufgaben)');
+    await load(); projIdxClose(); openProject(neu);
+  }catch(e){ toast('Fehler beim Anlegen: '+(e.message||e),6000); }
+}
 /* ---------- Projektansicht (Asana-Stil, 4 Ebenen) ---------- */
 let PROJ=null, PROJVIEW='liste', PROJSUBS=[], PROJSECS=[];
 async function openProject(name){
