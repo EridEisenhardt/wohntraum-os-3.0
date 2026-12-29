@@ -75,6 +75,25 @@ textarea{resize:vertical;min-height:70px;line-height:1.5}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#2b2b2b;color:#fff;padding:9px 16px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:80}
 .toast.show{opacity:1}
 .empty{color:var(--muted);padding:40px;text-align:center}
+/* laufende Liste */
+.zlist{display:flex;flex-direction:column;gap:7px;margin-top:8px}
+.zrow{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:11px;padding:11px 14px;background:#fff;cursor:pointer;transition:box-shadow .1s}
+.zrow:hover{box-shadow:0 3px 12px rgba(0,0,0,.07)}
+.zrow.done{background:#f5fbf8}
+.zrow.dragover{outline:2px solid var(--accent);outline-offset:1px}
+.zrow.dragging{opacity:.5}
+.zrow .grip{color:var(--muted);cursor:grab;font-size:15px;flex:none}
+.zrow .zem{font-size:20px;flex:none;width:26px;text-align:center}
+.zrow .zt{font-weight:700;font-size:14.5px;min-width:180px;flex:1 1 240px;line-height:1.3}
+.zrow .zp{flex:1 1 160px;min-width:140px;max-width:280px}
+.zrow .zp .pbar{height:7px;border-radius:999px;background:var(--surf2);overflow:hidden}
+.zrow .zp .pbar>div{height:100%;background:var(--green)}
+.zrow .zp .pn{font-size:11px;color:var(--muted);margin-top:3px}
+.zrow .zb{display:flex;gap:4px;flex-wrap:wrap;flex:none;justify-content:flex-end}
+.bchip{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 5px;border-radius:7px;border:1.5px solid var(--line);background:#fff;font-size:14px;cursor:pointer;line-height:1;color:#fff}
+.bchip:not(.on){filter:grayscale(1);opacity:.5}
+.bchip.on{border-color:transparent}
+.bchip .bl{font-size:11px;font-weight:700;margin-left:3px}
 </style></head>
 <body>
 <div class="hdr"><div class="hdr-title">🎯 Private Jahresziele</div><div class="hdr-sub">Lebensbereiche → Ziele → Teilziele · nach dem Vorbild deines Notion-Boards</div></div>
@@ -156,23 +175,7 @@ async function neuesJahr(){
   const y=parseInt(inp,10);
   if(!EXTRA_JAHRE.includes(y))EXTRA_JAHRE.push(y);
   if(jahre.includes(y)){JAHR=y;await load();toast('Jahr '+y+' ausgewählt');return;}
-  const src=jahre.length?jahre[0]:null;
-  const copy=src!=null&&confirm('Ziele aus '+src+' ins neue Jahr '+y+' übernehmen?\n\nOK = kopieren (Fortschritt/Fälligkeiten zurückgesetzt, „Warum/Veränderung" bleiben)\nAbbrechen = leeres Jahr');
-  if(copy){
-    toast('Lege Jahr '+y+' aus '+src+' an …');
-    try{
-      const srcZ=ZIELE.filter(z=>z.jahr===src).sort((a,b)=>(a.pos||0)-(b.pos||0));
-      for(const z of srcZ){
-        const rec={titel:z.titel,emoji:z.emoji||null,bereiche:z.bereiche||[],warum:z.warum||null,veraenderung:z.veraenderung||null,bild_pfad:z.bild_pfad||null,jahr:y,pos:z.pos||0};
-        const {data:ins,error}=await sb.from('privat_ziele').insert(rec).select('id').maybeSingle();
-        if(error)throw new Error(error.message);
-        const subs=teilOf(z.id);
-        if(subs.length){const rows=subs.map((s,i)=>({ziel_id:ins.id,titel:s.titel,emoji:s.emoji||null,pos:s.pos||i+1,done:false}));const r=await sb.from('privat_teilziele').insert(rows);if(r.error)throw new Error(r.error.message);}
-      }
-      JAHR=y;await load();toast('Jahr '+y+' aus '+src+' angelegt ✓');
-    }catch(e){toast('Fehler: '+(e.message||e),6000);}
-    return;
-  }
+  // Neues Jahr ist komplett leer – nur die (globalen) Lebensbereiche erscheinen.
   JAHR=y;await load();toast('Leeres Jahr '+y+' angelegt – füge mit „＋ Ziel" Ziele hinzu');
 }
 function setFilter(f){FILTER=f;renderTabs();render();}
@@ -188,7 +191,23 @@ function render(){
   else ba.innerHTML='';
   const list=zieleView();
   $('empty').style.display=list.length?'none':'block';
-  $('grid').innerHTML=list.map(card).join('');
+  const g=$('grid');g.className='zlist';g.innerHTML=list.map(zrow).join('');
+}
+function zrow(z){
+  const pr=progOf(z.id);
+  const chips=BER.map(b=>{const on=(z.bereiche||[]).includes(b.slug);return `<span class="bchip ${on?'on':''}" style="${on?'background:'+b.farbe:''}" title="${esc(b.name)} ${on?'(zugeordnet – Klick entfernt)':'(Klick ordnet zu)'}" onclick="event.stopPropagation();toggleBereichInline('${z.id}','${b.slug}')">${b.emoji}</span>`;}).join('');
+  return `<div class="zrow ${z.erledigt?'done':''}" draggable="true" ondragstart="zDragStart(event,'${z.id}')" ondragend="zDragEnd(event)" ondragover="zDragOver(event,this)" ondragleave="this.classList.remove('dragover')" ondrop="zDrop(event,'${z.id}',this)" onclick="openZiel('${z.id}')">
+    <span class="grip" title="Ziehen zum Verschieben" onclick="event.stopPropagation()">⠿</span>
+    <span class="zem">${z.emoji||'🎯'}</span>
+    <span class="zt">${z.erledigt?'✅ ':''}${esc(z.titel)}</span>
+    <span class="zp"><div class="pbar"><div style="width:${pr.pct}%"></div></div><div class="pn">${pr.n?pr.d+'/'+pr.n+' Teilziele · '+pr.pct+'%':'noch keine Teilziele'}</div></span>
+    <span class="zb">${chips}</span>
+  </div>`;
+}
+async function toggleBereichInline(id,slug){const z=ZIELE.find(x=>x.id===id);if(!z)return;
+  let arr=(z.bereiche||[]).slice();arr=arr.includes(slug)?arr.filter(s=>s!==slug):arr.concat([slug]);
+  z.bereiche=arr;const {error}=await sb.from('privat_ziele').update({bereiche:arr}).eq('id',id);
+  if(error){toast('Fehler: '+error.message);return;}render();
 }
 function phHtml(z,big){
   const slug=(z.bereiche||[])[0]; const b=berOf(slug);
@@ -213,7 +232,7 @@ function card(z){
 /* ---------- Drag & Drop: Ziele verschieben ---------- */
 let ZDRAG=null;
 function zDragStart(e,id){ZDRAG=id;e.currentTarget.classList.add('dragging');try{e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';}catch(_){}}
-function zDragEnd(e){e.currentTarget.classList.remove('dragging');document.querySelectorAll('.card.dragover').forEach(c=>c.classList.remove('dragover'));}
+function zDragEnd(e){e.currentTarget.classList.remove('dragging');document.querySelectorAll('.dragover').forEach(c=>c.classList.remove('dragover'));}
 function zDragOver(e,el){if(!ZDRAG)return;e.preventDefault();el.classList.add('dragover');}
 async function zDrop(e,targetId,el){e.preventDefault();e.stopPropagation();el.classList.remove('dragover');
   const id=ZDRAG;ZDRAG=null;if(!id||id===targetId)return;
