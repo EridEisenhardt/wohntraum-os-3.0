@@ -199,6 +199,7 @@ textarea{resize:vertical;min-height:70px;line-height:1.5}
 </div></div>
 <input type="file" id="imgInput" accept="image/*" style="display:none" onchange="onImg(this)">
 <div class="toast" id="toast"></div>
+<div id="printReport"></div>
 
 <script>
 const sb=window.supabase.createClient('https://jqzxctfqvcwbctpjksvg.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpxenhjdGZxdmN3YmN0cGprc3ZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxMzA0MzIsImV4cCI6MjA5NzcwNjQzMn0.RKIbZxJdusKWWPjBJqlxZ8e1m8So02UslOg55YRsn3o');
@@ -273,6 +274,7 @@ function inSel(z){
 }
 function zieleView(){return ZIELE.filter(inSel).filter(z=>FILTER==='alle'||(z.bereiche||[]).includes(FILTER)).sort((a,b)=>(a.pos||0)-(b.pos||0));}
 function render(){
+  const js=$('jahrSel');if(js)js.value=String(JAHR);   // Dropdown mit aktiver Rubrik synchron halten
   // Banner bei Bereichsfilter
   const ba=$('bannerArea');
   if(FILTER!=='alle'){const b=berOf(FILTER);ba.innerHTML=b?`<div class="banner" style="background:linear-gradient(120deg,${b.farbe},${b.farbe}cc)"><span class="em">${b.emoji}</span><span class="bt">${esc(b.name)}</span><span class="cov">${esc(b.cover||b.name)}</span></div>`:'';}
@@ -503,6 +505,34 @@ async function onImg(inp){const f=inp.files&&inp.files[0];inp.value='';if(!f||!C
   await sb.from('privat_ziele').update({bild_pfad:path}).eq('id',CUR);z.bild_pfad=path;
   const {data}=await sb.storage.from(BUCKET).createSignedUrl(path,3600);if(data&&data.signedUrl)SIGN[CUR]=data.signedUrl;
   renderHead(z);toast('Bild gespeichert ✓');
+}
+
+/* ---------- PDF-Report ---------- */
+function rStatusTxt(z){if(z.erledigt)return'✓ Erfüllt';const m={beendet:'Teilweise erreicht',uebertragen:'→ Folgejahr',ideensammlung:'→ Ideenparkhaus',storniert:'Storniert'};return m[z.status]||'offen';}
+function pdfReport(){
+  const list=ZIELE.filter(inSel).sort((a,b)=>(a.pos||0)-(b.pos||0));
+  const yearLbl=JAHR==='idee'?'Ideenparkhaus':JAHR==='jaehrlich'?'Jährlich wiederkehrend':String(JAHR);
+  const erf=list.filter(z=>z.erledigt).length,total=list.length,pct=total?Math.round(erf/total*100):0;
+  const cnt=st=>list.filter(z=>z.status===st&&!z.erledigt).length;
+  const nBe=cnt('beendet'),nUe=cnt('uebertragen'),nId=cnt('ideensammlung'),nSt=cnt('storniert');
+  const nOf=Math.max(total-erf-nBe-nUe-nId-nSt,0);
+  const berLines=BER.map(b=>{const gs=list.filter(z=>(z.bereiche||[]).includes(b.slug));if(!gs.length)return null;const e=gs.filter(z=>z.erledigt).length;return b.emoji+' '+esc(b.name)+': '+e+'/'+gs.length;}).filter(Boolean).join(' · ');
+  const goals=list.map(z=>{
+    const pr=progOf(z.id);
+    const tags=(z.bereiche||[]).map(s=>{const b=berOf(s);return b?'<span class="rtag" style="background:'+b.farbe+'">'+esc(b.name)+'</span>':'';}).join('');
+    const tl=teilOf(z.id);
+    const tlh=tl.length?'<div class="rtz">'+tl.map(s=>(s.done?'✓ ':'○ ')+esc((s.emoji?s.emoji+' ':'')+s.titel)+(s.faellig?' ('+dfmt(s.faellig)+')':'')).join('<br>')+'</div>':'';
+    return '<div class="rgoal"><div class="rgt">'+(z.erledigt?'✅ ':'')+(z.emoji?esc(z.emoji)+' ':'')+esc(z.titel)+' — '+rStatusTxt(z)+'</div>'
+      +'<div class="rmeta">'+tags+' &nbsp; Fortschritt: '+esc(pr.label)+(z.zieldatum?' &nbsp;· Ziel bis: '+dfmt(z.zieldatum):'')+'</div>'+tlh+'</div>';
+  }).join('')||'<div style="color:#777">Keine Ziele in dieser Rubrik.</div>';
+  $('printReport').innerHTML='<h1>Private Jahresziele – '+esc(yearLbl)+'</h1>'
+    +'<div class="rsub">Statusbericht · erstellt am '+new Date().toLocaleDateString('de-DE')+'</div>'
+    +'<div class="rsum"><b>Erfüllt: '+erf+' von '+total+' ('+pct+'%)</b>'
+    +'<div class="rbar"><div style="width:'+pct+'%"></div></div>'
+    +'<div class="rberei">Offen: '+nOf+(nBe?' · Teilweise erreicht: '+nBe:'')+(nUe?' · Folgejahr: '+nUe:'')+(nId?' · Ideenparkhaus: '+nId:'')+(nSt?' · Storniert: '+nSt:'')+'</div>'
+    +(berLines?'<div class="rberei">'+berLines+'</div>':'')+'</div>'
+    +goals;
+  setTimeout(()=>window.print(),60);
 }
 
 load();
