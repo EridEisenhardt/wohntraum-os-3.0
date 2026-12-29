@@ -849,6 +849,58 @@ async function projDelAbschnitt(name){
   if(error){toast('Fehler: '+error.message);return;}
   PROJSECS=PROJSECS.filter(s=>s.name!==name);
   projRender();toast('Abschnitt entfernt ✓');}
+/* ---------- Ziel-Aktionen (Jahresrückblick) ---------- */
+let ZIELAKT=null;
+function openZielAkt(id){const t=TASKS.find(x=>x.id===id);if(!t)return;ZIELAKT=id;
+  document.getElementById('zielakt_name').textContent=t.titel;
+  const sub=projSubsOf(id);const sd=sub.filter(s=>s.done).length;
+  document.getElementById('zielakt_sub').innerHTML='Aktueller Status: '+(STLBL[t.status||'todo'])+(sub.length?' · '+sd+'/'+sub.length+' Unteraufgaben erledigt':'');
+  document.getElementById('zielaktov').classList.add('show');}
+function zielAktClose(){document.getElementById('zielaktov').classList.remove('show');ZIELAKT=null;}
+async function zielAkt(act){const id=ZIELAKT;const t=TASKS.find(x=>x.id===id);if(!t){zielAktClose();return;}
+  if(act==='loeschen'){
+    if(!confirm('Ziel „'+t.titel+'" endgültig löschen? Alle Unteraufgaben werden mitgelöscht.'))return;
+    await sb.from('os_task_subtasks').delete().eq('task_id',id);
+    const {error}=await sb.from('os_tasks').delete().eq('id',id);
+    if(error){toast('Fehler: '+error.message);return;}
+    TASKS=TASKS.filter(x=>x.id!==id);PROJSUBS=PROJSUBS.filter(s=>s.task_id!==id);
+    zielAktClose();projRender();toast('Ziel gelöscht');return;}
+  if(act==='uebertragen'){await projZielCopy(t,'jahr');return;}
+  if(act==='geparkt'){await projZielCopy(t,'park');return;}
+  // Status setzen: erledigt / beendet / storniert
+  const {error}=await sb.from('os_tasks').update({status:act,updated_at:new Date().toISOString()}).eq('id',id);
+  if(error){toast('Fehler: '+error.message);return;}
+  t.status=act;zielAktClose();projRender();
+  toast(act==='erledigt'?'Als erreicht markiert ✓':act==='beendet'?'Im aktuellen Zustand abgeschlossen ✓':'Storniert ✓');}
+async function projZielCopy(t,modus){
+  let target, markStatus, ab=t.abschnitt||null, tgtY=null;
+  if(modus==='park'){ target='Ideenparkhaus'; markStatus='geparkt'; ab=null; }
+  else{
+    const m=(t.projekt||'').match(/(20\d\d)/);
+    if(m){tgtY=parseInt(m[1],10)+1;}
+    else{const y=(prompt('In welches Jahr übertragen? (z. B. 2027)','')||'').trim();if(!/^20\d\d$/.test(y)){if(y)toast('Bitte ein Jahr wie 2027 eingeben.');return;}tgtY=parseInt(y,10);}
+    target='Jahresplan '+tgtY; markStatus='uebertragen';
+    if(ab){const am=ab.match(/(20\d\d)/);if(am)ab=ab.replace(am[1],String(tgtY));}
+  }
+  const ziel=modus==='park'?'ins Ideenparkhaus':('ins Jahr '+tgtY);
+  if(!confirm('„'+t.titel+'" '+ziel+' übertragen?\nEine offene Kopie wird in „'+target+'"'+(ab?' (Abschnitt '+ab+')':'')+' angelegt; dieses Ziel wird als „'+STLBL[markStatus]+'" markiert.'))return;
+  try{
+    if(ab){
+      const ex=await sb.from('os_projekt_abschnitte').select('id').eq('projekt',target).eq('name',ab).maybeSingle();
+      if(!ex.data){const qm=ab.match(/^Q([1-4])\b/);const qe={1:'-03-31',2:'-06-30',3:'-09-30',4:'-12-31'};
+        await sb.from('os_projekt_abschnitte').insert({projekt:target,name:ab,faellig:(qm&&tgtY)?(tgtY+qe[qm[1]]):null,pos:qm?parseInt(qm[1],10):99});}
+    }
+    const pos=(TASKS.reduce((mx,x)=>Math.max(mx,x.pos||0),0))+1;
+    const rec={titel:t.titel,art:t.art||'aufgabe',status:'todo',verantwortlich:t.verantwortlich||null,quelle:'os',projekt:target,abschnitt:ab,beschreibung:t.beschreibung||null,prio:t.prio||null,link_url:t.link_url||null,pos};
+    const {data:ins,error}=await sb.from('os_tasks').insert(rec).select('*').maybeSingle();
+    if(error)throw new Error(error.message);
+    const subs=projSubsOf(t.id);
+    if(subs.length){const rows=subs.map((s,i)=>({task_id:ins.id,titel:s.titel,pos:s.pos||i+1,done:false}));const r=await sb.from('os_task_subtasks').insert(rows);if(r.error)throw new Error(r.error.message);}
+    await sb.from('os_tasks').update({status:markStatus,updated_at:new Date().toISOString()}).eq('id',t.id);
+    t.status=markStatus; if(ins)TASKS.push(ins);
+    zielAktClose();projRender();toast('Übertragen '+ziel+' ✓ (Kopie in „'+target+'")');
+  }catch(e){toast('Fehler beim Übertragen: '+(e.message||e),6000);}
+}
 function projOpenTask(id){projClose();openDetail(id);}
 let CALMODE='woche';
 function mondayOf(d){const x=new Date(d);x.setDate(x.getDate()-((x.getDay()+6)%7));x.setHours(0,0,0,0);return x;}
@@ -1041,7 +1093,7 @@ async function openDetail(id){
   setVal('d_verantwortlich',t.verantwortlich||'');setVal('d_faellig',t.faellig||'');
   setVal('d_wiedervorlage',t.wiedervorlage||'');setWdhFields(t.wiederholung||'');setVal('d_asana_url',t.asana_url||'');setVal('d_claude_url',t.claude_url||'');setVal('d_link_url',t.link_url||'');setVal('d_beschreibung',t.beschreibung||'');
   setVal('d_projekt',t.projekt||'');setVal('d_abschnitt',t.abschnitt||'');fillProjektDL();updAbschnittDL();
-  document.getElementById('d_status').innerHTML=COLS.map(([k,l])=>`<option value="${k}"${(t.status||'todo')===k?' selected':''}>${STLBL[k]}</option>`).join('');
+  document.getElementById('d_status').innerHTML=COLS.concat(CLOSECOLS).map(([k,l])=>`<option value="${k}"${(t.status||'todo')===k?' selected':''}>${l}</option>`).join('');
   updErlBtn();
   document.getElementById('d_kont').innerHTML=kontOptions(t.kontakt_label);updKontBadge();
   document.getElementById('d_obj').innerHTML=objOptions(t.object_label);
