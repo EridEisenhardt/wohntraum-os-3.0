@@ -142,6 +142,21 @@ textarea{resize:vertical;min-height:70px;line-height:1.5}
     </div>
     <div class="f"><label>Warum ist mir dieses Ziel wichtig?</label><textarea id="d_warum" onchange="save('warum',this.value)"></textarea></div>
     <div class="f"><label>Wie verändert sich mein Leben, wenn ich es erreiche?</label><textarea id="d_veraenderung" onchange="save('veraenderung',this.value)"></textarea></div>
+    <div class="f"><label>Fortschritt messen über</label>
+      <div class="chips">
+        <span class="chip" id="fm_teil" onclick="setFModus('teilziele')">☑ Teilziele (Häkchen)</span>
+        <span class="chip" id="fm_zahl" onclick="setFModus('zahl')">🔢 Zahl / Zähler</span>
+      </div>
+      <div id="fm_zahlbox" style="display:none;margin-top:10px">
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div style="flex:1;min-width:92px"><label style="font-size:11px">Start</label><input type="number" step="any" id="d_wstart" placeholder="z. B. 95" onchange="saveNum('wert_start',this.value)"></div>
+          <div style="flex:1;min-width:92px"><label style="font-size:11px">Aktuell</label><input type="number" step="any" id="d_waktuell" placeholder="z. B. 93" onchange="saveNum('wert_aktuell',this.value)"></div>
+          <div style="flex:1;min-width:92px"><label style="font-size:11px">Ziel</label><input type="number" step="any" id="d_wziel" placeholder="z. B. 90" onchange="saveNum('wert_ziel',this.value)"></div>
+          <div style="flex:1;min-width:92px"><label style="font-size:11px">Einheit</label><input type="text" id="d_einheit" placeholder="kg, €, Einh." onchange="save('einheit',this.value)"></div>
+        </div>
+        <div id="fm_preview" class="muted" style="font-size:12px;margin-top:8px"></div>
+      </div>
+    </div>
     <div class="f"><label>Teilziele / Messbare Kriterien <span class="muted" id="d_tzcnt"></span></label>
       <div id="d_tzlist"></div>
       <button class="btn sm" style="margin-top:9px" onclick="addTeil()">＋ Teilziel</button>
@@ -177,7 +192,20 @@ let BER=[], ZIELE=[], TEIL={}, SIGN={}, FILTER='alle', JAHR=null, CUR=null, EXTR
 function setView(v){VIEW=v;['liste','galerie','vision'].forEach(x=>{const b=document.getElementById('vw_'+x);if(b)b.classList.toggle('on',v===x);});render();}
 function berOf(slug){return BER.find(b=>b.slug===slug);}
 function teilOf(id){return (TEIL[id]||[]).slice().sort((a,b)=>(a.pos||0)-(b.pos||0));}
-function progOf(id){const t=teilOf(id);const d=t.filter(x=>x.done).length;return{d,n:t.length,pct:t.length?Math.round(d/t.length*100):0};}
+function numOrNull(v){return (v===null||v===undefined||v==='')?null:(isNaN(parseFloat(v))?null:parseFloat(v));}
+function fmtNum(n){if(n==null)return'';return (Math.round(n*100)/100).toString().replace('.',',');}
+function progOf(id){
+  const z=ZIELE.find(x=>x.id===id)||{};
+  if(z.fortschritt_modus==='zahl'){
+    const s=numOrNull(z.wert_start)??0, a=numOrNull(z.wert_aktuell), t=numOrNull(z.wert_ziel);
+    const einh=z.einheit?(' '+z.einheit):'';
+    if(a==null||t==null||t===s)return{pct:0,mode:'zahl',label:(t==null?'Zielwert festlegen':'Ist-Wert eintragen')};
+    let pct=Math.round(((a-s)/(t-s))*100);pct=Math.max(0,Math.min(100,pct));
+    return{pct,mode:'zahl',label:fmtNum(a)+' / '+fmtNum(t)+einh+' · '+pct+'%'};
+  }
+  const t=teilOf(id);const d=t.filter(x=>x.done).length;const pct=t.length?Math.round(d/t.length*100):0;
+  return{d,n:t.length,pct,mode:'teilziele',label:t.length?d+'/'+t.length+' Teilziele · '+pct+'%':'noch keine Teilziele'};
+}
 
 async function load(){
   const [rb,rz,rt]=await Promise.all([
@@ -261,7 +289,7 @@ function zrow(z){
     <span class="zem">${z.emoji||'🎯'}</span>
     <span class="zt">${z.erledigt?'✅ ':''}${esc(z.titel)}</span>
     ${pStatusPill(z.status)}
-    <span class="zp"><div class="pbar"><div style="width:${pr.pct}%"></div></div><div class="pn">${pr.n?pr.d+'/'+pr.n+' Teilziele · '+pr.pct+'%':'noch keine Teilziele'}</div></span>
+    <span class="zp"><div class="pbar"><div style="width:${pr.pct}%"></div></div><div class="pn">${pr.label}</div></span>
     <span class="zb">${chips}</span>
     <span class="pm" title="Optionen: erreicht · teilweise · Folgejahr · Ideensammlung · storniert · löschen" onclick="event.stopPropagation();openPAkt('${z.id}')">⋯</span>
   </div>`;
@@ -286,7 +314,7 @@ function card(z){
       <div class="pills">${pills}</div>
       <div class="prog">
         <div class="pbar"><div style="width:${pr.pct}%"></div></div>
-        <div class="pnum">${pr.n?`${pr.d}/${pr.n} Teilziele · ${pr.pct}%`:'noch keine Teilziele'}</div>
+        <div class="pnum">${pr.label}</div>
       </div>
     </div></div>`;
 }
@@ -295,7 +323,7 @@ function card(z){
 let PAKT=null;
 function openPAkt(id){const z=ZIELE.find(x=>x.id===id);if(!z)return;PAKT=id;
   $('pakt_name').textContent=(z.emoji?z.emoji+' ':'')+z.titel;
-  const pr=progOf(id);$('pakt_sub').textContent=(z.erledigt?'Erreicht':'Status: '+(z.status||'offen'))+(pr.n?' · '+pr.d+'/'+pr.n+' Teilziele':'');
+  const pr=progOf(id);$('pakt_sub').textContent=(z.erledigt?'Erreicht':'Status: '+(z.status||'offen'))+(pr.label?' · '+pr.label:'');
   $('paktov').classList.add('show');}
 function pAktClose(){$('paktov').classList.remove('show');PAKT=null;}
 async function pAkt(act){const id=PAKT;const z=ZIELE.find(x=>x.id===id);if(!z){pAktClose();return;}
@@ -361,6 +389,9 @@ function openZiel(id){const z=ZIELE.find(x=>x.id===id);if(!z)return;CUR=id;
   $('d_warum').value=z.warum||''; $('d_veraenderung').value=z.veraenderung||'';
   updErlBtn(z);
   $('d_chips').innerHTML=BER.map(b=>{const on=(z.bereiche||[]).includes(b.slug);return `<span class="chip ${on?'on':''}" style="${on?'background:'+b.farbe:''}" onclick="toggleBereich('${b.slug}')">${b.emoji} ${esc(b.name)}</span>`;}).join('');
+  // Fortschritts-Modus
+  $('d_wstart').value=(z.wert_start??'')===null?'':(z.wert_start??''); $('d_waktuell').value=(z.wert_aktuell??'')===null?'':(z.wert_aktuell??''); $('d_wziel').value=(z.wert_ziel??'')===null?'':(z.wert_ziel??''); $('d_einheit').value=z.einheit||'';
+  applyFModusUI(z.fortschritt_modus||'teilziele');
   renderTeil();
   $('ov').classList.add('show');
 }
@@ -371,6 +402,17 @@ function renderHead(z){const img=SIGN[z.id];
     <button class="imgbtn" onclick="pickImg()">📷 ${img?'Bild ändern':'Bild hochladen'}</button>`;
 }
 function updErlBtn(z){const b=$('d_erlbtn');if(z.erledigt){b.textContent='✅ Erreicht – wieder öffnen';b.style.background='#0f9d6b';b.style.color='#fff';b.style.borderColor='#0f9d6b';}else{b.textContent='✓ Ziel erreicht';b.style.background='';b.style.color='';b.style.borderColor='';}}
+function applyFModusUI(m){
+  $('fm_teil').classList.toggle('on',m!=='zahl');$('fm_teil').style.background=m!=='zahl'?'#0f7b57':'';
+  $('fm_zahl').classList.toggle('on',m==='zahl');$('fm_zahl').style.background=m==='zahl'?'#0f7b57':'';
+  $('fm_zahlbox').style.display=m==='zahl'?'block':'none';
+  updateFPreview();
+}
+async function setFModus(m){const z=ZIELE.find(x=>x.id===CUR);if(!z)return;z.fortschritt_modus=m;
+  await sb.from('privat_ziele').update({fortschritt_modus:m}).eq('id',CUR);applyFModusUI(m);}
+async function saveNum(field,v){const val=(v===''||v==null)?null:parseFloat(v);await save(field,val);updateFPreview();}
+function updateFPreview(){const el=$('fm_preview');if(!el||!CUR)return;const pr=progOf(CUR);
+  if(pr.mode==='zahl')el.textContent='Fortschritt: '+pr.label;else el.textContent='';}
 async function save(field,val){if(!CUR)return;const z=ZIELE.find(x=>x.id===CUR);if(!z)return;z[field]=val;
   const {error}=await sb.from('privat_ziele').update({[field]:val}).eq('id',CUR);
   if(error){toast('Fehler: '+error.message);return;}
