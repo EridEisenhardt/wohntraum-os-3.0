@@ -888,8 +888,10 @@ async function projZielCopy(t,modus){
     target='Jahresplan '+tgtY; markStatus='uebertragen';
     if(ab){const am=ab.match(/(20\d\d)/);if(am)ab=ab.replace(am[1],String(tgtY));}
   }
+  const sym=modus==='park'?'🅿️':'➡️';
+  const base=(t.titel||'').replace(/^(➡️|🅿️)\s*/,'');   // evtl. vorhandenes Symbol entfernen
   const ziel=modus==='park'?'ins Ideenparkhaus':('ins Jahr '+tgtY);
-  if(!confirm('„'+t.titel+'" '+ziel+' übertragen?\nEine offene Kopie wird in „'+target+'"'+(ab?' (Abschnitt '+ab+')':'')+' angelegt; dieses Ziel wird als „'+STLBL[markStatus]+'" markiert.'))return;
+  if(!confirm('„'+base+'" '+ziel+' übertragen?\nEine offene Kopie wird in „'+target+'"'+(ab?' (Abschnitt '+ab+')':'')+' angelegt; dieses Ziel hier wird mit „'+sym+'" markiert und beendet.'))return;
   try{
     if(ab){
       const ex=await sb.from('os_projekt_abschnitte').select('id').eq('projekt',target).eq('name',ab).maybeSingle();
@@ -897,14 +899,16 @@ async function projZielCopy(t,modus){
         await sb.from('os_projekt_abschnitte').insert({projekt:target,name:ab,faellig:(qm&&tgtY)?(tgtY+qe[qm[1]]):null,pos:qm?parseInt(qm[1],10):99});}
     }
     const pos=(TASKS.reduce((mx,x)=>Math.max(mx,x.pos||0),0))+1;
-    const rec={titel:t.titel,art:t.art||'aufgabe',status:'todo',verantwortlich:t.verantwortlich||null,quelle:'os',projekt:target,abschnitt:ab,beschreibung:t.beschreibung||null,prio:t.prio||null,link_url:t.link_url||null,pos};
+    const rec={titel:base,art:t.art||'aufgabe',status:'todo',verantwortlich:t.verantwortlich||null,quelle:'os',projekt:target,abschnitt:ab,beschreibung:t.beschreibung||null,prio:t.prio||null,link_url:t.link_url||null,pos};
     const {data:ins,error}=await sb.from('os_tasks').insert(rec).select('*').maybeSingle();
     if(error)throw new Error(error.message);
     const subs=projSubsOf(t.id);
     if(subs.length){const rows=subs.map((s,i)=>({task_id:ins.id,titel:s.titel,pos:s.pos||i+1,done:false}));const r=await sb.from('os_task_subtasks').insert(rows);if(r.error)throw new Error(r.error.message);}
-    await sb.from('os_tasks').update({status:markStatus,updated_at:new Date().toISOString()}).eq('id',t.id);
-    t.status=markStatus; if(ins)TASKS.push(ins);
-    zielAktClose();projRender();toast('Übertragen '+ziel+' ✓ (Kopie in „'+target+'")');
+    // Quelle: Symbol vor den Titel + Status setzen (beendet/übertragen) → fällt aus "nur offene" raus
+    const newTitle=sym+' '+base;
+    await sb.from('os_tasks').update({titel:newTitle,status:markStatus,updated_at:new Date().toISOString()}).eq('id',t.id);
+    t.titel=newTitle; t.status=markStatus; if(ins)TASKS.push(ins);
+    zielAktClose();projRender();toast('Übertragen '+ziel+' ✓ ('+sym+' markiert, Kopie in „'+target+'")');
   }catch(e){toast('Fehler beim Übertragen: '+(e.message||e),6000);}
 }
 function projOpenTask(id){openDetail(id);}  /* Projekt-Overlay bleibt offen – Detail liegt darüber, Rückkehr automatisch */
