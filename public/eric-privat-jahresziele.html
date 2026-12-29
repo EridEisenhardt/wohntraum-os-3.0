@@ -28,6 +28,10 @@ textarea{resize:vertical;min-height:70px;line-height:1.5}
 .card{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;cursor:pointer;transition:box-shadow .12s,transform .12s;display:flex;flex-direction:column}
 .card:hover{box-shadow:0 6px 20px rgba(0,0,0,.09);transform:translateY(-2px)}
 .card.done{background:#f5fbf8}
+.card.dragover{outline:2px solid var(--accent);outline-offset:1px}
+.card.dragging{opacity:.5}
+.grip{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.4);color:#fff;border-radius:6px;padding:1px 6px;font-size:13px;cursor:grab;z-index:2;opacity:0;transition:opacity .12s}
+.card:hover .grip{opacity:1}
 .ch{height:118px;position:relative;overflow:hidden;background:#eee}
 .ch img{width:100%;height:100%;object-fit:cover;display:block}
 .ch .ph{width:100%;height:100%;display:flex;align-items:center;justify-content:center;position:relative}
@@ -77,6 +81,7 @@ textarea{resize:vertical;min-height:70px;line-height:1.5}
 <div class="wrap">
   <div class="bar">
     <select id="jahrSel" style="width:auto" onchange="setJahr(this.value)"></select>
+    <button class="btn sm" onclick="neuesJahr()" title="Neues Jahr anlegen (optional mit Übernahme aus Vorjahr)">＋ Jahr</button>
     <div class="tabs" id="tabs"></div>
     <span style="flex:1"></span>
     <button class="btn pri" onclick="addZiel()">＋ Ziel</button>
@@ -115,7 +120,7 @@ const esc=s=>(s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').r
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1700);}
 function dfmt(d){if(!d)return'';const p=String(d).slice(0,10).split('-');return p.length===3?p[2]+'.'+p[1]+'.'+p[0]:d;}
 
-let BER=[], ZIELE=[], TEIL={}, SIGN={}, FILTER='alle', JAHR=null, CUR=null;
+let BER=[], ZIELE=[], TEIL={}, SIGN={}, FILTER='alle', JAHR=null, CUR=null, EXTRA_JAHRE=[];
 function berOf(slug){return BER.find(b=>b.slug===slug);}
 function teilOf(id){return (TEIL[id]||[]).slice().sort((a,b)=>(a.pos||0)-(b.pos||0));}
 function progOf(id){const t=teilOf(id);const d=t.filter(x=>x.done).length;return{d,n:t.length,pct:t.length?Math.round(d/t.length*100):0};}
@@ -128,10 +133,13 @@ async function load(){
   ]);
   BER=rb.data||[]; ZIELE=rz.data||[]; TEIL={};
   (rt.data||[]).forEach(s=>{(TEIL[s.ziel_id]=TEIL[s.ziel_id]||[]).push(s);});
-  // Jahre
-  const jahre=[...new Set(ZIELE.map(z=>z.jahr).filter(Boolean))].sort((a,b)=>b-a);
+  // Jahre (aus Zielen + extra angelegte + aktuell gewähltes)
+  let jahre=[...new Set(ZIELE.map(z=>z.jahr).filter(Boolean))];
+  EXTRA_JAHRE.forEach(y=>{if(!jahre.includes(y))jahre.push(y);});
+  if(JAHR!=null&&!jahre.includes(JAHR))jahre.push(JAHR);
   if(!jahre.length)jahre.push(new Date().getFullYear());
-  if(JAHR==null||!jahre.includes(JAHR))JAHR=jahre[0];
+  jahre.sort((a,b)=>b-a);
+  if(JAHR==null)JAHR=jahre[0];
   $('jahrSel').innerHTML=jahre.map(j=>`<option value="${j}"${j===JAHR?' selected':''}>${j}</option>`).join('');
   // Signed URLs für Bilder
   SIGN={};
@@ -140,6 +148,33 @@ async function load(){
   renderTabs(); render();
 }
 function setJahr(j){JAHR=parseInt(j,10);render();}
+async function neuesJahr(){
+  const jahre=[...new Set(ZIELE.map(z=>z.jahr).filter(Boolean))].sort((a,b)=>b-a);
+  const def=(jahre[0]||new Date().getFullYear())+1;
+  const inp=(prompt('Neues Jahr anlegen (z. B. '+def+'):',String(def))||'').trim();
+  if(!/^20\d\d$/.test(inp)){if(inp)toast('Bitte ein Jahr wie '+def+' eingeben.');return;}
+  const y=parseInt(inp,10);
+  if(!EXTRA_JAHRE.includes(y))EXTRA_JAHRE.push(y);
+  if(jahre.includes(y)){JAHR=y;await load();toast('Jahr '+y+' ausgewählt');return;}
+  const src=jahre.length?jahre[0]:null;
+  const copy=src!=null&&confirm('Ziele aus '+src+' ins neue Jahr '+y+' übernehmen?\n\nOK = kopieren (Fortschritt/Fälligkeiten zurückgesetzt, „Warum/Veränderung" bleiben)\nAbbrechen = leeres Jahr');
+  if(copy){
+    toast('Lege Jahr '+y+' aus '+src+' an …');
+    try{
+      const srcZ=ZIELE.filter(z=>z.jahr===src).sort((a,b)=>(a.pos||0)-(b.pos||0));
+      for(const z of srcZ){
+        const rec={titel:z.titel,emoji:z.emoji||null,bereiche:z.bereiche||[],warum:z.warum||null,veraenderung:z.veraenderung||null,bild_pfad:z.bild_pfad||null,jahr:y,pos:z.pos||0};
+        const {data:ins,error}=await sb.from('privat_ziele').insert(rec).select('id').maybeSingle();
+        if(error)throw new Error(error.message);
+        const subs=teilOf(z.id);
+        if(subs.length){const rows=subs.map((s,i)=>({ziel_id:ins.id,titel:s.titel,emoji:s.emoji||null,pos:s.pos||i+1,done:false}));const r=await sb.from('privat_teilziele').insert(rows);if(r.error)throw new Error(r.error.message);}
+      }
+      JAHR=y;await load();toast('Jahr '+y+' aus '+src+' angelegt ✓');
+    }catch(e){toast('Fehler: '+(e.message||e),6000);}
+    return;
+  }
+  JAHR=y;await load();toast('Leeres Jahr '+y+' angelegt – füge mit „＋ Ziel" Ziele hinzu');
+}
 function setFilter(f){FILTER=f;renderTabs();render();}
 function renderTabs(){
   $('tabs').innerHTML=`<button class="tab ${FILTER==='alle'?'on':''}" style="${FILTER==='alle'?'background:#37352f':''}" onclick="setFilter('alle')">Alle</button>`+
@@ -163,8 +198,8 @@ function phHtml(z,big){
 function card(z){
   const pr=progOf(z.id); const img=SIGN[z.id];
   const pills=(z.bereiche||[]).map(s=>{const b=berOf(s);return b?`<span class="pill" style="background:${b.farbe}">${b.emoji} ${esc(b.name)}</span>`:'';}).join('');
-  return `<div class="card ${z.erledigt?'done':''}" onclick="openZiel('${z.id}')">
-    <div class="ch">${img?`<img src="${esc(img)}" alt="">`:phHtml(z)}</div>
+  return `<div class="card ${z.erledigt?'done':''}" draggable="true" ondragstart="zDragStart(event,'${z.id}')" ondragend="zDragEnd(event)" ondragover="zDragOver(event,this)" ondragleave="this.classList.remove('dragover')" ondrop="zDrop(event,'${z.id}',this)" onclick="openZiel('${z.id}')">
+    <div class="ch"><span class="grip" title="Ziehen zum Verschieben" onclick="event.stopPropagation()">⠿</span>${img?`<img src="${esc(img)}" alt="">`:phHtml(z)}</div>
     <div class="cb">
       <div class="ct">${z.erledigt?'✅ ':''}${z.emoji?z.emoji+' ':''}${esc(z.titel)}</div>
       <div class="pills">${pills}</div>
@@ -173,6 +208,26 @@ function card(z){
         <div class="pnum">${pr.n?`${pr.d}/${pr.n} Teilziele · ${pr.pct}%`:'noch keine Teilziele'}</div>
       </div>
     </div></div>`;
+}
+
+/* ---------- Drag & Drop: Ziele verschieben ---------- */
+let ZDRAG=null;
+function zDragStart(e,id){ZDRAG=id;e.currentTarget.classList.add('dragging');try{e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';}catch(_){}}
+function zDragEnd(e){e.currentTarget.classList.remove('dragging');document.querySelectorAll('.card.dragover').forEach(c=>c.classList.remove('dragover'));}
+function zDragOver(e,el){if(!ZDRAG)return;e.preventDefault();el.classList.add('dragover');}
+async function zDrop(e,targetId,el){e.preventDefault();e.stopPropagation();el.classList.remove('dragover');
+  const id=ZDRAG;ZDRAG=null;if(!id||id===targetId)return;
+  const shown=zieleView();
+  const moved=shown.find(z=>z.id===id);if(!moved)return;
+  const without=shown.filter(z=>z.id!==id);
+  const idx=without.findIndex(z=>z.id===targetId);
+  without.splice(idx<0?without.length:idx,0,moved);
+  const base=Math.min.apply(null,shown.map(z=>z.pos||0).concat([1]));
+  const ups=[];
+  without.forEach((z,i)=>{const np=base+i;if(z.pos!==np){z.pos=np;ups.push([z.id,np]);}});
+  render();
+  for(const u of ups){const{error}=await sb.from('privat_ziele').update({pos:u[1]}).eq('id',u[0]);if(error){toast('Fehler: '+error.message);break;}}
+  if(ups.length)toast('Reihenfolge aktualisiert ✓');
 }
 
 /* ---------- Detail ---------- */
