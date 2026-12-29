@@ -94,13 +94,17 @@ textarea{resize:vertical;min-height:70px;line-height:1.5}
 .bchip:not(.on){filter:grayscale(1);opacity:.5}
 .bchip.on{border-color:transparent}
 .bchip .bl{font-size:11px;font-weight:700;margin-left:3px}
+.spill{font-size:11px;font-weight:700;border-radius:6px;padding:2px 7px;white-space:nowrap;flex:none}
+.zrow .pm{flex:none;cursor:pointer;color:var(--muted);font-weight:800;font-size:18px;padding:0 6px;border-radius:6px}
+.zrow .pm:hover{background:var(--surf2);color:var(--text)}
 </style></head>
 <body>
 <div class="hdr"><div class="hdr-title">🎯 Private Jahresziele</div><div class="hdr-sub">Lebensbereiche → Ziele → Teilziele · nach dem Vorbild deines Notion-Boards</div></div>
 <div class="wrap">
   <div class="bar">
     <select id="jahrSel" style="width:auto" onchange="setJahr(this.value)"></select>
-    <button class="btn sm" onclick="neuesJahr()" title="Neues Jahr anlegen (optional mit Übernahme aus Vorjahr)">＋ Jahr</button>
+    <button class="btn sm" onclick="neuesJahr()" title="Neues Jahr anlegen (leer)">＋ Jahr</button>
+    <button class="btn sm" onclick="setJahr('jaehrlich')" title="Jährlich wiederkehrende Ziele (Traditionen)">🔁 Jährliche Ziele</button>
     <div class="tabs" id="tabs"></div>
     <span style="flex:1"></span>
     <button class="btn pri" onclick="addZiel()">＋ Ziel</button>
@@ -126,6 +130,19 @@ textarea{resize:vertical;min-height:70px;line-height:1.5}
       <button class="btn sm" style="margin-top:9px" onclick="addTeil()">＋ Teilziel</button>
     </div>
     <div style="display:flex;margin-top:6px"><span style="flex:1"></span><button class="btn danger sm" onclick="delZiel()">🗑 Ziel löschen</button></div>
+  </div>
+</div></div>
+<div class="ov" id="paktov" onclick="if(event.target===this)pAktClose()"><div class="dlg" style="width:460px">
+  <div style="padding:16px 18px 6px"><div id="pakt_name" style="font-weight:800;font-size:15px"></div><div id="pakt_sub" class="muted" style="font-size:12px;margin-top:2px"></div></div>
+  <div class="db" style="padding:12px 18px 18px;display:flex;flex-direction:column;gap:8px">
+    <button class="btn" style="text-align:left;background:#0f9d6b;color:#fff;border-color:#0f9d6b" onclick="pAkt('erledigt')">✅ Erreicht / erledigt</button>
+    <button class="btn" style="text-align:left" onclick="pAkt('beendet')">📘 Teilweise erreicht – im aktuellen Zustand abschließen</button>
+    <button class="btn" style="text-align:left" onclick="pAkt('uebertragen')">➡️ Ins Folgejahr übertragen</button>
+    <button class="btn" style="text-align:left" onclick="pAkt('ideensammlung')">💡 In private Ideensammlung übertragen</button>
+    <button class="btn" style="text-align:left" onclick="pAkt('storniert')">⊘ Stornieren / nicht mehr verfolgen</button>
+    <button class="btn danger" style="text-align:left" onclick="pAkt('loeschen')">🗑 Endgültig löschen</button>
+    <div class="muted" style="font-size:11px;margin-top:4px;line-height:1.5">„Übertragen" legt eine offene Kopie im Folgejahr bzw. der Ideensammlung an und markiert dieses Ziel mit Symbol. „Erreicht/Abgeschlossen/Storniert" ändern nur den Status. „Löschen" entfernt das Ziel samt Teilzielen.</div>
+    <div style="display:flex;margin-top:4px"><span style="flex:1"></span><button class="btn sm" onclick="pAktClose()">Abbrechen</button></div>
   </div>
 </div></div>
 <input type="file" id="imgInput" accept="image/*" style="display:none" onchange="onImg(this)">
@@ -155,18 +172,18 @@ async function load(){
   // Jahre (aus Zielen + extra angelegte + aktuell gewähltes)
   let jahre=[...new Set(ZIELE.map(z=>z.jahr).filter(Boolean))];
   EXTRA_JAHRE.forEach(y=>{if(!jahre.includes(y))jahre.push(y);});
-  if(JAHR!=null&&!jahre.includes(JAHR))jahre.push(JAHR);
+  if(typeof JAHR==='number'&&!jahre.includes(JAHR))jahre.push(JAHR);
   if(!jahre.length)jahre.push(new Date().getFullYear());
   jahre.sort((a,b)=>b-a);
   if(JAHR==null)JAHR=jahre[0];
-  $('jahrSel').innerHTML=jahre.map(j=>`<option value="${j}"${j===JAHR?' selected':''}>${j}</option>`).join('');
+  $('jahrSel').innerHTML=jahre.map(j=>`<option value="${j}"${j===JAHR?' selected':''}>${j}</option>`).join('')+`<option value="jaehrlich"${JAHR==='jaehrlich'?' selected':''}>🔁 Jährlich wiederkehrend</option><option value="idee"${JAHR==='idee'?' selected':''}>💡 Ideensammlung</option>`;
   // Signed URLs für Bilder
   SIGN={};
   const withImg=ZIELE.filter(z=>z.bild_pfad);
   await Promise.all(withImg.map(async z=>{const{data}=await sb.storage.from(BUCKET).createSignedUrl(z.bild_pfad,3600);if(data&&data.signedUrl)SIGN[z.id]=data.signedUrl;}));
   renderTabs(); render();
 }
-function setJahr(j){JAHR=parseInt(j,10);render();}
+function setJahr(j){JAHR=(j==='idee'||j==='jaehrlich')?j:parseInt(j,10);render();}
 async function neuesJahr(){
   const jahre=[...new Set(ZIELE.map(z=>z.jahr).filter(Boolean))].sort((a,b)=>b-a);
   const def=(jahre[0]||new Date().getFullYear())+1;
@@ -183,7 +200,12 @@ function renderTabs(){
   $('tabs').innerHTML=`<button class="tab ${FILTER==='alle'?'on':''}" style="${FILTER==='alle'?'background:#37352f':''}" onclick="setFilter('alle')">Alle</button>`+
     BER.map(b=>`<button class="tab ${FILTER===b.slug?'on':''}" style="${FILTER===b.slug?'background:'+b.farbe:''}" onclick="setFilter('${b.slug}')">${b.emoji} ${esc(b.name)}</button>`).join('');
 }
-function zieleView(){return ZIELE.filter(z=>z.jahr===JAHR).filter(z=>FILTER==='alle'||(z.bereiche||[]).includes(FILTER)).sort((a,b)=>(a.pos||0)-(b.pos||0));}
+function inSel(z){
+  if(JAHR==='idee')return z.jahr==null && !z.wiederkehrend;
+  if(JAHR==='jaehrlich')return z.wiederkehrend===true;
+  return z.jahr===JAHR && !z.wiederkehrend;
+}
+function zieleView(){return ZIELE.filter(inSel).filter(z=>FILTER==='alle'||(z.bereiche||[]).includes(FILTER)).sort((a,b)=>(a.pos||0)-(b.pos||0));}
 function render(){
   // Banner bei Bereichsfilter
   const ba=$('bannerArea');
@@ -193,6 +215,7 @@ function render(){
   $('empty').style.display=list.length?'none':'block';
   const g=$('grid');g.className='zlist';g.innerHTML=list.map(zrow).join('');
 }
+function pStatusPill(st){const m={beendet:['Teilw. erreicht','#eef2ff','#4338ca'],uebertragen:['→ Folgejahr','#fff7ed','#c2410c'],ideensammlung:['→ Ideensammlung','#ecfeff','#0e7490'],storniert:['Storniert','#f3f4f6','#6b7280']};const c=m[st];return c?`<span class="spill" style="background:${c[1]};color:${c[2]}">${c[0]}</span>`:'';}
 function zrow(z){
   const pr=progOf(z.id);
   const chips=BER.map(b=>{const on=(z.bereiche||[]).includes(b.slug);return `<span class="bchip ${on?'on':''}" style="${on?'background:'+b.farbe:''}" title="${esc(b.name)} ${on?'(zugeordnet – Klick entfernt)':'(Klick ordnet zu)'}" onclick="event.stopPropagation();toggleBereichInline('${z.id}','${b.slug}')">${b.emoji}</span>`;}).join('');
@@ -200,8 +223,10 @@ function zrow(z){
     <span class="grip" title="Ziehen zum Verschieben" onclick="event.stopPropagation()">⠿</span>
     <span class="zem">${z.emoji||'🎯'}</span>
     <span class="zt">${z.erledigt?'✅ ':''}${esc(z.titel)}</span>
+    ${pStatusPill(z.status)}
     <span class="zp"><div class="pbar"><div style="width:${pr.pct}%"></div></div><div class="pn">${pr.n?pr.d+'/'+pr.n+' Teilziele · '+pr.pct+'%':'noch keine Teilziele'}</div></span>
     <span class="zb">${chips}</span>
+    <span class="pm" title="Optionen: erreicht · teilweise · Folgejahr · Ideensammlung · storniert · löschen" onclick="event.stopPropagation();openPAkt('${z.id}')">⋯</span>
   </div>`;
 }
 async function toggleBereichInline(id,slug){const z=ZIELE.find(x=>x.id===id);if(!z)return;
@@ -227,6 +252,48 @@ function card(z){
         <div class="pnum">${pr.n?`${pr.d}/${pr.n} Teilziele · ${pr.pct}%`:'noch keine Teilziele'}</div>
       </div>
     </div></div>`;
+}
+
+/* ---------- Ziel-Aktionen (Rückblick) ---------- */
+let PAKT=null;
+function openPAkt(id){const z=ZIELE.find(x=>x.id===id);if(!z)return;PAKT=id;
+  $('pakt_name').textContent=(z.emoji?z.emoji+' ':'')+z.titel;
+  const pr=progOf(id);$('pakt_sub').textContent=(z.erledigt?'Erreicht':'Status: '+(z.status||'offen'))+(pr.n?' · '+pr.d+'/'+pr.n+' Teilziele':'');
+  $('paktov').classList.add('show');}
+function pAktClose(){$('paktov').classList.remove('show');PAKT=null;}
+async function pAkt(act){const id=PAKT;const z=ZIELE.find(x=>x.id===id);if(!z){pAktClose();return;}
+  if(act==='loeschen'){if(!confirm('Ziel „'+z.titel+'" mit allen Teilzielen endgültig löschen?'))return;
+    await sb.from('privat_ziele').delete().eq('id',id);ZIELE=ZIELE.filter(x=>x.id!==id);delete TEIL[id];pAktClose();render();toast('Ziel gelöscht');return;}
+  if(act==='uebertragen'){await pTransfer(z,'jahr');return;}
+  if(act==='ideensammlung'){await pTransfer(z,'idee');return;}
+  if(act==='erledigt'){const {error}=await sb.from('privat_ziele').update({erledigt:true,erledigt_at:new Date().toISOString(),status:'erledigt'}).eq('id',id);
+    if(error){toast('Fehler: '+error.message);return;}z.erledigt=true;z.status='erledigt';pAktClose();render();toast('Als erreicht markiert ✓');return;}
+  const {error}=await sb.from('privat_ziele').update({status:act,erledigt:false,erledigt_at:null}).eq('id',id);
+  if(error){toast('Fehler: '+error.message);return;}
+  z.status=act;z.erledigt=false;pAktClose();render();toast(act==='beendet'?'Teilweise erreicht – abgeschlossen ✓':'Storniert ✓');}
+async function pTransfer(z,modus){
+  let targetJahr=null,mark,sym;
+  if(modus==='idee'){mark='ideensammlung';sym='💡';targetJahr=null;}
+  else{const base=typeof z.jahr==='number'?z.jahr:new Date().getFullYear();targetJahr=base+1;mark='uebertragen';sym='➡️';}
+  const baseT=(z.titel||'').replace(/^(➡️|💡)\s*/,'');
+  const ziel=modus==='idee'?'in die private Ideensammlung':('ins Jahr '+targetJahr);
+  if(!confirm('„'+baseT+'" '+ziel+' übertragen?\nEine offene Kopie wird angelegt; dieses Ziel wird mit „'+sym+'" markiert und beendet.'))return;
+  try{
+    const pos=(ZIELE.reduce((m,x)=>Math.max(m,x.pos||0),0))+1;
+    const rec={titel:baseT,emoji:z.emoji||null,bereiche:z.bereiche||[],warum:z.warum||null,veraenderung:z.veraenderung||null,bild_pfad:z.bild_pfad||null,jahr:targetJahr,wiederkehrend:false,pos};
+    const {data:ins,error}=await sb.from('privat_ziele').insert(rec).select('*').maybeSingle();
+    if(error)throw new Error(error.message);
+    const subs=teilOf(z.id);
+    if(subs.length){const rows=subs.map((s,i)=>({ziel_id:ins.id,titel:s.titel,emoji:s.emoji||null,pos:s.pos||i+1,done:false}));const r=await sb.from('privat_teilziele').insert(rows);if(r.error)throw new Error(r.error.message);}
+    await sb.from('privat_ziele').update({titel:sym+' '+baseT,status:mark,erledigt:false}).eq('id',z.id);
+    z.titel=sym+' '+baseT;z.status=mark;z.erledigt=false;
+    if(ins){ZIELE.push(ins);TEIL[ins.id]=TEIL[ins.id]||[];if(targetJahr&&!EXTRA_JAHRE.includes(targetJahr))EXTRA_JAHRE.push(targetJahr);}
+    pAktClose();if(targetJahr&&!ZIELE.some(x=>x.jahr===targetJahr&&x.id!==ins.id)){/* neues Jahr evtl. in Auswahl */}
+    render();
+    // Jahr-Auswahl aktualisieren, falls neues Zieljahr
+    const sel=$('jahrSel');if(targetJahr&&![...sel.options].some(o=>o.value==String(targetJahr))){load();}
+    toast('Übertragen '+ziel+' ✓');
+  }catch(e){toast('Fehler: '+(e.message||e),6000);}
 }
 
 /* ---------- Drag & Drop: Ziele verschieben ---------- */
@@ -285,7 +352,8 @@ async function toggleErledigt(){const z=ZIELE.find(x=>x.id===CUR);if(!z)return;c
 async function addZiel(){
   const pos=(ZIELE.reduce((m,z)=>Math.max(m,z.pos||0),0))+1;
   const ber=FILTER!=='alle'?[FILTER]:[];
-  const rec={titel:'Neues Ziel',emoji:'🎯',bereiche:ber,jahr:JAHR,pos};
+  const jahrVal=(JAHR==='idee'||JAHR==='jaehrlich')?null:JAHR;
+  const rec={titel:'Neues Ziel',emoji:'🎯',bereiche:ber,jahr:jahrVal,wiederkehrend:(JAHR==='jaehrlich'),pos};
   const {data,error}=await sb.from('privat_ziele').insert(rec).select('*').maybeSingle();
   if(error){toast('Fehler: '+error.message);return;}
   ZIELE.push(data);render();openZiel(data.id);
