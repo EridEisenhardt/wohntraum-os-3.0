@@ -267,6 +267,7 @@ body.embed #dov .dlg{max-height:100vh}
   <div class="dlg-bd">
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
       <div class="seg"><button id="pv_liste" class="segbtn" onclick="projSetView('liste')">☰ Liste</button><button id="pv_board" class="segbtn" onclick="projSetView('board')">▦ Board</button></div>
+      <button id="proj_openonly" class="btn sec sm" onclick="projToggleOpen()" title="Zwischen „nur offene" und „alle Aufgaben" umschalten">Erledigte einblenden</button>
       <span id="proj_stats" style="color:var(--muted);font-size:12.5px;margin-left:6px"></span>
     </div>
     <div id="proj_body"></div>
@@ -660,7 +661,9 @@ async function jahrAusVorlage(vorlage){
   }catch(e){ toast('Fehler beim Anlegen: '+(e.message||e),6000); }
 }
 /* ---------- Projektansicht (Asana-Stil, 4 Ebenen) ---------- */
-let PROJ=null, PROJVIEW='liste', PROJSUBS=[], PROJSECS=[];
+let PROJ=null, PROJVIEW='liste', PROJSUBS=[], PROJSECS=[], PROJOPENONLY=true;
+function istOffen(t){return !['erledigt','beendet','uebertragen','geparkt','storniert'].includes(t&&t.status);}
+function projToggleOpen(){PROJOPENONLY=!PROJOPENONLY;projRender();}
 async function openProject(name){
   PROJ=name;PROJVIEW='liste';
   document.getElementById('proj_title').textContent='📁 '+name;
@@ -692,7 +695,7 @@ function projTasks(){return TASKS.filter(t=>t.projekt===PROJ).slice().sort((a,b)
 function projSubsOf(id){return PROJSUBS.filter(s=>s.task_id===id).sort((a,b)=>(a.pos||0)-(b.pos||0));}
 function projTasksOf(sec){return projTasks().filter(t=>(t.abschnitt||null)===sec);}
 function projTaskCard(t){const sub=projSubsOf(t.id);const sd=sub.filter(s=>s.done).length;const over=t.faellig&&t.faellig<today&&t.status!=='erledigt';
-  return `<div class="card" draggable="true" ondragstart="projDragTask(event,'${t.id}')" ondragover="event.preventDefault();event.stopPropagation();this.classList.add('pover')" ondragleave="this.classList.remove('pover')" ondrop="projDropOnTask(event,'${t.id}')" style="cursor:pointer" onclick="projOpenTask('${t.id}')"><div class="tt">${esc(t.titel)} <span title="Jahresrückblick: beenden / übertragen / stornieren / löschen" style="float:right;cursor:pointer;color:var(--muted);font-weight:700;padding:0 4px" onclick="event.stopPropagation();openZielAkt('${t.id}')">⋯</span></div><div class="meta">${stPill(t.status)}${t.faellig?`<span class="pill" style="${over?'color:var(--red);border-color:var(--red)':''}">📅 ${dfmt(t.faellig)}</span>`:''}${sub.length?`<span class="pill">☑ ${sd}/${sub.length}</span>`:''}</div></div>`;}
+  return `<div class="card" draggable="true" ondragstart="projDragTask(event,'${t.id}')" ondragover="event.preventDefault();event.stopPropagation();this.classList.add('pover')" ondragleave="this.classList.remove('pover')" ondrop="projDropOnTask(event,'${t.id}')" style="cursor:pointer;${t.status==='erledigt'?'background:#eafaf1;border-color:#bfe6cf;':''}" onclick="projOpenTask('${t.id}')"><div class="tt">${esc(t.titel)} <span title="Jahresrückblick: beenden / übertragen / stornieren / löschen" style="float:right;cursor:pointer;color:var(--muted);font-weight:700;padding:0 4px" onclick="event.stopPropagation();openZielAkt('${t.id}')">⋯</span></div><div class="meta">${stPill(t.status)}${t.faellig?`<span class="pill" style="${over?'color:var(--red);border-color:var(--red)':''}">📅 ${dfmt(t.faellig)}</span>`:''}${sub.length?`<span class="pill">☑ ${sd}/${sub.length}</span>`:''}</div></div>`;}
 function projCharts(done,total){
   const offen=Math.max(total-done,0);
   const pct=total?Math.round(done/total*100):0;
@@ -720,6 +723,7 @@ function projRender(){
   const nUeb=ts.filter(t=>t.status==='uebertragen').length, nPark=ts.filter(t=>t.status==='geparkt').length, nSto=ts.filter(t=>t.status==='storniert').length;
   const secs=projSections();
   document.getElementById('proj_stats').innerHTML=`${secs.filter(s=>s.name).length} Abschnitte · ${ts.length} Aufgaben · <b style="color:var(--green)">${done}</b> erledigt${over?` · <b style="color:var(--red)">${over}</b> überfällig`:''}${nUeb?` · ${nUeb} → Folgejahr`:''}${nPark?` · ${nPark} → Ideenparkhaus`:''}${nSto?` · ${nSto} storniert`:''}`;
+  const ob=document.getElementById('proj_openonly');if(ob){ob.textContent=PROJOPENONLY?'👁 Erledigte einblenden':'👁 Nur offene zeigen';ob.classList.toggle('on',!PROJOPENONLY);}
   const body=document.getElementById('proj_body');
   if(!ts.length&&!secs.filter(s=>s.name).length){body.innerHTML='<div style="color:var(--muted);padding:24px;text-align:center">Keine Abschnitte/Aufgaben in diesem Projekt.</div>';return;}
   const charts=akt.length?projCharts(done,akt.length):'';
@@ -729,8 +733,9 @@ function projRender(){
   if(PROJVIEW==='board'){
     // Spalten = Abschnitte (wie Asana-Board)
     body.innerHTML=charts+'<div class="cols" style="min-height:200px">'+secs.map(s=>{
-      const list=projTasksOf(s.name);
-      return `<div class="col" ondragover="event.preventDefault();this.classList.add('psecover')" ondragleave="this.classList.remove('psecover')" ondrop="projHeaderDrop(event,'${secArgB(s.name)}')"><div class="col-h"><span style="flex:1">${secLbl(s)}</span></div>${list.map(projTaskCard).join('')||'<div style="color:var(--muted);font-size:12px;padding:6px">—</div>'}<button class="btn sec sm" style="margin:6px" onclick="projAddTask('${secArgB(s.name)}')">+ Aufgabe</button></div>`;
+      const list=projTasksOf(s.name);const shown=PROJOPENONLY?list.filter(istOffen):list;
+      const empt=list.length?(PROJOPENONLY?'<div style="color:var(--muted);font-size:12px;padding:6px">alle erledigt – ausgeblendet</div>':'<div style="color:var(--muted);font-size:12px;padding:6px">—</div>'):'<div style="color:var(--muted);font-size:12px;padding:6px">—</div>';
+      return `<div class="col" ondragover="event.preventDefault();this.classList.add('psecover')" ondragleave="this.classList.remove('psecover')" ondrop="projHeaderDrop(event,'${secArgB(s.name)}')"><div class="col-h"><span style="flex:1">${secLbl(s)}</span></div>${shown.map(projTaskCard).join('')||empt}<button class="btn sec sm" style="margin:6px" onclick="projAddTask('${secArgB(s.name)}')">+ Aufgabe</button></div>`;
     }).join('')+'</div>'
     +`<button class="btn sec" style="margin-top:8px" onclick="projAddAbschnitt()">+ Abschnitt</button>`;
     return;
@@ -738,13 +743,14 @@ function projRender(){
   // Liste – Abschnitt → Aufgaben → Unteraufgaben
   const secArg=n=>(n==null?'':String(n)).replace(/'/g,"\\'");
   body.innerHTML=charts+secs.map(s=>{
-    const list=projTasksOf(s.name);
-    const tasksHtml=list.map(t=>{
+    const list=projTasksOf(s.name);const shown=PROJOPENONLY?list.filter(istOffen):list;
+    const tasksHtml=shown.map(t=>{
       const sub=projSubsOf(t.id);const sd=sub.filter(x=>x.done).length;
       const over=t.faellig&&t.faellig<today&&t.status!=='erledigt';
       const subrows=sub.map(x=>`<div draggable="true" ondragstart="event.stopPropagation();projSubDrag(event,'${x.id}')" ondragover="event.preventDefault();event.stopPropagation();this.classList.add('pover')" ondragleave="this.classList.remove('pover')" ondrop="projDropSub(event,'${x.id}','${t.id}')" onclick="projOpenTask('${t.id}')" title="Ziehen = umsortieren · Klick = öffnen" style="display:flex;gap:8px;align-items:center;padding:3px 0 3px 42px;font-size:13px;cursor:pointer;color:${x.done||x.storniert?'var(--muted)':'inherit'}" onmouseover="this.style.background='var(--surf2)'" onmouseout="this.style.background=''">
         <span class="pgrip" title="Ziehen" onclick="event.stopPropagation()">⠿</span><span>${x.storniert?'⊘':(x.done?'☑':'☐')}</span><span style="flex:1;${x.done||x.storniert?'text-decoration:line-through':''}">${esc(x.titel)}</span>${x.storniert?'<span style="font-size:10px;color:#9a3412">storniert</span>':''}${x.faellig?`<span class="pill">${dfmt(x.faellig)}</span>`:''}</div>`).join('');
-      return `<div style="border-top:1px solid var(--line)">
+      const rowBg=t.status==='erledigt'?'background:#eafaf1;':(t.status==='storniert'?'background:#f7f7f8;':'');
+      return `<div style="border-top:1px solid var(--line);${rowBg}">
         <div draggable="true" ondragstart="projDragTask(event,'${t.id}')" ondragover="event.preventDefault();this.classList.add('pover')" ondragleave="this.classList.remove('pover')" ondrop="projDropOnTask(event,'${t.id}')" style="display:flex;gap:10px;align-items:center;padding:8px 12px;cursor:pointer" onclick="projOpenTask('${t.id}')">
           <span class="pgrip" title="Ziehen zum Verschieben/Umsortieren" onclick="event.stopPropagation()">⠿</span><b style="flex:1">${esc(t.titel)}</b>
           ${stPill(t.status)}
@@ -753,7 +759,7 @@ function projRender(){
           <button class="btn sec sm" title="Jahresrückblick: beenden / übertragen / stornieren / löschen" onclick="event.stopPropagation();openZielAkt('${t.id}')">⋯</button>
           <button class="btn sec sm" title="Unteraufgabe hinzufügen" onclick="event.stopPropagation();projAddSub('${t.id}')">+ Unteraufg.</button>
         </div>${sub.length?`<div style="padding:0 12px 6px">${subrows}</div>`:''}</div>`;
-    }).join('')||'<div style="padding:8px 12px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)">Noch keine Aufgaben in diesem Abschnitt.</div>';
+    }).join('')||(list.length?'<div style="padding:8px 12px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)">Alle Aufgaben erledigt/abgeschlossen – ausgeblendet. „👁 Erledigte einblenden" zum Anzeigen.</div>':'<div style="padding:8px 12px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)">Noch keine Aufgaben in diesem Abschnitt.</div>');
     return `<div style="border:1px solid var(--line);border-radius:10px;margin-bottom:12px;overflow:hidden">
       <div ${s.name?`draggable="true" ondragstart="projSecDrag(event,'${secArg(s.name)}')"`:''} ondragover="event.preventDefault();this.classList.add('psecover')" ondragleave="this.classList.remove('psecover')" ondrop="projHeaderDrop(event,'${secArg(s.name)}')" style="padding:10px 12px;background:var(--surf2);font-weight:700;font-size:14px;display:flex;align-items:center;gap:8px">${s.name?'<span class="pgrip" title="Abschnitt verschieben">⠿</span>':''}<span style="flex:1">${secLbl(s)}</span>${s.name?`<button class="btn sec sm" title="Abschnitt umbenennen" onclick="projRenameAbschnitt('${secArg(s.name)}')">✎</button><button class="btn sec sm" title="Abschnitt entfernen" onclick="projDelAbschnitt('${secArg(s.name)}')">🗑</button>`:''}<button class="btn sec sm" onclick="projAddTask('${secArg(s.name)}')">+ Aufgabe</button></div>
       ${tasksHtml}</div>`;
