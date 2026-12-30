@@ -3,6 +3,7 @@
 <title>Personal · Lohnkosten – Macher OS</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <style>
 :root{--bg:#f6f7f9;--surf:#fff;--surf2:#f1f3f6;--line:#e6e8ec;--text:#1c2024;--muted:#6b7280;--accent:#185fa5;--green:#1f7a4d;--red:#c0392b;--r:8px;--rl:12px;}
 *{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--text);font-family:'Inter',system-ui,sans-serif;font-size:14px}
@@ -43,6 +44,13 @@ tr.sum td,td.sum{font-weight:700;background:var(--surf2)}
       <div class="drop" id="lDrop">Lohnauswertung(en) als PDF hierher ziehen oder <label class="minibtn" style="display:inline-block">Datei wählen<input type="file" id="lFile" accept="application/pdf" multiple style="display:none" onchange="lohnFiles(this.files);this.value=''"></label></div>
       <div id="lStatus" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
       <div id="lGrid"></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-hd">Gehaltsabrechnungen versenden <span style="font-weight:400;color:var(--muted);font-size:12px">— die Abrechnungen je Mitarbeiter werden aus der hochgeladenen Lohnauswertung herausgetrennt und einzeln per Mail verschickt (Absender ramona@andersmacher.info)</span></div>
+    <div style="padding:12px 15px">
+      <div class="bar" style="margin-bottom:8px"><label style="font-size:12px;color:var(--muted)">Lohnauswertung</label><input id="gvDatei" list="dl-gv" placeholder="Monat und Gesellschaft wählen" autocomplete="off" style="font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:var(--r);width:300px"><datalist id="dl-gv"></datalist><button class="minibtn" onclick="gvLaden()">Abrechnungen heraussuchen</button></div>
+      <div id="gvBody" style="font-size:12px;color:var(--muted)">Lohnauswertung wählen und auf „Abrechnungen heraussuchen“ klicken.</div>
     </div>
   </div>
   <div class="card">
@@ -178,16 +186,88 @@ function renderLGrid(){
   ['dragenter','dragover'].forEach(e=>d.addEventListener(e,ev=>{ev.preventDefault();d.classList.add('over');}));
   ['dragleave','drop'].forEach(e=>d.addEventListener(e,ev=>{ev.preventDefault();d.classList.remove('over');}));
   d.addEventListener('drop',ev=>lohnFiles(ev.dataTransfer.files)); })();
+// ===== Gehaltsabrechnungen versenden =====
+const MONLANG=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+const KUERZEL={'Wohn(T)raum Rheinhessen GmbH':'WT','Eric Eisenhardt':'EE','Wohntraum Kibo GmbH':'KiBo'};
+const GV_BETREFF='Deine Gehaltsabrechnung {monat}';
+const GV_TEXT='Hallo {vorname},\n\nanbei erhältst du deine Gehaltsabrechnung für {monat}.\n\nViele Grüße\nRamona Romanelli';
+let GV=null;
+const gvLabel=x=>MON[x.monat-1]+' '+x.jahr+' · '+(KUERZEL[x.unternehmen]||x.unternehmen);
+function gvListe(){ const m={}; LA.forEach(x=>{ m[x.unternehmen+'|'+x.monat]=x; }); return Object.values(m).sort((a,b)=>b.monat-a.monat||String(a.unternehmen).localeCompare(String(b.unternehmen))); }
+function gvOptionen(){ const L=gvListe(); $('dl-gv').innerHTML=L.map(x=>'<option value="'+esc(gvLabel(x))+'">').join(''); if(!$('gvDatei').value&&L.length) $('gvDatei').value=gvLabel(L[0]); }
+function b64(u8){ let s=''; for(let i=0;i<u8.length;i+=0x8000) s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000)); return btoa(s); }
+async function gvSeiten(bytes){ const pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise; const seiten=[];
+  for(let i=1;i<=pdf.numPages;i++){ const tc=await (await pdf.getPage(i)).getTextContent(); const rows={};
+    tc.items.forEach(it=>{ if(!it.str||!it.str.trim())return; const y=Math.round(it.transform[5]/2)*2; (rows[y]=rows[y]||[]).push({x:it.transform[4],w:it.width||0,s:it.str}); });
+    const L=[]; Object.keys(rows).map(Number).sort((a,b)=>b-a).forEach(y=>{ const it=rows[y].sort((a,b)=>a.x-b.x); let line='',end=null; it.forEach(o=>{ const gap=end==null?99:o.x-end; line+=(line&&gap>1.2?' ':'')+o.s; end=o.x+o.w; }); L.push(line.replace(/\s+/g,' ').trim()); });
+    seiten.push(L); }
+  return seiten; }
+function gvMitarbeiter(u,name){ const n=norm(name).split(' ').filter(Boolean); if(!n.length) return null;
+  const C=MA.filter(m=>(m.unternehmen||'')===u); const voll=m=>norm((m.vorname||'')+' '+(m.name||'')).split(' ').filter(Boolean);
+  return C.find(m=>{ const v=voll(m); return v.length&&v.every(w=>n.includes(w)); }) || C.find(m=>{ const v=voll(m); return n.every(w=>v.includes(w)); }) || C.find(m=>norm(m.name)&&n.includes(norm(m.name))&&n.includes(norm(m.vorname).split(' ')[0])) || null; }
+const seitenText=a=>{ const r=[]; let i=0; while(i<a.length){ let j=i; while(j+1<a.length&&a[j+1]===a[j]+1) j++; r.push(i===j?String(a[i]):a[i]+'-'+a[j]); i=j+1; } return r.join(', '); };
+function seitenParse(t,max){ const out=[]; String(t||'').split(/[,;\s]+/).filter(Boolean).forEach(p=>{ const m=p.match(/^(\d+)(?:-(\d+))?$/); if(!m) return; const a=+m[1], b=m[2]?+m[2]:a; for(let k=Math.min(a,b);k<=Math.max(a,b);k++) if(k>=1&&k<=max&&!out.includes(k)) out.push(k); }); return out.sort((x,y)=>x-y); }
+async function gvLaden(){ const x=gvListe().find(y=>gvLabel(y)===$('gvDatei').value.trim()); if(!x){ toast('Bitte eine Lohnauswertung aus der Liste wählen.'); return; }
+  if(!window.pdfjsLib||!window.PDFLib){ toast('PDF-Werkzeuge konnten nicht geladen werden.'); return; }
+  $('gvBody').innerHTML='Lese '+esc(x.datei_name||'Lohnauswertung')+' …';
+  try{ const r=await fetch(x.datei_url); if(!r.ok) throw new Error('PDF nicht abrufbar ('+r.status+')'); const bytes=new Uint8Array(await r.arrayBuffer());
+    const seiten=await gvSeiten(bytes); const alle=[]; seiten.forEach(L=>{ alle.push(...L,'<<PAGE>>'); }); const pr=parseLohn(alle);
+    const P={}, reihenfolge=[];
+    seiten.forEach((L,ix)=>{ const nrs=new Set(); let name=null;
+      L.forEach((l,k)=>{ const m=l.match(/\*Pers\.-Nr\.\s*0*(\d+)\*/); if(m){ nrs.add(m[1]); if(!name){ for(let q=k+1;q<Math.min(L.length,k+6);q++){ if(/^[A-ZÄÖÜ][A-Za-zÄÖÜäöüß'-]+(\s+[A-ZÄÖÜ][A-Za-zÄÖÜäöüß'-]+)+$/.test(L[q])){ name=L[q]; break; } } } } });
+      if(nrs.size!==1) return; const nr=[...nrs][0]; if(!P[nr]){ P[nr]={nr,name:name||pr.namen[nr]||('Pers.-Nr. '+nr),seiten:[]}; reihenfolge.push(nr); } P[nr].seiten.push(ix+1); });
+    GV={rec:x,bytes,anzahl:seiten.length,zeilen:reihenfolge.map(nr=>{ const z=P[nr]; const ma=gvMitarbeiter(x.unternehmen,z.name); return Object.assign(z,{ma,email:(ma&&ma.email)||'',seitenTxt:seitenText(z.seiten)}); }),betreff:GV_BETREFF,text:GV_TEXT};
+    gvRender(); }
+  catch(e){ $('gvBody').innerHTML='<span style="color:var(--red)">Fehler: '+esc(e.message||e)+'</span>'; } }
+function gvVersand(){ return (GV&&GV.rec&&GV.rec.versand)||{}; }
+function gvRender(){ if(!GV){ return; } const x=GV.rec, V=gvVersand(), mon=MONLANG[x.monat-1]+' '+x.jahr;
+  let h='<div style="color:var(--text);margin-bottom:8px"><b>'+esc(gvLabel(x))+'</b> · '+GV.anzahl+' Seiten · '+GV.zeilen.length+' Abrechnungen gefunden</div>';
+  if(!GV.zeilen.length) h+='<div style="color:var(--red)">In dieser Lohnauswertung wurden keine Abrechnungen je Mitarbeiter gefunden.</div>';
+  else{ h+='<div class="tablewrap"><table style="min-width:0;font-size:12px"><thead><tr><th class="rl">Mitarbeiter (DATEV)</th><th>Personalakte</th><th>Seiten</th><th>E-Mail</th><th>Status</th><th></th></tr></thead><tbody>';
+    GV.zeilen.forEach((z,i)=>{ const v=V[z.nr];
+      h+='<tr><td class="rl">'+esc(z.name)+' <span style="color:var(--muted);font-weight:400">('+esc(z.nr)+')</span></td>'
+       +'<td style="text-align:left">'+(z.ma?esc(nm(z.ma)):'<span style="color:var(--red)">nicht gefunden</span>')+'</td>'
+       +'<td><input value="'+esc(z.seitenTxt)+'" style="width:70px;font:inherit;font-size:12px;border:1px solid var(--line);border-radius:4px;padding:3px 5px;text-align:center" onchange="gvSeitenSetzen('+i+',this.value)"></td>'
+       +'<td><input value="'+esc(z.email)+'" placeholder="'+(z.ma?'E-Mail eintragen':'erst in der Personalakte anlegen')+'"'+(z.ma?'':' disabled')+' style="width:230px;font:inherit;font-size:12px;border:1px solid var(--line);border-radius:4px;padding:3px 5px" onchange="gvMail('+i+',this.value)"></td>'
+       +'<td style="text-align:left">'+(v?'<span style="color:var(--green);font-weight:600">gesendet</span> '+esc(new Date(v.am).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}))+' an '+esc(v.an):'<span style="color:var(--muted)">noch nicht gesendet</span>')+'</td>'
+       +'<td style="white-space:nowrap"><button class="minibtn sec" onclick="gvVorschau('+i+')">Vorschau</button> <button class="minibtn" onclick="gvSenden(['+i+'])">'+(v?'Erneut senden':'Senden')+'</button></td></tr>'; });
+    h+='</tbody></table></div>';
+    h+='<div style="margin-top:12px;display:grid;gap:6px;max-width:720px;color:var(--text)"><label style="font-size:12px">Betreff<input id="gvBetreff" value="'+esc(GV.betreff)+'" oninput="GV.betreff=this.value" style="display:block;width:100%;font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:3px"></label>'
+     +'<label style="font-size:12px">Text<textarea id="gvText" rows="6" oninput="GV.text=this.value" style="display:block;width:100%;font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:3px">'+esc(GV.text)+'</textarea></label>'
+     +'<div style="font-size:11px;color:var(--muted)">{vorname} und {monat} werden je Mitarbeiter ersetzt ('+esc(mon)+'). Die Abrechnung hängt als PDF an.</div>'
+     +'<div><button class="minibtn" onclick="gvAlle()">Alle offenen senden</button></div></div>'; }
+  $('gvBody').innerHTML=h; }
+function gvSeitenSetzen(i,t){ const z=GV.zeilen[i]; const s=seitenParse(t,GV.anzahl); if(!s.length){ toast('Bitte Seiten wie 3 oder 3-4 eintragen.'); gvRender(); return; } z.seiten=s; z.seitenTxt=seitenText(s); gvRender(); }
+async function gvMail(i,val){ const z=GV.zeilen[i]; const v=String(val||'').trim(); if(v&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){ toast('Bitte eine gültige E-Mail-Adresse eintragen.'); return; }
+  z.email=v; if(!z.ma) return; const {error}=await sb.from('mitarbeiter').update({email:v||null}).eq('id',z.ma.id); if(error){ toast('Nicht gespeichert: '+error.message); return; } z.ma.email=v||null; const m=MA.find(y=>y.id===z.ma.id); if(m) m.email=v||null; toast('E-Mail in der Personalakte gespeichert'); }
+async function gvPdf(z){ const src=await PDFLib.PDFDocument.load(GV.bytes); const out=await PDFLib.PDFDocument.create(); const pg=await out.copyPages(src,z.seiten.map(n=>n-1)); pg.forEach(p=>out.addPage(p)); return await out.save(); }
+const gvDateiname=z=>{ const x=GV.rec; return 'Gehaltsabrechnung_'+x.jahr+'-'+String(x.monat).padStart(2,'0')+'_'+((z.ma?nm(z.ma):z.name).replace(/[\\/:*?"<>|]/g,''))+'.pdf'; };
+async function gvVorschau(i){ const w=window.open('','_blank'); try{ const u8=await gvPdf(GV.zeilen[i]); const url=URL.createObjectURL(new Blob([u8],{type:'application/pdf'})); if(w) w.location=url; else window.open(url,'_blank'); }catch(e){ if(w) w.close(); toast('Vorschau nicht möglich: '+(e.message||e)); } }
+const gvErsetzen=(t,z)=>String(t||'').split('{vorname}').join((z.ma&&z.ma.vorname)||String(z.name).split(' ')[0]).split('{monat}').join(MONLANG[GV.rec.monat-1]+' '+GV.rec.jahr);
+async function gvSenden(liste,ohneFrage){ const Z=liste.map(i=>GV.zeilen[i]); const fehlt=Z.filter(z=>!z.ma||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(z.email||''));
+  if(fehlt.length){ toast('E-Mail fehlt bei: '+fehlt.map(z=>z.name).join(', ')); return; }
+  if(!ohneFrage&&!confirm('Gehaltsabrechnung '+MONLANG[GV.rec.monat-1]+' '+GV.rec.jahr+' senden an:\n\n'+Z.map(z=>nm(z.ma)+' <'+z.email+'> · Seiten '+z.seitenTxt).join('\n'))) return;
+  const {data:{session}}=await sb.auth.getSession(); if(!session){ toast('Bitte neu anmelden.'); return; }
+  const ich=((session.user&&session.user.email)||'').split('@')[0]; let ok=0; const fehler=[];
+  for(const z of Z){ try{ $('gvBody').querySelectorAll('button').forEach(b=>b.disabled=true); toast('Sende an '+nm(z.ma)+' …');
+      const u8=await gvPdf(z); const r=await fetch('/api/gehaltsversand',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({an:z.email,betreff:gvErsetzen(GV.betreff,z),text:gvErsetzen(GV.text,z),datei:{name:gvDateiname(z),base64:b64(u8)}})});
+      const j=await r.json().catch(()=>({})); if(!r.ok||j.error) throw new Error(j.error||('Fehler '+r.status));
+      const f=await sb.from('personal_lohnabrechnungen').select('versand').eq('id',GV.rec.id).single(); const V=Object.assign({},(f.data&&f.data.versand)||{}); V[z.nr]={an:z.email,am:new Date().toISOString(),von:ich,ma:z.ma.id,seiten:z.seitenTxt};
+      const {error}=await sb.from('personal_lohnabrechnungen').update({versand:V}).eq('id',GV.rec.id); if(error) throw new Error('gesendet, aber Vermerk nicht gespeichert: '+error.message);
+      GV.rec.versand=V; ok++; }
+    catch(e){ fehler.push(nm(z.ma)+': '+(e.message||e)); } }
+  gvRender(); if(fehler.length) alert('Nicht alles gesendet:\n\n'+fehler.join('\n')+(ok?'\n\nErfolgreich: '+ok:'')); else toast(ok===1?'Gehaltsabrechnung gesendet':ok+' Gehaltsabrechnungen gesendet'); }
+function gvAlle(){ const V=gvVersand(); const L=GV.zeilen.map((z,i)=>i).filter(i=>!V[GV.zeilen[i].nr]); if(!L.length){ toast('Alle Abrechnungen sind schon gesendet.'); return; } gvSenden(L); }
 function initYear(){const y=new Date().getFullYear();let o='';for(let j=y-1;j<=y+1;j++)o+=`<option ${j===y?'selected':''}>${j}</option>`;$('jahr').innerHTML=o;}
 function nm(m){return((m.vorname||'')+' '+(m.name||'')).trim()||'—';}
 function companies(){const set=[];MA.forEach(m=>{const u=m.unternehmen||'— ohne Unternehmen —';if(!set.includes(u))set.push(u);});MX.forEach(r=>{if(!set.includes(r.unternehmen))set.push(r.unternehmen);});
   set.sort((a,b)=>{const ia=PREF.indexOf(a),ib=PREF.indexOf(b);return (ia<0?99:ia)-(ib<0?99:ib);});return set;}
 function templateLabels(u){const emps=MA.filter(m=>(m.unternehmen||'— ohne Unternehmen —')===u);const labels=emps.map(m=>nm(m));labels.push('Sachbezug','Knappschaft');if(u==='Wohntraum Kibo GmbH')labels.push('BKK Linde');else if(u!=='Eric Eisenhardt')labels.push('Firmus');labels.push('Lohnsteuer');return labels;}
 async function load(){const jahr=+$('jahr').value;
-  MA=(await sb.from('mitarbeiter').select('id,vorname,name,unternehmen').order('pos')).data||[];
+  MA=(await sb.from('mitarbeiter').select('id,vorname,name,unternehmen,email,aktiv').order('pos')).data||[];
   MX=(await sb.from('personal_matrix').select('*').eq('jahr',jahr).order('sort',{ascending:true})).data||[];
   LA=(await sb.from('personal_lohnabrechnungen').select('*').eq('jahr',jahr).order('created_at')).data||[];
-  render();renderLGrid();}
+  render();renderLGrid();gvOptionen();}
 async function setLabel(id,val){const{error}=await sb.from('personal_matrix').update({label:val,updated_at:new Date().toISOString()}).eq('id',id);if(error){toast(error.message);return;}const r=MX.find(x=>x.id===id);if(r)r.label=val;}
 async function setMonth(id,mo,val){const v=numDE(val);const{error}=await sb.from('personal_matrix').update({['m'+mo]:v,updated_at:new Date().toISOString()}).eq('id',id);if(error){toast(error.message);return;}const r=MX.find(x=>x.id===id);if(r)r['m'+mo]=v;render();}
 async function addRow(u){const jahr=+$('jahr').value;const sort=Math.max(0,...MX.filter(r=>r.unternehmen===u).map(r=>r.sort||0))+1;const{error}=await sb.from('personal_matrix').insert({unternehmen:u,jahr,label:'',sort});if(error){toast(error.message);return;}load();}
