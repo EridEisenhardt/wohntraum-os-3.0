@@ -229,8 +229,8 @@ function gvRender(){ if(!GV){ return; } const x=GV.rec, V=gvVersand(), mon=MONLA
        +'<td style="text-align:left">'+(z.ma?esc(nm(z.ma)):'<span style="color:var(--red)">nicht gefunden</span>')+'</td>'
        +'<td><input value="'+esc(z.seitenTxt)+'" style="width:70px;font:inherit;font-size:12px;border:1px solid var(--line);border-radius:4px;padding:3px 5px;text-align:center" onchange="gvSeitenSetzen('+i+',this.value)"></td>'
        +'<td><input value="'+esc(z.email)+'" placeholder="'+(z.ma?'E-Mail eintragen':'erst in der Personalakte anlegen')+'"'+(z.ma?'':' disabled')+' style="width:230px;font:inherit;font-size:12px;border:1px solid var(--line);border-radius:4px;padding:3px 5px" onchange="gvMail('+i+',this.value)"></td>'
-       +'<td style="text-align:left">'+(v?'<span style="color:var(--green);font-weight:600">gesendet</span> '+esc(new Date(v.am).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}))+' an '+esc(v.an):'<span style="color:var(--muted)">noch nicht gesendet</span>')+'</td>'
-       +'<td style="white-space:nowrap"><button class="minibtn sec" onclick="gvVorschau('+i+')">Vorschau</button> <button class="minibtn" onclick="gvSenden(['+i+'])">'+(v?'Erneut senden':'Senden')+'</button></td></tr>'; });
+       +'<td style="text-align:left">'+(v&&v.ohneMail?'<span style="color:var(--text);font-weight:600">ohne Mail</span> · '+esc(v.ohneMail)+' <button class="xbtn" onclick="gvOhneMail('+i+',false)">zurück</button>':v?'<span style="color:var(--green);font-weight:600">gesendet</span> '+esc(new Date(v.am).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}))+' an '+esc(v.an):'<span style="color:var(--muted)">noch nicht gesendet</span>')+'</td>'
+       +'<td style="white-space:nowrap"><button class="minibtn sec" onclick="gvVorschau('+i+')">Vorschau</button> '+(v&&v.ohneMail?'':'<button class="minibtn" onclick="gvSenden(['+i+'])">'+(v?'Erneut senden':'Senden')+'</button>'+(v?'':' <button class="minibtn sec" onclick="gvOhneMail('+i+',true)" title="Diese Abrechnung wird nicht per Mail verschickt (z. B. persönlich übergeben)">Ohne Mail</button>'))+'</td></tr>'; });
     h+='</tbody></table></div>';
     h+='<div style="margin-top:12px;display:grid;gap:6px;max-width:720px;color:var(--text)"><label style="font-size:12px">Betreff<input id="gvBetreff" value="'+esc(GV.betreff)+'" oninput="GV.betreff=this.value" style="display:block;width:100%;font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:3px"></label>'
      +'<label style="font-size:12px">Text<textarea id="gvText" rows="6" oninput="GV.text=this.value" style="display:block;width:100%;font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-top:3px">'+esc(GV.text)+'</textarea></label>'
@@ -257,7 +257,16 @@ async function gvSenden(liste,ohneFrage){ const Z=liste.map(i=>GV.zeilen[i]); co
       GV.rec.versand=V; ok++; }
     catch(e){ fehler.push(nm(z.ma)+': '+(e.message||e)); } }
   gvRender(); if(fehler.length) alert('Nicht alles gesendet:\n\n'+fehler.join('\n')+(ok?'\n\nErfolgreich: '+ok:'')); else toast(ok===1?'Gehaltsabrechnung gesendet':ok+' Gehaltsabrechnungen gesendet'); }
-function gvAlle(){ const V=gvVersand(); const L=GV.zeilen.map((z,i)=>i).filter(i=>!V[GV.zeilen[i].nr]); if(!L.length){ toast('Alle Abrechnungen sind schon gesendet.'); return; } gvSenden(L); }
+function gvAlle(){ const V=gvVersand(), ok=z=>z.ma&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(z.email||'');
+  const offen=GV.zeilen.map((z,i)=>i).filter(i=>!V[GV.zeilen[i].nr]); const L=offen.filter(i=>ok(GV.zeilen[i])), rest=offen.filter(i=>!ok(GV.zeilen[i]));
+  if(!L.length){ toast(offen.length?'Bei den offenen Abrechnungen fehlt die E-Mail.':'Alle Abrechnungen sind erledigt.'); return; }
+  if(rest.length&&!confirm('Ohne E-Mail, werden übersprungen:\n'+rest.map(i=>GV.zeilen[i].name).join('\n')+'\n\nTipp: „Ohne Mail“ markieren, dann tauchen sie nicht mehr als offen auf.\n\nTrotzdem die übrigen senden?')) return;
+  gvSenden(L); }
+async function gvOhneMail(i,an){ const z=GV.zeilen[i]; const {data:{session}}=await sb.auth.getSession(); const ich=((session&&session.user&&session.user.email)||'').split('@')[0];
+  const f=await sb.from('personal_lohnabrechnungen').select('versand').eq('id',GV.rec.id).single(); const V=Object.assign({},(f.data&&f.data.versand)||{});
+  if(an) V[z.nr]={ohneMail:'markiert am '+new Date().toLocaleDateString('de-DE')+(ich?' von '+ich:''),am:new Date().toISOString(),von:ich,ma:z.ma?z.ma.id:null}; else delete V[z.nr];
+  const {error}=await sb.from('personal_lohnabrechnungen').update({versand:V}).eq('id',GV.rec.id); if(error){ toast('Nicht gespeichert: '+error.message); return; }
+  GV.rec.versand=V; gvRender(); toast(an?z.name+': ohne Mail':'Markierung entfernt'); }
 function initYear(){const y=new Date().getFullYear();let o='';for(let j=y-1;j<=y+1;j++)o+=`<option ${j===y?'selected':''}>${j}</option>`;$('jahr').innerHTML=o;}
 function nm(m){return((m.vorname||'')+' '+(m.name||'')).trim()||'—';}
 function companies(){const set=[];MA.forEach(m=>{const u=m.unternehmen||'— ohne Unternehmen —';if(!set.includes(u))set.push(u);});MX.forEach(r=>{if(!set.includes(r.unternehmen))set.push(r.unternehmen);});
